@@ -8,6 +8,10 @@ was stored. A confirmation of steuerbote.vatid can take two queries, and store()
 later one pointing to the earlier, with the Zusammenfassende Meldung or the Umsatzsteuer-Voranmeldung it came from;
 latest() gives the newest record of each number of a company, which the lines of a Zusammenfassende Meldung show
 and the hints of a Voranmeldung read.
+
+The customer or supplier a record names is no part of the proof: its name follows the partner (follow_party_name),
+and so does its ID when Frappe renames the partner. A partner without any business can be deleted although records
+name it (release_party); they keep its ID as text in deleted_party and its name, and link to it no more.
 """
 
 from collections.abc import Iterable
@@ -16,6 +20,11 @@ from types import MappingProxyType
 
 import frappe
 from frappe import _
+from frappe.model.delete_doc import (
+	check_if_doc_is_linked,
+	get_dynamic_linked_docs,
+	raise_link_exists_exception,
+)
 from frappe.model.document import Document
 from frappe.utils.data import convert_utc_to_system_timezone
 
@@ -58,6 +67,7 @@ class VATIDConfirmation(Document):
 		city_match: DF.Literal["", "A", "B", "C", "D"]
 		company: DF.Link | None
 		consultation_id: DF.SmallText | None
+		deleted_party: DF.Data | None
 		details_city: DF.SmallText | None
 		details_name: DF.SmallText | None
 		details_postcode: DF.SmallText | None
@@ -124,11 +134,7 @@ def store(
 	DocType and the name of the document whose USt-IdNrn. the confirmation asked about, ``party`` the customer or
 	supplier whose number it is, and ``started_by`` what started it. Returns the name of the record of the last
 	query."""
-	origin = {SOURCE_FIELDS[source[0]]: source[1]} if source else {}
-	if party:
-		origin |= {"party_type": party[0], "party": party[1], "party_name": party_name(*party)}
-	if started_by:
-		origin["started_by"] = started_by
+	origin = _origin(source, party, started_by)
 	previous = None
 	for query, values in zip(confirmation.queries(), records.records(confirmation), strict=True):
 		record = guards.insert_record(
@@ -159,6 +165,23 @@ def store(
 			frappe.db.set_value(DOCTYPE, record.name, "response_file", file.file_url, update_modified=False)
 		previous = record.name
 	return previous
+
+
+def _origin(
+	source: tuple[str, str] | None, party: tuple[str, str] | None, started_by: str | None
+) -> dict[str, str | None]:
+	"""Where a query came from. The query has reached the service when it is stored, so a partner deleted while it
+	ran costs no proof: the record keeps its ID as text."""
+	origin = {SOURCE_FIELDS[source[0]]: source[1]} if source else {}
+	if party:
+		party_type, party_id = party
+		if frappe.db.exists(party_type, party_id):
+			origin |= {"party_type": party_type, "party": party_id, "party_name": party_name(*party)}
+		else:
+			origin |= {"party_type": party_type, "deleted_party": party_id}
+	if started_by:
+		origin["started_by"] = started_by
+	return origin
 
 
 # What a record of another company keeps of the query it shares: everything the service answered and was asked.
@@ -206,11 +229,7 @@ def share(
 	previous = None
 	for name in names:
 		row = frappe.db.get_value(DOCTYPE, name, [*SHARED_FIELDS, "response_file"], as_dict=True)
-		origin = {SOURCE_FIELDS[source[0]]: source[1]} if source else {}
-		if party:
-			origin |= {"party_type": party[0], "party": party[1], "party_name": party_name(*party)}
-		if started_by:
-			origin["started_by"] = started_by
+		origin = _origin(source, party, started_by)
 		record = guards.insert_record(
 			frappe.get_doc(
 				{
@@ -262,6 +281,55 @@ def follow_party_name(party_type: str, party: str, name: str | None) -> None:
 		.where(table.party == party)
 		.run()
 	)
+
+
+def release_party(doc: Document, method: str | None = None) -> None:
+	"""doc_events on_trash of Customer and Supplier: a partner without any business, such as one created by mistake,
+	can be deleted although records of its confirmations name it.
+
+	Frappe refuses to delete a document that another links to, through a Dynamic Link as through a Link
+	(check_if_doc_is_dynamically_linked in frappe/model/delete_doc.py), and a record cannot be deleted, so it would
+	hold the partner for good. Its records let it go: they keep its ID as text in deleted_party beside its name and
+	link to it no more, as when Frappe renames the partner. They do so only once nothing else holds the partner; the
+	checks of Frappe run here first without the records, and an invoice, a payment or an entry of the ledger refuses
+	the deletion with the message of Frappe, the records untouched. A partner whose records a filing or an invoice used
+	as evidence stays, by the link of the records: the records of „USt-IdNrn. prüfen“ name the filing, not the
+	invoices behind it, which can be cancelled and deleted."""
+	records = frappe.get_all(
+		DOCTYPE,
+		filters={"party_type": doc.doctype, "party": doc.name},
+		fields=["name", *SOURCE_FIELDS.values()],
+	)
+	if not records or any(record.get(field) for record in records for field in SOURCE_FIELDS.values()):
+		return
+	if not doc.flags.force_delete:
+		_refuse_while_linked(doc)
+	table = frappe.qb.DocType(DOCTYPE)
+	(
+		frappe.qb.update(table)
+		.set(table.deleted_party, doc.name)
+		.set(table.party, None)
+		.where(table.party_type == doc.doctype)
+		.where(table.party == doc.name)
+		.run()
+	)
+
+
+def _refuse_while_linked(doc: Document) -> None:
+	"""The checks frappe.delete_doc runs after on_trash, without the records of the partner, with the message it
+	gives for a document that can be disabled, as a customer and a supplier can."""
+	try:
+		check_if_doc_is_linked(doc)
+		for link in get_dynamic_linked_docs(doc):
+			if link["reference_doctype"] != DOCTYPE:
+				raise_link_exists_exception(
+					doc, link["reference_doctype"], link["reference_docname"], link["at_position"]
+				)
+	except frappe.LinkExistsError:
+		frappe.throw(
+			_("You can disable this {0} instead of deleting it.").format(_(doc.doctype)),
+			frappe.LinkExistsError,
+		)
 
 
 def latest(company: str, vat_ids: Iterable[str]) -> dict[str, frappe._dict]:

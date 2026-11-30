@@ -87,6 +87,8 @@ _RECORDS = ("ELSTER Transmission", "VAT ID Confirmation", "Deadline Reminder")
 # The files of an ELSTER Transmission and the answer kept with a VAT ID Confirmation stay as they were stored. A
 # customer or supplier whose USt-IdNr., name or address changes is confirmed in the background, and a Sales Invoice
 # behind Kz 41, 42 or 21 needs a current confirmation of its customer on submit (steuerbote/steuerbote/partner_vat_ids.py).
+# A customer or supplier without any business can be deleted although confirmations name it; they keep its ID as text
+# (release_party in steuerbote/steuerbote/doctype/vat_id_confirmation/vat_id_confirmation.py).
 # A deleted Journal Entry that an annual filing proposed is forgotten by it (steuerbote/steuerbote/recorded_vouchers.py).
 doc_events = {
 	"File": {
@@ -101,8 +103,13 @@ doc_events = {
 		}
 		for doctype in _RECORDS
 	},
-	"Customer": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_party_update"},
-	"Supplier": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_party_update"},
+	**{
+		doctype: {
+			"on_update": "steuerbote.steuerbote.partner_vat_ids.on_party_update",
+			"on_trash": "steuerbote.steuerbote.doctype.vat_id_confirmation.vat_id_confirmation.release_party",
+		}
+		for doctype in ("Customer", "Supplier")
+	},
 	"Address": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_address_update"},
 	"Sales Invoice": {"before_submit": "steuerbote.steuerbote.partner_vat_ids.check_invoice"},
 	"Journal Entry": {"on_trash": "steuerbote.steuerbote.recorded_vouchers.forget_proposed_entry"},

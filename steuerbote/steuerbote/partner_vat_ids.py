@@ -716,6 +716,8 @@ def renew_confirmations() -> None:
 
 	def ask(candidate: Candidate) -> Asked:
 		policy, number, party = targets[candidate.key]
+		if not frappe.db.exists(*party):
+			return Asked.FAILED
 		try:
 			details = party_details(*party) if partners.kind(number) is Kind.CONFIRMABLE else None
 		except Exception:

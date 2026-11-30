@@ -42,6 +42,7 @@
   "party_type",
   "party",
   "party_name",
+  "deleted_party",
   "sales_invoice",
   "started_by",
   "user",
@@ -289,6 +290,14 @@
    "search_index": 1
   },
   {
+   "description": "The ID of the customer or supplier after it was deleted. The record links to no partner any more and keeps its ID here and its name beside it.",
+   "fieldname": "deleted_party",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Deleted Party",
+   "read_only": 1
+  },
+  {
    "description": "The name of the customer or supplier when the query was stored; it follows a new name of the partner.",
    "fieldname": "party_name",
    "fieldtype": "Data",
@@ -352,7 +361,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-26 12:00:00.000000",
+ "modified": "2026-11-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT ID Confirmation",
