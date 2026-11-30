@@ -20,11 +20,7 @@ from types import MappingProxyType
 
 import frappe
 from frappe import _
-from frappe.model.delete_doc import (
-	check_if_doc_is_linked,
-	get_dynamic_linked_docs,
-	raise_link_exists_exception,
-)
+from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
 from frappe.model.document import Document
 from frappe.utils.data import convert_utc_to_system_timezone
 
@@ -290,11 +286,11 @@ def release_party(doc: Document, method: str | None = None) -> None:
 	Frappe refuses to delete a document that another links to, through a Dynamic Link as through a Link
 	(check_if_doc_is_dynamically_linked in frappe/model/delete_doc.py), and a record cannot be deleted, so it would
 	hold the partner for good. Its records let it go: they keep its ID as text in deleted_party beside its name and
-	link to it no more, as when Frappe renames the partner. They do so only once nothing else holds the partner; the
-	checks of Frappe run here first without the records, and an invoice, a payment or an entry of the ledger refuses
-	the deletion with the message of Frappe, the records untouched. A partner whose records a filing or an invoice used
-	as evidence stays, by the link of the records: the records of „USt-IdNrn. prüfen“ name the filing, not the
-	invoices behind it, which can be cancelled and deleted."""
+	link to it no more, as when Frappe renames the partner. They do so only when nothing else holds the partner, by
+	the lookups of the checks Frappe runs after on_trash: an invoice, a payment or an entry of the ledger leaves the
+	records untouched, and Frappe refuses the deletion as it would without them. A partner whose records a filing or
+	an invoice used as evidence stays, by the link of the records: the records of „USt-IdNrn. prüfen“ name the
+	filing, not the invoices behind it, which can be cancelled and deleted."""
 	records = frappe.get_all(
 		DOCTYPE,
 		filters={"party_type": doc.doctype, "party": doc.name},
@@ -302,8 +298,8 @@ def release_party(doc: Document, method: str | None = None) -> None:
 	)
 	if not records or any(record.get(field) for record in records for field in SOURCE_FIELDS.values()):
 		return
-	if not doc.flags.force_delete:
-		_refuse_while_linked(doc)
+	if not doc.flags.force_delete and _held_besides_the_records(doc):
+		return
 	table = frappe.qb.DocType(DOCTYPE)
 	(
 		frappe.qb.update(table)
@@ -315,21 +311,12 @@ def release_party(doc: Document, method: str | None = None) -> None:
 	)
 
 
-def _refuse_while_linked(doc: Document) -> None:
-	"""The checks frappe.delete_doc runs after on_trash, without the records of the partner, with the message it
-	gives for a document that can be disabled, as a customer and a supplier can."""
-	try:
-		check_if_doc_is_linked(doc)
-		for link in get_dynamic_linked_docs(doc):
-			if link["reference_doctype"] != DOCTYPE:
-				raise_link_exists_exception(
-					doc, link["reference_doctype"], link["reference_docname"], link["at_position"]
-				)
-	except frappe.LinkExistsError:
-		frappe.throw(
-			_("You can disable this {0} instead of deleting it.").format(_(doc.doctype)),
-			frappe.LinkExistsError,
-		)
+def _held_besides_the_records(doc: Document) -> bool:
+	"""Whether a document other than the records links to the partner, as check_if_doc_is_linked and
+	check_if_doc_is_dynamically_linked of frappe.delete_doc find them."""
+	return bool(get_linked_docs(doc)) or any(
+		link["reference_doctype"] != DOCTYPE for link in get_dynamic_linked_docs(doc)
+	)
 
 
 def latest(company: str, vat_ids: Iterable[str]) -> dict[str, frappe._dict]:
