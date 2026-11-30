@@ -23,6 +23,9 @@ REPORT = MODULE / "report" / REPORT_NAME.replace(" ", "_").replace("-", "_").low
 SCRIPTS = APP / "public" / "js"
 PARTNER_SCRIPT = SCRIPTS / "partner_vat_id.js"
 INVOICE_SCRIPT = SCRIPTS / "sales_invoice_vat_id.js"
+CONFIRMATION_SCRIPT = DOCTYPES / "vat_id_confirmation" / "vat_id_confirmation.js"
+# The handler that lets a partner without business go although confirmations name it.
+RELEASE_PARTY = "steuerbote.steuerbote.doctype.vat_id_confirmation.vat_id_confirmation.release_party"
 SHARED_SCRIPT = SCRIPTS / "vat_id_confirmation.js"
 TRANSLATIONS = APP / "translations" / "de.csv"
 PY_TRANSLATED = re.compile(r"\b_\(\s*\"((?:[^\"\\]|\\.)*)\"")
@@ -125,8 +128,8 @@ class HookFilesTest(TestCase):
 				for doctype in ("Customer", "Supplier", "Address", "Sales Invoice")
 			},
 			{
-				"Customer": {"on_update": f"{partners}.on_party_update"},
-				"Supplier": {"on_update": f"{partners}.on_party_update"},
+				"Customer": {"on_update": f"{partners}.on_party_update", "on_trash": RELEASE_PARTY},
+				"Supplier": {"on_update": f"{partners}.on_party_update", "on_trash": RELEASE_PARTY},
 				"Address": {"on_update": f"{partners}.on_address_update"},
 				"Sales Invoice": {"before_submit": f"{partners}.check_invoice"},
 			},
@@ -265,6 +268,22 @@ class FieldFilesTest(TestCase):
 			read(DOCTYPES / "vat_id_confirmation" / "vat_id_confirmation.py"),
 		)
 
+	def test_a_confirmation_keeps_the_id_of_a_deleted_partner_as_text_and_its_form_says_so(self):
+		"""A deleted partner leaves no link behind; its ID stays as text beside its name, and the form says what
+		happened, for the reader of the proof."""
+		meta = read_json(DOCTYPES / "vat_id_confirmation" / "vat_id_confirmation.json")
+		fields = fields_of("vat_id_confirmation")
+		deleted = fields["deleted_party"]
+		self.assertEqual(
+			(deleted["fieldtype"], deleted.get("read_only"), deleted.get("in_standard_filter")),
+			("Data", 1, 1),
+		)
+		order = meta["field_order"]
+		self.assertEqual(order[order.index("party_name") + 1], "deleted_party")
+		script = read(CONFIRMATION_SCRIPT)
+		self.assertRegex(script, r"refresh\(frm\)\s*\{[^}]*frm\.doc\.deleted_party")
+		self.assertIn("frm.dashboard.set_headline", script)
+
 
 class ReportFilesTest(TestCase):
 	def test_the_worklist_is_a_standard_script_report_of_the_confirmations(self):
@@ -357,7 +376,13 @@ class TranslationFilesTest(TestCase):
 		texts |= {standing.value for standing in Standing}
 		texts |= {level.value for level in Level}
 		texts |= {step["label"] for step in hooks.steuerbote_setup_steps}
-		for path in (PARTNER_SCRIPT, INVOICE_SCRIPT, SHARED_SCRIPT, REPORT / f"{REPORT.name}.js"):
+		for path in (
+			PARTNER_SCRIPT,
+			INVOICE_SCRIPT,
+			SHARED_SCRIPT,
+			CONFIRMATION_SCRIPT,
+			REPORT / f"{REPORT.name}.js",
+		):
 			texts |= set(JS_TRANSLATED.findall(read(path)))
 		fields = custom_fields()
 		for key in [(doctype, name) for doctype in ("Customer", "Supplier") for name in PARTY_FIELDS] + [
@@ -368,7 +393,7 @@ class TranslationFilesTest(TestCase):
 			)
 		for doctype, names in (
 			("vat_return_settings", None),
-			("vat_id_confirmation", ("party_type", "party", "sales_invoice", "started_by")),
+			("vat_id_confirmation", ("party_type", "party", "deleted_party", "sales_invoice", "started_by")),
 		):
 			for name, field in fields_of(doctype).items():
 				if (names is None and (name.startswith("vat_id_") or name == "max_confirmation_age")) or (
