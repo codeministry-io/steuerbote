@@ -52,11 +52,21 @@ if (!window.steuerbote_partner_vat_id) {
 					)
 				);
 			}
+			if (state.pending_at) {
+				// A change waits before its confirmation is asked; the button asks now.
+				const at = moment(frappe.datetime.convert_to_user_tz(state.pending_at));
+				const when = at.isSame(moment(), "day") ? at.format("HH:mm") : frappe.datetime.str_to_user(at.format("YYYY-MM-DD HH:mm"));
+				const ask_now = state.can_ask
+					? ` <button class="btn btn-xs btn-default" data-steuerbote-ask-now>${escape(__("Ask Now"))}</button>`
+					: "";
+				lines.push(`${escape(__("The confirmation is asked at {0}.", [when]))}${ask_now}`);
+			}
 			if (state.queued) {
 				lines.push(escape(__("A confirmation of the USt-IdNr. is waiting in the queue.")));
 				poll_while_queued(frm);
 			}
 			frm.dashboard.set_headline_alert(lines.length ? `<div>${lines.join("<br>")}</div>` : "");
+			frm.layout.message.find("[data-steuerbote-ask-now]").on("click", () => confirm_vat_id(frm, state));
 			if (state.can_ask) {
 				frm.add_custom_button(__("Confirm VAT ID"), () => confirm_vat_id(frm, state));
 			}

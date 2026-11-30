@@ -28,7 +28,7 @@ at night in Germany, at most MAX_PER_RUN numbers a day, and stops at the first s
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from enum import Enum
 from zoneinfo import ZoneInfo
 
@@ -54,6 +54,11 @@ PAUSE_SECONDS = 2
 GERMAN_TIME = ZoneInfo("Europe/Berlin")
 SERVICE_HOURS = (time(5), time(23))
 """When the BZSt answers outside its maintenance, by German time."""
+CHANGE_DELAY_MINUTES = 15
+"""How long a change of a partner waits before its confirmation is asked, unless the settings say otherwise: a partner
+made by mistake can be deleted and a number typed wrong corrected before anything leaves the site. No law asks for the
+query at the change; it is due before the supply (UStAE 6a.8 Abs. 6 Satz 1), which the check of the invoice and the
+button cover."""
 
 
 class Kind(Enum):
@@ -312,6 +317,22 @@ def renew(
 			stop = Stop.UNAVAILABLE
 			break
 	return RenewalRun(tuple(stored), tuple(failed), stop)
+
+
+def change_delay(delays: Iterable[int]) -> int:
+	"""The wait of a partner whose change several companies confirm: the longest of their waits, so that nothing leaves
+	before the wait of each is over; none without a company."""
+	return max((max(0, delay) for delay in delays), default=0)
+
+
+def confirmation_due(pending_since: datetime, delay_minutes: int) -> datetime:
+	"""When the confirmation of a change made at ``pending_since`` is asked."""
+	return pending_since + timedelta(minutes=max(0, delay_minutes))
+
+
+def is_settled(pending_since: datetime, delay_minutes: int, now: datetime) -> bool:
+	"""Whether the wait after the change is over."""
+	return now >= confirmation_due(pending_since, delay_minutes)
 
 
 def in_service_hours(moment: datetime) -> bool:

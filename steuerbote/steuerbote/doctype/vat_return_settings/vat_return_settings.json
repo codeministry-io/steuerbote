@@ -30,6 +30,7 @@
   "teilnehmernummer",
   "vat_id_checks_section",
   "vat_id_check_on_change",
+  "vat_id_change_delay",
   "vat_id_renewal",
   "vat_id_check_suppliers",
   "vat_id_check_german",
@@ -233,6 +234,15 @@
    "label": "Confirm When a Partner Changes"
   },
   {
+   "default": "15",
+   "depends_on": "vat_id_check_on_change",
+   "description": "The minutes a change of a partner waits before its confirmation is asked. Within the wait, a partner created by mistake can be deleted and a number typed wrong corrected before anything leaves the site; several changes give one query with the values the partner has when the wait is over. 0 asks at once. The button, an invoice that needs a confirmation and the daily renewal never wait.",
+   "fieldname": "vat_id_change_delay",
+   "fieldtype": "Int",
+   "label": "Wait After a Change (Minutes)",
+   "non_negative": 1
+  },
+  {
    "default": "0",
    "description": "Off by default. Every morning ask again about each partner whose latest confirmation is as old as the maximum age above or older, one after the other, at most 25 a day. It asks about the enabled customers with a USt-IdNr. that the company deals with, by an account of its own on the partner or a submitted invoice, quotation or order, and with „Confirm Suppliers“ about such suppliers; a partner that deals with no company is asked about only by the button, for the company of the user.",
    "fieldname": "vat_id_renewal",
@@ -403,7 +413,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-25 21:00:00.000000",
+ "modified": "2026-11-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Settings",
