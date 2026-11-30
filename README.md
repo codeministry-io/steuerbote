@@ -35,7 +35,7 @@ Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit 
 <table>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/workspace-steuern.png"><img src="docs/bilder/workspace-steuern.png" width="280" alt="ERPNext mit „Steuern“ in der Leiste links, der Seitenleiste Steuerbote und dem Arbeitsbereich Steuern mit den Abschnitten Fristen, Umsatzsteuer-Voranmeldung, Zusammenfassende Meldung, Jahresmeldungen und Einrichtung"></a><br>
+      <a href="docs/bilder/workspace-steuern.png"><img src="docs/bilder/workspace-steuern.png" width="280" alt="ERPNext mit „Steuerbote“ in der Leiste links, der Seitenleiste Steuerbote und dem Arbeitsbereich Steuern mit den Abschnitten Fristen, Umsatzsteuer-Voranmeldung, Zusammenfassende Meldung, Jahresmeldungen und Einrichtung"></a><br>
       Der Arbeitsbereich „Steuern“ führt zu den Fristen, den Belegen der Umsatzsteuer und der Jahresmeldungen und zur Einrichtung.
     </td>
     <td align="center" valign="top">
@@ -129,9 +129,9 @@ bench --site <site> install-app steuerbote
 
 <a href="docs/bilder/seitenleiste.png"><img src="docs/bilder/seitenleiste.png" align="right" width="150" alt="Seitenleiste Steuerbote mit Steuern, Voranmeldungen, Dauerfristanträgen, Zusammenfassenden Meldungen, offenen und allen USt-IdNr.-Bestätigungen und den geöffneten Gruppen Jahresmeldungen, Übermittlung, Berichte und Einrichtung"></a>
 
-In der Leiste links, bei den Bereichen von ERPNext wie Rechnungswesen und Vertrieb, steht „Steuern“. Der Eintrag öffnet den Arbeitsbereich „Steuern“ mit den offenen Fristen, den Voranmeldungen, den Dauerfristverlängerungen, den Zusammenfassenden Meldungen, den Jahresmeldungen und der Einrichtung. Daneben führt die Seitenleiste zu jeder Liste, jedem Bericht und zu „Steuerbote einrichten“: oben die Voranmeldungen, Dauerfristanträge, Zusammenfassenden Meldungen, die offenen und alle USt-IdNr.-Bestätigungen („Offene Bestätigungen“, „Alle Bestätigungen“), darunter die Gruppen „Jahresmeldungen“, „Übermittlung“, „Berichte“ und „Einrichtung“. Den Eintrag sehen Benutzer mit einer der Rollen Accounts User, Accounts Manager oder System Manager.
+In der Leiste links, bei den Bereichen von ERPNext wie Rechnungswesen und Vertrieb, steht „Steuerbote“. Der Eintrag öffnet den Arbeitsbereich „Steuern“ mit den offenen Fristen, den Voranmeldungen, den Dauerfristverlängerungen, den Zusammenfassenden Meldungen, den Jahresmeldungen und der Einrichtung. Daneben führt die Seitenleiste zu jeder Liste, jedem Bericht und zu „Steuerbote einrichten“: oben die Voranmeldungen, Dauerfristanträge, Zusammenfassenden Meldungen, die offenen und alle USt-IdNr.-Bestätigungen („Offene Bestätigungen“, „Alle Bestätigungen“), darunter die Gruppen „Jahresmeldungen“, „Übermittlung“, „Berichte“ und „Einrichtung“. Den Eintrag sehen Benutzer mit einer der Rollen Accounts User, Accounts Manager oder System Manager.
 
-- Wer die Leiste für alle oder für sich angeordnet hat, bekommt „Steuern“ nicht von selbst dazu, sondern nimmt den Eintrag im Benutzermenü über „Dock verwalten“ auf.
+- Wer die Leiste für alle oder für sich angeordnet hat, bekommt „Steuerbote“ nicht von selbst dazu, sondern nimmt den Eintrag im Benutzermenü über „Dock verwalten“ auf.
 - In der App-Übersicht steht Steuerbote nicht als eigene Kachel, weil es sich in die Leiste von ERPNext einhängt. Als Standard-App eines Benutzers lässt es sich trotzdem wählen. Mehr dazu in [Architektur](docs/architektur.md#platz-im-desk).
 
 ## Dokumentation

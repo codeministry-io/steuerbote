@@ -1,4 +1,4 @@
-"""The desk of a user with the role Accounts User alone: the entry Steuern on the rail and the workspace work for
+"""The desk of a user with the role Accounts User alone: the entry Steuerbote on the rail and the workspace work for
 it, and what only a System Manager may open stays hidden.
 
 The page Steuerbote einrichten is for a System Manager or an Accounts Manager, so its shortcut stays hidden.
