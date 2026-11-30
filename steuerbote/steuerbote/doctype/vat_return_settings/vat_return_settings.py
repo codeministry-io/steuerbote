@@ -87,6 +87,7 @@ class VATReturnSettings(Document):
 		teilnehmernummer: DF.Data | None
 		tolerance: DF.Currency
 		ust_idnr: DF.Data | None
+		vat_id_change_delay: DF.Int
 		vat_id_check_german: DF.Check
 		vat_id_check_on_change: DF.Check
 		vat_id_check_suppliers: DF.Check

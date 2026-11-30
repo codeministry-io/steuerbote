@@ -102,6 +102,9 @@ class TestPartnerVatIds(IntegrationTestCase):
 			[(2026, "monthly", 1)],
 			ust_idnr=OWN_VAT_ID,
 			vat_id_check_on_change=1,
+			# These tests ask at once on a change, as the settings do with a wait of 0; the wait has its own tests in
+			# test_change_delay.py.
+			vat_id_change_delay=0,
 			vat_id_renewal=1,
 			vat_id_check_german=0,
 		)

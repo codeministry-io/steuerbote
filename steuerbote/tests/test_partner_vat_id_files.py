@@ -54,7 +54,14 @@ FRAMEWORK = frozenset(
 		"Warn",
 	}
 )
-PARTY_FIELDS = ("steuernummer", "foreign_tax_id", "vat_id_status", "vat_id_checked_on", "vat_id_confirmation")
+PARTY_FIELDS = (
+	"steuernummer",
+	"foreign_tax_id",
+	"vat_id_status",
+	"vat_id_checked_on",
+	"vat_id_confirmation",
+	"vat_id_pending_since",
+)
 INVOICE_FIELDS = ("vat_id_confirmation", "vat_id_release_reason")
 
 
@@ -128,8 +135,16 @@ class HookFilesTest(TestCase):
 				for doctype in ("Customer", "Supplier", "Address", "Sales Invoice")
 			},
 			{
-				"Customer": {"on_update": f"{partners}.on_party_update", "on_trash": RELEASE_PARTY},
-				"Supplier": {"on_update": f"{partners}.on_party_update", "on_trash": RELEASE_PARTY},
+				"Customer": {
+					"before_save": f"{partners}.keep_pending_mark",
+					"on_update": f"{partners}.on_party_update",
+					"on_trash": RELEASE_PARTY,
+				},
+				"Supplier": {
+					"before_save": f"{partners}.keep_pending_mark",
+					"on_update": f"{partners}.on_party_update",
+					"on_trash": RELEASE_PARTY,
+				},
 				"Address": {"on_update": f"{partners}.on_address_update"},
 				"Sales Invoice": {"before_submit": f"{partners}.check_invoice"},
 			},
@@ -137,15 +152,46 @@ class HookFilesTest(TestCase):
 		self.assertIn("File", hooks.doc_events)
 
 	def test_the_renewal_runs_each_morning_after_the_maintenance_of_the_bzst(self):
-		(schedule,) = hooks.scheduler_events["cron"]
-		self.assertEqual(
-			hooks.scheduler_events["cron"][schedule],
-			["steuerbote.steuerbote.partner_vat_ids.renew_confirmations"],
-		)
+		renewal = "steuerbote.steuerbote.partner_vat_ids.renew_confirmations"
+		(schedule,) = (cron for cron, methods in hooks.scheduler_events["cron"].items() if renewal in methods)
+		self.assertEqual(hooks.scheduler_events["cron"][schedule], [renewal])
 		minute, hour, *rest = schedule.split()
 		self.assertEqual(rest, ["*", "*", "*"])
 		self.assertTrue(5 <= int(hour) < 23 and 0 <= int(minute) < 60)
 		self.assertIn("steuerbote.steuerbote.partner_vat_ids.fill_statuses", hooks.after_migrate)
+
+	def test_the_changes_that_waited_are_sent_every_five_minutes_and_go_with_the_app(self):
+		self.assertEqual(
+			hooks.scheduler_events["cron"]["*/5 * * * *"],
+			["steuerbote.steuerbote.partner_vat_ids.send_pending_confirmations"],
+		)
+		self.assertEqual(hooks.before_uninstall, ["steuerbote.uninstall.remove_scheduled_jobs"])
+		fields = custom_fields()
+		for doctype in ("Customer", "Supplier"):
+			with self.subTest(doctype=doctype):
+				pending = fields[(doctype, "vat_id_pending_since")]
+				self.assertEqual(
+					(
+						pending["fieldtype"],
+						pending["hidden"],
+						pending["read_only"],
+						pending["no_copy"],
+						pending["print_hide"],
+						pending["module"],
+					),
+					("Datetime", 1, 1, 1, 1, "Steuerbote"),
+				)
+		self.assertEqual(literal(PARTNERS, "PENDING_FIELD"), "vat_id_pending_since")
+
+	def test_the_form_of_a_partner_says_when_a_waiting_confirmation_is_asked_and_asks_it_now(self):
+		script = read(PARTNER_SCRIPT)
+		self.assertIn("state.pending_at", script)
+		self.assertIn('__("The confirmation is asked at {0}.", [', script)
+		self.assertIn('__("Ask Now")', script)
+		self.assertIn("confirm_vat_id(frm, state)", script)
+		self.assertEqual(
+			translations()["The confirmation is asked at {0}."], "Bestätigung wird um {0} Uhr angefragt."
+		)
 
 	def test_the_forms_load_their_scripts_and_list_the_confirmations(self):
 		self.assertEqual(
@@ -197,10 +243,11 @@ class FieldFilesTest(TestCase):
 				self.assertEqual([field["insert_after"] for field in ours], ["tax_id", *PARTY_FIELDS[:-1]])
 				self.assertEqual({field["module"] for field in ours}, {"Steuerbote"})
 				self.assertEqual(
-					[field["fieldtype"] for field in ours], ["Data", "Data", "Select", "Date", "Link"]
+					[field["fieldtype"] for field in ours],
+					["Data", "Data", "Select", "Date", "Link", "Datetime"],
 				)
 				self.assertEqual(ours[2]["options"].split("\n"), list(statuses))
-				self.assertEqual([field["read_only"] for field in ours], [0, 0, 1, 1, 1])
+				self.assertEqual([field["read_only"] for field in ours], [0, 0, 1, 1, 1, 1])
 				self.assertEqual(fields[(doctype, "vat_id_confirmation")]["options"], "VAT ID Confirmation")
 
 	def test_the_invoice_keeps_its_confirmation_and_the_reason_to_submit_all_the_same(self):
@@ -226,6 +273,7 @@ class FieldFilesTest(TestCase):
 			},
 			{
 				"vat_id_check_on_change": "0",
+				"vat_id_change_delay": "15",
 				"vat_id_renewal": "0",
 				"vat_id_check_suppliers": "1",
 				"vat_id_check_german": "1",
@@ -237,6 +285,14 @@ class FieldFilesTest(TestCase):
 		for name in ("vat_id_invoice_goods", "vat_id_invoice_services"):
 			self.assertEqual(fields[name]["options"].split("\n"), [level.value for level in Level])
 		self.assertEqual(fields["max_confirmation_age"]["default"], "90")
+		delay = fields["vat_id_change_delay"]
+		self.assertEqual((delay["fieldtype"], delay["non_negative"]), ("Int", 1))
+		self.assertEqual(
+			literal(PARTNERS.parent.parent / "vatid" / "partners.py", "CHANGE_DELAY_MINUTES"), 15
+		)
+		order = read_json(DOCTYPES / "vat_return_settings" / "vat_return_settings.json")["field_order"]
+		self.assertEqual(order[order.index("vat_id_check_on_change") + 1], "vat_id_change_delay")
+		self.assertIn("0 asks at once", delay["description"])
 
 	def test_the_settings_and_the_setup_say_which_partners_the_automatic_check_sends(self):
 		"""The partners of a company are those it deals with; a partner that deals with no company is asked about by no

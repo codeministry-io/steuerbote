@@ -105,6 +105,7 @@ doc_events = {
 	},
 	**{
 		doctype: {
+			"before_save": "steuerbote.steuerbote.partner_vat_ids.keep_pending_mark",
 			"on_update": "steuerbote.steuerbote.partner_vat_ids.on_party_update",
 			"on_trash": "steuerbote.steuerbote.doctype.vat_id_confirmation.vat_id_confirmation.release_party",
 		}
@@ -136,12 +137,19 @@ override_doctype_dashboards = {
 # Steuerbote loads the Mindestversionsliste of ERiC and tells the System Managers of what the installed runtimes
 # lack, as the ERiC licence asks the Softwarehersteller to check regularly for new versions (§ 5 Abs. 4). Every
 # morning, after the maintenance window of the BZSt from 23:00 to 05:00, the confirmations of USt-IdNrn. that are
-# due are renewed.
+# due are renewed. Every five minutes the confirmations of changed partners whose wait is over are sent.
 scheduler_events = {
 	"daily": ["steuerbote.steuerbote.deadlines.send_reminders"],
 	"weekly": ["steuerbote.steuerbote.doctype.eric_settings.eric_settings.check_versions"],
-	"cron": {"30 6 * * *": ["steuerbote.steuerbote.partner_vat_ids.renew_confirmations"]},
+	"cron": {
+		"30 6 * * *": ["steuerbote.steuerbote.partner_vat_ids.renew_confirmations"],
+		"*/5 * * * *": ["steuerbote.steuerbote.partner_vat_ids.send_pending_confirmations"],
+	},
 }
+
+# Uninstalling deletes the custom fields of the module with it (frappe.installer.remove_app deletes every record that
+# links to the Module Def), but not the Scheduled Job Types, which bench migrate removes only on the next run.
+before_uninstall = ["steuerbote.uninstall.remove_scheduled_jobs"]
 
 # bench migrate runs after every update of the app; the ERiC Settings then show the version it brings, and each
 # customer and supplier with a USt-IdNr. gets the status of its confirmation once.

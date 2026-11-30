@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime
 
 import frappe
 from frappe import _
-from frappe.utils import cint, escape_html, formatdate, getdate
+from frappe.utils import cint, escape_html, formatdate, get_datetime, getdate, now_datetime
 from frappe.utils.background_jobs import is_job_enqueued
 
 from steuerbote import vatid
@@ -74,6 +74,9 @@ STATUS_FIELD = "vat_id_status"
 CHECKED_ON_FIELD = "vat_id_checked_on"
 LATEST_FIELD = "vat_id_confirmation"
 RELEASE_FIELD = "vat_id_release_reason"
+# When a change of the partner was saved whose confirmation waits (partners.CHANGE_DELAY_MINUTES); empty when none
+# waits. Only the server sets it.
+PENDING_FIELD = "vat_id_pending_since"
 
 # The triggers a VAT ID Confirmation names; the Zusammenfassende Meldung and the Voranmeldung name their own.
 MANUAL = "Manual"
@@ -330,6 +333,8 @@ class CompanyPolicy:
 	services: Policy
 	german: bool = False
 	"""Whether the company checks German USt-IdNrn. at VIES."""
+	change_delay: int = partners.CHANGE_DELAY_MINUTES
+	"""The minutes a change of a partner waits before its confirmation is asked; 0 asks at once."""
 
 
 def company_policy(company: str) -> CompanyPolicy | None:
@@ -347,6 +352,7 @@ def company_policy(company: str) -> CompanyPolicy | None:
 			"vat_id_invoice_goods",
 			"vat_id_invoice_services",
 			"vat_id_check_german",
+			"vat_id_change_delay",
 		],
 		as_dict=True,
 	)
@@ -363,6 +369,7 @@ def company_policy(company: str) -> CompanyPolicy | None:
 		Policy(_level(settings.vat_id_invoice_goods, Level.BLOCK), _days(settings.vat_id_goods_max_age, 0)),
 		Policy(_level(settings.vat_id_invoice_services, Level.WARN), max_age),
 		bool(cint(settings.vat_id_check_german)),
+		_days(settings.vat_id_change_delay, partners.CHANGE_DELAY_MINUTES),
 	)
 
 
@@ -432,12 +439,17 @@ def user_company() -> str | None:
 
 
 def companies_asking(
-	party_type: str, party: str, trigger: str, source: tuple[str, str] | None, number: Kind = Kind.CONFIRMABLE
+	party_type: str,
+	party: str,
+	trigger: str,
+	source: tuple[str, str] | None,
+	number: Kind = Kind.CONFIRMABLE,
+	company: str | None = None,
 ) -> list[CompanyPolicy]:
-	"""The companies that confirm the partner's number of the kind ``number`` for the trigger: for an invoice its
-	company, else those of companies_for."""
-	if source and source[0] == "Sales Invoice":
-		company = frappe.db.get_value("Sales Invoice", source[1], "company")
+	"""The companies that confirm the partner's number of the kind ``number`` for the trigger: the ``company`` given,
+	for an invoice its company, else those of companies_for."""
+	if company or (source and source[0] == "Sales Invoice"):
+		company = company or frappe.db.get_value("Sales Invoice", source[1], "company")
 		policy = company_policy(company) if company else None
 		return [policy] if policy and number.checked(policy.german) else []
 	return companies_for(party_type, party, trigger, number)
@@ -535,10 +547,17 @@ def on_address_update(doc, method: str | None = None) -> None:
 
 
 def request(
-	party_type: str, party: str, trigger: str, source: tuple[str, str] | None = None, throw: bool = False
+	party_type: str,
+	party: str,
+	trigger: str,
+	source: tuple[str, str] | None = None,
+	throw: bool = False,
+	at_once: bool = False,
 ) -> bool:
 	"""Put the confirmation of the partner's number into the background, if a company confirms it and the user may
-	ask; returns whether it is queued. A confirmation of the same partner that waits in the queue takes this one in."""
+	ask; returns whether it is queued or waits. A change waits as long as the settings of its companies say
+	(partners.change_delay), unless ``at_once``: the partner is marked, and send_pending_confirmations sends it when
+	the wait is over. A confirmation of the same partner that waits in the queue takes this one in."""
 	values = frappe.db.get_value(party_type, party, ["tax_id", "disabled"], as_dict=True)
 	if not values or (cint(values.disabled) and trigger != MANUAL):
 		return False
@@ -551,7 +570,8 @@ def request(
 				)
 			)
 		return False
-	if not companies_asking(party_type, party, trigger, source, number_kind):
+	asking = companies_asking(party_type, party, trigger, source, number_kind)
+	if not asking:
 		if throw and number_kind is Kind.GERMAN and companies_asking(party_type, party, trigger, source):
 			frappe.throw(
 				_(
@@ -567,6 +587,20 @@ def request(
 		return False
 	if not may_ask(*(source or (party_type, party)), throw=throw):
 		return False
+	if trigger == CHANGED and not at_once and partners.change_delay(policy.change_delay for policy in asking):
+		mark_pending(party_type, party)
+		return True
+	return _enqueue(party_type, party, trigger, source)
+
+
+def _enqueue(
+	party_type: str,
+	party: str,
+	trigger: str,
+	source: tuple[str, str] | None = None,
+	company: str | None = None,
+	after_commit: bool = True,
+) -> bool:
 	job_id = party_job_id(party_type, party)
 	if is_job_enqueued(job_id):
 		return True
@@ -575,15 +609,75 @@ def request(
 		queue="long",
 		timeout=PARTY_JOB_TIMEOUT,
 		job_id=job_id,
-		enqueue_after_commit=True,
+		enqueue_after_commit=after_commit,
 		party_type=party_type,
 		party=party,
 		trigger=trigger,
 		source_doctype=source[0] if source else None,
 		source_name=source[1] if source else None,
+		company=company,
 		user=frappe.session.user,
 	)
 	return True
+
+
+# The wait after a change
+
+
+def mark_pending(party_type: str, party: str) -> None:
+	"""Mark the partner as changed now, unless a change already waits: the wait runs from the first change, so that
+	further changes neither postpone the query nor add one."""
+	if not frappe.db.get_value(party_type, party, PENDING_FIELD):
+		frappe.db.set_value(party_type, party, PENDING_FIELD, now_datetime(), update_modified=False)
+
+
+def clear_pending(party_type: str, party: str) -> None:
+	if frappe.db.exists(party_type, party):
+		frappe.db.set_value(party_type, party, PENDING_FIELD, None, update_modified=False)
+
+
+def keep_pending_mark(doc, method: str | None = None) -> None:
+	"""doc_events before_save of Customer and Supplier: the mark is the server's. The form holds the partner as it
+	loaded it, without a mark set since, and a copy brings the mark of its original."""
+	doc.set(
+		PENDING_FIELD, None if doc.is_new() else frappe.db.get_value(doc.doctype, doc.name, PENDING_FIELD)
+	)
+
+
+def pending_at(party_type: str, party: str) -> datetime | None:
+	"""When the waiting confirmation of a change of the partner is asked, None when none waits."""
+	since = frappe.db.get_value(party_type, party, PENDING_FIELD)
+	if not since:
+		return None
+	return partners.confirmation_due(get_datetime(since), _wait(party_type, party))
+
+
+def _wait(party_type: str, party: str) -> int:
+	"""The wait of a change of the partner now: that of the companies that confirm it on a change (companies_for)."""
+	number_kind = partners.kind(frappe.db.get_value(party_type, party, "tax_id"))
+	if not number_kind.checked(german=True):
+		return 0
+	return partners.change_delay(
+		policy.change_delay for policy in companies_for(party_type, party, CHANGED, number_kind)
+	)
+
+
+def send_pending_confirmations() -> None:
+	"""scheduler_events, every five minutes: send the confirmation of each changed partner whose wait is over. request()
+	checks again what the change did: the partner exists, its number is one a service checks, and a company that deals
+	with it confirms on a change; the job asks with the values the partner has then. A partner deleted within the wait
+	took its mark with it."""
+	now = now_datetime()
+	for party_type in PARTY_TYPES:
+		if not frappe.db.has_column(party_type, PENDING_FIELD):
+			continue
+		for row in frappe.get_all(
+			party_type, filters={PENDING_FIELD: ["is", "set"]}, fields=["name", PENDING_FIELD]
+		):
+			if not partners.is_settled(get_datetime(row[PENDING_FIELD]), _wait(party_type, row.name), now):
+				continue
+			clear_pending(party_type, row.name)
+			request(party_type, row.name, CHANGED, at_once=True)
 
 
 def party_job_id(party_type: str, party: str) -> str:
@@ -617,12 +711,15 @@ def run_party_confirmation(
 	source_doctype: str | None = None,
 	source_name: str | None = None,
 	user: str | None = None,
+	company: str | None = None,
 ) -> None:
-	"""The background job of request(): confirm the partner's number for each company that confirms it, unless a
-	query of today answers the question already, each confirmation committed at once as the proof of queries the
-	service received; then the status of the partner, which the end of the job commits, and a notice to the user who
-	started it."""
+	"""The background job of request(): confirm the partner's number for each company that confirms it, or for
+	``company``, unless a query of today answers the question already, each confirmation committed at once as the
+	proof of queries the service received; then the status of the partner, which the end of the job commits, and a
+	notice to the user who started it. It asks with the values the partner has now, so a change that waits is answered
+	with it."""
 	stored, failed = 0, []
+	clear_pending(party_type, party)
 	try:
 		tax_id = frappe.db.get_value(party_type, party, "tax_id")
 		number_kind = partners.kind(tax_id)
@@ -630,7 +727,7 @@ def run_party_confirmation(
 			number = vatid.normalize(tax_id)
 			details = party_details(party_type, party) if number_kind is Kind.CONFIRMABLE else None
 			source = (source_doctype, source_name) if source_doctype and source_name else None
-			for policy in companies_asking(party_type, party, trigger, source, number_kind):
+			for policy in companies_asking(party_type, party, trigger, source, number_kind, company):
 				outcome = _confirm(policy, number, details, (party_type, party), trigger, source)
 				if outcome is Asked.FAILED:
 					failed.append(policy.company)
@@ -810,6 +907,7 @@ def check_invoice(doc, method: str | None = None) -> None:
 	kennzahlen = invoice_kennzahlen(doc)
 	if not kennzahlen:
 		return
+	asked_now = _ask_waiting_change_now(doc)
 	vat_id = doc.get("tax_id") or frappe.db.get_value(CUSTOMER, doc.customer, "tax_id")
 	number_kind = partners.kind(vat_id)
 	number = vatid.normalize(vat_id or "")
@@ -840,6 +938,13 @@ def check_invoice(doc, method: str | None = None) -> None:
 		)
 		frappe.msgprint(f"{text} {next_step}", title=title, indicator="orange")
 		return
+	if asked_now:
+		text = "{} {}".format(
+			text,
+			_(
+				"The confirmation of the changed customer was waiting and is asked now; wait for the notice that it has finished."
+			),
+		)
 	reason = (doc.get(RELEASE_FIELD) or "").strip()
 	if finding.releasable and reason:
 		frappe.msgprint(
@@ -865,6 +970,15 @@ def check_invoice(doc, method: str | None = None) -> None:
 		).format(text),
 		title=title,
 	)
+
+
+def _ask_waiting_change_now(doc) -> bool:
+	"""An invoice that needs a confirmation does not wait for the change of its customer: its confirmation is queued at
+	once for the company of the invoice, past the commit of the invoice, which a refusal never commits. The job takes
+	the mark away. Returns whether it was queued."""
+	if not frappe.db.get_value(CUSTOMER, doc.customer, PENDING_FIELD) or not may_ask(doc.doctype, doc.name):
+		return False
+	return _enqueue(CUSTOMER, doc.customer, INVOICE, company=doc.company, after_commit=False)
 
 
 def invoice_kennzahlen(doc) -> tuple[str, ...]:
@@ -989,6 +1103,7 @@ def vat_id_state(party_type: str, party: str) -> dict:
 		"assigned": bool(dealings(party_type, [party]).get(party)),
 		"can_ask": bool(rows) and may_ask(party_type, party),
 		"queued": is_job_enqueued(party_job_id(party_type, party)),
+		"pending_at": pending_at(party_type, party),
 	}
 
 
