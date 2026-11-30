@@ -154,10 +154,10 @@ class Desk:
 		self.page.screenshot(path=path, animations="disabled")
 
 	def open_steuern_from_the_rail(self) -> None:
-		"""From the apps screen into ERPNext, and through the entry Steuern of its rail."""
+		"""From the apps screen into ERPNext, and through the entry Steuerbote of its rail."""
 		self.page.get_by_text("ERPNext", exact=True).click()
 		rail = self.page.get_by_role("navigation", name="Apps")
-		rail.get_by_role("button", name="Steuern", exact=True).click()
+		rail.get_by_role("button", name="Steuerbote", exact=True).click()
 
 	def open_sidebar_groups(self) -> None:
 		"""Open each group of the sidebar that is closed, as a click on its heading does."""

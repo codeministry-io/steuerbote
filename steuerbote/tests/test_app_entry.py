@@ -7,6 +7,7 @@ import frappe
 from frappe.apps import get_apps, get_route
 from frappe.boot import get_app_data, get_app_rail_host_map, get_module_sidebars
 from frappe.desk.desktop import get_workspaces
+from frappe.modules.import_file import import_file_by_path
 from frappe.tests import IntegrationTestCase
 
 from steuerbote.permissions import APP_ROLES
@@ -15,6 +16,11 @@ ACCOUNTANT = "steuerbote-desk-buchhaltung@example.com"
 SALES = "steuerbote-desk-vertrieb@example.com"
 WORKSPACE = "Steuern"
 SHELL = "Steuerbote"
+# The rail of ERPNext names the entry of Steuerbote after the app, not after its workspace.
+RAIL_ENTRY = "Steuerbote"
+DOCK = "steuerbote"
+# The dock as sites installed it before the entry carried the name of the app.
+EARLIER_DOCK = {"modified": "2026-11-20 12:00:00.000000", "title": "Steuern"}
 APPS_SCREEN_ENTRY = {
 	"name": "steuerbote",
 	"logo": "/assets/steuerbote/images/steuerbote-logo.svg",
@@ -88,12 +94,32 @@ class AppEntryTest(IntegrationTestCase):
 			erpnext = next(app for app in get_app_data() if app["app_name"] == "erpnext")
 			sidebars = get_module_sidebars()
 		rail = [(row["link_type"], row["link_to"], row["title"]) for row in erpnext["dock"]]
-		self.assertIn(("Sidebar", SHELL, WORKSPACE), rail)
+		self.assertIn(("Sidebar", SHELL, RAIL_ENTRY), rail)
 		self.assertIn(("Sidebar", "Accounts"), [(link_type, link_to) for link_type, link_to, _ in rail])
 		self.assertEqual(sidebars[SHELL]["app"], "steuerbote")
 
-	def test_the_rail_shows_steuern_only_to_who_may_open_the_sidebar(self):
+	def test_the_rail_shows_steuerbote_only_to_who_may_open_the_sidebar(self):
 		"""The desk draws a rail entry only for a sidebar in the user's boot, and the boot leaves out a
 		sidebar with nothing the user may open."""
 		with self.desk_of(SALES):
 			self.assertNotIn(SHELL, get_module_sidebars())
+
+
+class EarlierDockTest(IntegrationTestCase):
+	"""A site installed with an earlier dock gets the entry under the name of the app from bench migrate, which
+	imports a standard file only when its modified is later than that of the record (import_file_by_path)."""
+
+	def test_migrate_renames_the_entry_of_a_site_installed_with_the_label_steuern(self):
+		(row,) = frappe.get_doc("Dock", DOCK).items
+		frappe.db.set_value("Dock Item", row.name, "title", EARLIER_DOCK["title"], update_modified=False)
+		frappe.db.set_value("Dock", DOCK, "modified", EARLIER_DOCK["modified"], update_modified=False)
+
+		import_file_by_path(
+			frappe.get_app_path("steuerbote", "dock", DOCK, f"{DOCK}.json"), ignore_version=True
+		)
+
+		entries = [(row.link_type, row.link_to, row.title) for row in frappe.get_doc("Dock", DOCK).items]
+		self.assertEqual(entries, [("Sidebar", SHELL, RAIL_ENTRY)])
+		self.assertEqual(
+			frappe.get_all("Dock", filters={"app": "steuerbote", "standard": 1}, pluck="name"), [DOCK]
+		)

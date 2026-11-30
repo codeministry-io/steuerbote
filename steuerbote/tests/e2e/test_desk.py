@@ -1,4 +1,4 @@
-"""The way in: the login of the Administrator, the entry Steuern on the rail of ERPNext, the workspace Steuern with
+"""The way in: the login of the Administrator, the entry Steuerbote on the rail of ERPNext, the workspace Steuern with
 its sections, shortcuts and number card, and the sidebar Steuerbote with its groups and icons. The tests of the
 sidebar and the workspace leave a screenshot of each under --output.
 

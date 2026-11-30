@@ -58,7 +58,14 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # Names of the app that read the same in every language.
 GERMAN_NAMES = frozenset(
-	{"Steuern", "Offene Voranmeldungen", "UStVA Kennzahlen", "Offene Fristen", "E-Bilanz Positionen"}
+	{
+		"Steuerbote",
+		"Steuern",
+		"Offene Voranmeldungen",
+		"UStVA Kennzahlen",
+		"Offene Fristen",
+		"E-Bilanz Positionen",
+	}
 )
 # The German that Frappe shows for the framework labels of the shortcuts and the sidebar.
 FRAMEWORK_GERMAN = {"Reports": "Berichte", "Settings": "Einstellungen", "Setup": "Einrichtung"}
@@ -520,14 +527,14 @@ class AppEntryFilesTest(TestCase):
 		)
 		self.assertIn("frappe/erpnext", hooks.required_apps)
 
-	def test_the_rail_entry_opens_the_sidebar_of_the_module_as_steuern(self):
+	def test_the_rail_entry_opens_the_sidebar_of_the_module_under_the_name_of_the_app(self):
 		(item,) = self.dock["items"]
 		self.assertEqual(
 			{key: item[key] for key in ("link_type", "link_to", "title", "hidden", "added")},
 			{
 				"link_type": "Sidebar",
 				"link_to": read_json(SIDEBAR)["name"],
-				"title": read_json(WORKSPACE)["name"],
+				"title": hooks.app_title,
 				"hidden": 0,
 				"added": 0,
 			},
