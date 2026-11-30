@@ -390,3 +390,26 @@ class PartyLabelTest(TestCase):
 	def test_a_name_without_an_id_and_nothing_at_all(self):
 		self.assertEqual(partners.party_label(None, "Muster GmbH"), "Muster GmbH")
 		self.assertEqual(partners.party_label(None, None), "")
+
+
+class ChangeDelayTest(TestCase):
+	"""A change of a partner waits before its confirmation is asked, so that a partner made by mistake can be deleted
+	and a number typed wrong corrected before anything leaves the site; several changes within the wait give one
+	query."""
+
+	def test_the_wait_is_fifteen_minutes_unless_the_settings_say_otherwise(self):
+		self.assertEqual(partners.CHANGE_DELAY_MINUTES, 15)
+
+	def test_a_partner_of_several_companies_waits_for_the_longest_wait_of_them(self):
+		self.assertEqual(partners.change_delay([15, 0, 30]), 30)
+		self.assertEqual(partners.change_delay([0]), 0)
+		self.assertEqual(partners.change_delay([]), 0, "no company asks: nothing to wait for")
+		self.assertEqual(partners.change_delay([-5]), 0, "a negative wait is none")
+
+	def test_the_confirmation_is_due_once_the_wait_is_over(self):
+		changed = datetime(2026, 11, 30, 14, 20)
+		self.assertEqual(partners.confirmation_due(changed, 15), datetime(2026, 11, 30, 14, 35))
+		self.assertFalse(partners.is_settled(changed, 15, datetime(2026, 11, 30, 14, 34, 59)))
+		self.assertTrue(partners.is_settled(changed, 15, datetime(2026, 11, 30, 14, 35)))
+		self.assertTrue(partners.is_settled(changed, 0, changed), "0: at once")
+		self.assertEqual(partners.confirmation_due(changed, -1), changed)
