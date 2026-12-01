@@ -37,6 +37,7 @@ ACCOUNTS = {
 }
 WITHOUT_NUMBER = "Steuer Sonderfall"
 CHECK = "STEUERVORLAGE-OHNE-KENNZAHL"
+BALANCE = "STEUERVORLAGE-SALDO-OHNE-KENNZAHL"
 
 
 def euros(amount: int) -> str:
@@ -173,22 +174,24 @@ class TestTaxTemplateCheck(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "mit Kontonummer|with an account number"):
 			saved.watch_template_accounts()
 
-	def test_berechnen_gives_a_hint_per_account_without_place_and_holds_nothing(self):
+	def test_berechnen_names_each_account_without_place_and_a_balance_on_one_holds_the_return(self):
 		doc = self.calculated(10)
-		self.assertEqual((doc.ready, doc.status), (1, "Bereit"))
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 		with_balance = (
 			f"Konto 1775 Umsatzsteuer 16 % aus den Steuervorlagen „{self.templates['16']}“ und "
 			f"„{self.templates['items']}“ hat keinen Platz in der Kontenzuordnung und im Zeitraum einen "
 			f"Saldo von {euros(16)} im Haben (Soll {euros(0)}, Haben {euros(16)}), der in keine Kennzahl "
-			"eingeht."
+			"eingeht. Ordnen Sie es in der Kontenzuordnung unter „Zuordnungen“ einer Kennzahl zu, prüfen Sie es "
+			"unter „Verprobungen“ als Steuerkonto, oder beobachten Sie es unter „Beobachtete Konten“. Bis dahin "
+			"ist die Meldung nicht bereit."
 		)
 		without_number = (
 			f"Konto {WITHOUT_NUMBER} aus der Steuervorlage „{self.templates['items']}“ hat keine "
 			"Kontonummer, deshalb kann keine Regel der Kontenzuordnung es zuordnen."
 		)
 		self.assertEqual(
-			[(row.severity, row.text) for row in doc.hints if row.code == CHECK],
-			[("Hinweis", with_balance), ("Hinweis", without_number)],
+			[(row.code, row.severity, row.text) for row in doc.hints if row.code in (CHECK, BALANCE)],
+			[(BALANCE, "Fehler", with_balance), (CHECK, "Hinweis", without_number)],
 		)
 
 	def test_a_month_without_postings_names_the_account_without_a_balance(self):
@@ -204,4 +207,97 @@ class TestTaxTemplateCheck(IntegrationTestCase):
 		doc = self.calculated(10)
 		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 		self.assertEqual([row.account_number for row in doc.unmapped], ["1775"])
-		self.assertEqual([row.code for row in doc.hints if row.code == CHECK], [CHECK])
+		self.assertEqual([row.code for row in doc.hints if row.code in (CHECK, BALANCE)], [CHECK])
+
+
+ACQUIRING = "Steuerbote Test Erwerb GmbH"
+ACQUIRING_ABBR = "STEW"
+# ERPNext's own SKR03 chart with its German tax set-up: the template of an acquisition from the EU books the input tax on
+# 1574 and the tax owed on 1774, but the chart has no account 3425 for the base, so the defaults keep no Verprobung of
+# the acquisitions at 19 %.
+ACQUIRING_ACCOUNTS = {
+	"4930": ("Bürobedarf", "Expense"),
+	"1574": ("Abziehbare Vorsteuer aus innergemeinschaftlichem Erwerb 19 %", "Asset"),
+	"1774": ("Umsatzsteuer aus innergemeinschaftlichem Erwerb 19 %", "Liability"),
+	"1200": ("Bank", "Asset"),
+}
+
+
+class TestAcquisitionWithoutBaseAccount(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_company(ACQUIRING, ACQUIRING_ABBR)
+		a = cls.account = {
+			number: make_account(ACQUIRING, number, name, root_type)
+			for number, (name, root_type) in ACQUIRING_ACCOUNTS.items()
+		}
+		make_settings(ACQUIRING, [(2026, "monthly", 1)])
+		make_mapping(ACQUIRING)
+		cls.template = make_template(
+			ACQUIRING,
+			ACQUIRING_ABBR,
+			"Purchase Taxes and Charges Template",
+			"Lieferung aus der EU",
+			[a["1574"], a["1774"]],
+		)
+		post_journal_entry(
+			ACQUIRING,
+			"2026-10-15",
+			[(a["4930"], 200, 0), (a["1574"], 38, 0), (a["1774"], 0, 38), (a["1200"], 0, 200)],
+		)
+
+	def roll_back_afterwards(self) -> None:
+		frappe.db.savepoint("acquisition_test")
+		self.addCleanup(frappe.db.rollback, save_point="acquisition_test")
+
+	def calculated(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": ACQUIRING,
+				"year": 2026,
+				"rhythm": "monthly",
+				"period_index": 10,
+			}
+		).insert()
+		doc.calculate()
+		doc.reload()
+		return doc
+
+	def test_input_tax_of_an_acquisition_whose_tax_has_no_place_is_not_ready_and_names_the_mapping(self):
+		self.roll_back_afterwards()
+		doc = self.calculated()
+		self.assertEqual(
+			{row.kennzahl: row.amount for row in doc.kennzahlen if row.kennzahl in ("61", "89")}, {"61": 38}
+		)
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		errors = {row.code: row.text for row in doc.hints if row.severity == "Fehler"}
+		self.assertEqual(set(errors), {BALANCE, "VORSTEUER-UEBER-ERWERBSTEUER"})
+		self.assertIn(
+			"Die Vorgaben für SKR03 prüfen es in der Verprobung „Umsatzsteuer aus innergemeinschaftlichem Erwerb "
+			"19 %“, die die Bemessungsgrundlage eines Belegs ohne Grundlagenkonto in Kz 89 meldet. Die Verprobung "
+			"braucht ein Grundlagenkonto der Vorgabe, etwa 3425",
+			errors[BALANCE],
+		)
+
+	def test_with_the_base_account_of_the_defaults_the_verprobung_derives_the_base_and_the_return_is_consistent(
+		self,
+	):
+		self.roll_back_afterwards()
+		make_account(
+			ACQUIRING,
+			"3425",
+			"Innergemeinschaftlicher Erwerb 19 % Vorsteuer und 19 % Umsatzsteuer",
+			"Expense",
+		)
+		mapping = frappe.get_doc("VAT Return Mapping", ACQUIRING)
+		offered = [row["id"] for row in mapping.compare_with_defaults()["differences"] if row["proposes"]]
+		self.assertIn("check:Umsatzsteuer aus innergemeinschaftlichem Erwerb 19 %", offered)
+		mapping.update_from_defaults(offered)
+		doc = self.calculated()
+		self.assertEqual(
+			{row.kennzahl: row.amount for row in doc.kennzahlen if row.kennzahl in ("61", "89")},
+			{"61": 38, "89": 200},
+		)
+		self.assertEqual([row.code for row in doc.hints if row.severity == "Fehler"], [])

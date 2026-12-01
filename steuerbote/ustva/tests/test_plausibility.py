@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest import TestCase
 
 from steuerbote.ustva import KENNZAHLEN, Period
-from steuerbote.ustva.calculation import AccountBalance, DerivedBase
+from steuerbote.ustva.calculation import AccountBalance, DerivedBase, KennzahlValue
 from steuerbote.ustva.defaults import SKR03
 from steuerbote.ustva.plausibility import (
 	DEFAULT_CONFIRMATION_AGE,
@@ -25,6 +25,7 @@ from steuerbote.ustva.plausibility import (
 	compare,
 	comparison_hints,
 	confirmable,
+	consistency_hints,
 	derived_base_hints,
 	hints,
 	holds,
@@ -1030,6 +1031,7 @@ class HintsTest(TestCase):
 				Code.PERIOD_NOT_ENDED,
 				Code.ZM_WITHOUT_RHYTHM,
 				Code.ASSET_SALE_TAX_FREE,
+				Code.BASE_WITHOUT_TAX,
 			},
 		)
 
@@ -1038,7 +1040,15 @@ class HintsTest(TestCase):
 		the Voranmeldung as in the Zusammenfassende Meldung; the remarks of the return carry it."""
 		self.assertEqual(
 			{code for code, severity in SEVERITIES.items() if severity is Severity.ERROR},
-			{Code.EU_WITHOUT_VAT_ID, Code.VAT_ID_INVALID, Code.OVERRIDE_STALE},
+			{
+				Code.EU_WITHOUT_VAT_ID,
+				Code.VAT_ID_INVALID,
+				Code.OVERRIDE_STALE,
+				Code.TAX_TEMPLATE_BALANCE_WITHOUT_PLACE,
+				Code.INPUT_TAX_ABOVE_ACQUISITION_TAX,
+				Code.INPUT_TAX_ABOVE_13B_TAX,
+				Code.TAX_WITHOUT_BASE,
+			},
 		)
 		self.assertTrue(holds([Hint(Code.NO_CATALOGUE, "a"), Hint(Code.VAT_ID_INVALID, "b")]))
 		self.assertFalse(holds([Hint(Code.NO_CATALOGUE, "a"), Hint(Code.ZERO_TAX, "b")]))
@@ -1075,6 +1085,11 @@ class HintsTest(TestCase):
 				"UMSATZ-OHNE-ERLOESKONTO",
 				"ANLAGENVERKAUF-STEUERFREI",
 				"KONTO-OHNE-STEUERSATZ",
+				"STEUERVORLAGE-SALDO-OHNE-KENNZAHL",
+				"VORSTEUER-UEBER-ERWERBSTEUER",
+				"VORSTEUER-UEBER-STEUER-13B",
+				"STEUER-OHNE-GRUNDLAGE",
+				"GRUNDLAGE-OHNE-STEUER",
 			],
 		)
 		self.assertEqual([severity.value for severity in Severity], ["Hinweis", "Warnung", "Fehler"])
@@ -1342,3 +1357,106 @@ class MergedTest(TestCase):
 		second = (Hint(Code.VAT_ID_UNCONFIRMED, "c"), Hint(Code.VAT_ID_INVALID, "d"))
 		self.assertEqual([hint.text for hint in merged(first, second)], ["a", "d", "w", "b", "c"])
 		self.assertIsInstance(merged(first), tuple)
+
+
+def kz(number: str, reported: str, tax: str | None = None) -> tuple[str, KennzahlValue]:
+	return number, KennzahlValue(number, d(reported), d(reported), None if tax is None else d(tax))
+
+
+def consistency(*values: tuple[str, KennzahlValue]) -> list[Hint]:
+	return consistency_hints(dict(values), KENNZAHLEN, FIGURES)
+
+
+class ConsistencyHintsTest(TestCase):
+	"""The Kennzahlen against each other: the Vorsteuer of an acquisition or of § 13b UStG is at most the tax the return
+	owes for it, and a tax of its own Kennzahl needs its base."""
+
+	def test_input_tax_of_acquisitions_without_their_tax_holds_the_return_and_says_where_to_look(self):
+		(hint,) = consistency(kz("61", "38.00"), kz("83", "-38.00"))
+		self.assertEqual((hint.code, hint.severity), (Code.INPUT_TAX_ABOVE_ACQUISITION_TAX, Severity.ERROR))
+		self.assertEqual(
+			hint.text,
+			"Kz 61 meldet 38,00 € Vorsteuer aus innergemeinschaftlichen Erwerben, die Erwerbe in Kz 89, 93, 95 und 94 "
+			"tragen aber nur 0,00 € Steuer. Abziehbar ist nur die Steuer für den innergemeinschaftlichen Erwerb "
+			"(§ 15 Absatz 1 Satz 1 Nummer 3 UStG), die die Meldung in Abschnitt C mit ihrer Bemessungsgrundlage "
+			"schuldet: Ihr fehlt die Umsatzsteuer aus dem Erwerb. Prüfen Sie in der Kontenzuordnung unter "
+			"„Verprobungen“, dass eine Verprobung der Erwerbe das Konto prüft, auf das die Steuervorlage die "
+			"Umsatzsteuer aus dem Erwerb bucht.",
+		)
+		self.assertTrue(holds([hint]))
+
+	def test_input_tax_of_acquisitions_up_to_their_tax_is_consistent(self):
+		for values in (
+			(kz("61", "38.00"), kz("89", "200", "38.00")),
+			(kz("61", "40.80"), kz("89", "200", "38.00"), kz("93", "40", "2.80")),
+			(kz("61", "10.00"), kz("95", "100"), kz("98", "10.00")),
+			(kz("61", "19.00"), kz("94", "100"), kz("96", "19.00")),
+			(kz("61", "38.90"), kz("89", "200", "38.00")),
+			(kz("61", "-38.00"),),
+			(kz("89", "200", "38.00"),),
+		):
+			with self.subTest(values=[number for number, _ in values]):
+				self.assertEqual(consistency(*values), [])
+		(hint,) = consistency(kz("61", "39.01"), kz("89", "200", "38.00"))
+		self.assertIn("Kz 61 meldet 39,01 € Vorsteuer", hint.text)
+		self.assertIn("tragen aber nur 38,00 € Steuer", hint.text)
+
+	def test_input_tax_of_section_13b_without_its_tax_holds_the_return(self):
+		(hint,) = consistency(kz("67", "57.00"), kz("46", "300"), kz("47", "0.00"))[1:]
+		self.assertEqual((hint.code, hint.severity), (Code.INPUT_TAX_ABOVE_13B_TAX, Severity.ERROR))
+		self.assertEqual(
+			hint.text,
+			"Kz 67 meldet 57,00 € Vorsteuer aus Leistungen im Sinne des § 13b UStG, Kz 47, 74 und 85 aber nur "
+			"0,00 € Steuer. Abziehbar ist nur die Steuer, die das Unternehmen als Leistungsempfänger für Leistungen "
+			"im Sinne des § 13b Absatz 1 und 2 UStG schuldet (§ 15 Absatz 1 Satz 1 Nummer 4 UStG): Der Meldung fehlt "
+			"diese Steuer. Prüfen Sie in der Kontenzuordnung unter „Verprobungen“, dass eine Verprobung des § 13b UStG "
+			"das Konto prüft, auf das die Steuervorlage die Umsatzsteuer nach § 13b UStG bucht.",
+		)
+		self.assertEqual(
+			consistency(
+				kz("67", "104.50"), kz("46", "300"), kz("47", "57.00"), kz("84", "250"), kz("85", "47.50")
+			),
+			[],
+		)
+
+	def test_a_tax_of_its_own_kennzahl_without_its_base_holds_the_return(self):
+		(hint,) = consistency(kz("47", "57.00"))
+		self.assertEqual((hint.code, hint.severity), (Code.TAX_WITHOUT_BASE, Severity.ERROR))
+		self.assertEqual(
+			hint.text,
+			"Kz 47 meldet 57,00 € Steuer, Kz 46 aber keine Bemessungsgrundlage. Die Steuer ist ein Prozentsatz der "
+			"Bemessungsgrundlage (§ 12 Absatz 1 UStG), und der Vordruck fragt beide in Zeile 30. Ordnen Sie in der "
+			"Kontenzuordnung die Konten der Bemessungsgrundlage Kz 46 zu, oder prüfen Sie das Steuerkonto in einer "
+			"Verprobung, die die Bemessungsgrundlage ohne Grundlagenkonto in Kz 46 meldet.",
+		)
+		pairs = [
+			("36", "35"),
+			("80", "76"),
+			("98", "95"),
+			("96", "94"),
+			("47", "46"),
+			("74", "73"),
+			("85", "84"),
+		]
+		for tax, base in pairs:
+			with self.subTest(tax=tax):
+				self.assertEqual(codes(consistency(kz(tax, "1.00"))), [Code.TAX_WITHOUT_BASE])
+				self.assertEqual(consistency(kz(tax, "1.00"), kz(base, "10")), [])
+
+	def test_a_base_of_its_own_kennzahl_without_its_tax_is_a_warning(self):
+		(hint,) = consistency(kz("84", "1000"))
+		self.assertEqual((hint.code, hint.severity), (Code.BASE_WITHOUT_TAX, Severity.WARNING))
+		self.assertEqual(
+			hint.text,
+			"Kz 84 meldet eine Bemessungsgrundlage von 1.000,00 €, Kz 85 aber keine Steuer. Das stimmt nur für "
+			"Umsätze zum Steuersatz von 0 % (§ 12 Absatz 3 UStG); sonst fehlt der Meldung die Steuer, und die "
+			"Kontenzuordnung braucht für Kz 85 ein Steuerkonto oder einen Steuersatz an den Konten von Kz 84.",
+		)
+		self.assertFalse(holds([hint]))
+
+	def test_each_rule_once_in_the_order_of_the_form(self):
+		found = consistency(kz("61", "38.00"), kz("67", "57.00"), kz("85", "57.00"), kz("46", "300"))
+		self.assertEqual(
+			codes(found),
+			[Code.BASE_WITHOUT_TAX, Code.TAX_WITHOUT_BASE, Code.INPUT_TAX_ABOVE_ACQUISITION_TAX],
+		)
