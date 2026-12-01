@@ -138,6 +138,23 @@ class HintsTest(TestCase):
 			hint.text,
 		)
 
+	def test_a_verprobung_without_a_kennzahl_for_a_derived_base_names_its_base_account_only(self):
+		owed = account(
+			"1779", "Umsatzsteuer aus innergemeinschaftlichem Erwerb ohne Vorsteuerabzug", "EU - STB"
+		)
+		(hint,) = hints((owed,), {"1779": AccountBalance("1779", d("0"), d("7.00"))}, FIGURES, defaults=SKR03)
+		self.assertIn(
+			"Die Vorgaben für SKR03 prüfen es in der Verprobung „Umsatzsteuer aus innergemeinschaftlichem Erwerb ohne "
+			"Vorsteuerabzug“. Die Verprobung braucht ein Grundlagenkonto der Vorgabe, etwa 3430:",
+			hint.text,
+		)
+
+	def test_an_account_the_defaults_do_not_name_gets_the_tables_of_the_mapping(self):
+		(hint,) = hints(
+			(WITHOUT_PLACE,), {"1775": AccountBalance("1775", d("0"), d("16.00"))}, FIGURES, defaults=SKR03
+		)
+		self.assertIn("Ordnen Sie es in der Kontenzuordnung unter „Zuordnungen“ einer Kennzahl zu", hint.text)
+
 	def test_an_account_without_a_balance_stays_a_hint(self):
 		(hint,) = hints((WITHOUT_PLACE,), {}, FIGURES, defaults=SKR03)
 		self.assertEqual((hint.code, hint.severity), (Code.TAX_TEMPLATE_WITHOUT_PLACE, Severity.HINT))
