@@ -856,31 +856,27 @@ def consistency_hints(
 	acquisitions = _reported(values, "61")
 	owed = sum((_tax_of(values, number) for number in ACQUISITION_TAX), ZERO)
 	if acquisitions > owed + CONSISTENCY_TOLERANCE:
-		found.append(
-			Hint(
-				Code.INPUT_TAX_ABOVE_ACQUISITION_TAX,
-				f"Kz 61 meldet {figures.money(acquisitions)} Vorsteuer aus innergemeinschaftlichen Erwerben, die "
-				f"Erwerbe in Kz 89, 93, 95 und 94 tragen aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die "
-				"Steuer für den innergemeinschaftlichen Erwerb (§ 15 Absatz 1 Satz 1 Nummer 3 UStG), die die Meldung "
-				"in Abschnitt C mit ihrer Bemessungsgrundlage schuldet: Ihr fehlt die Umsatzsteuer aus dem Erwerb. "
-				"Prüfen Sie in der Kontenzuordnung unter „Verprobungen“, dass eine Verprobung der Erwerbe das Konto "
-				"prüft, auf das die Steuervorlage die Umsatzsteuer aus dem Erwerb bucht.",
-			)
+		text = (
+			f"Kz 61 meldet {figures.money(acquisitions)} Vorsteuer aus innergemeinschaftlichen Erwerben, die "
+			f"Erwerbe in Kz 89, 93, 95 und 94 tragen aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die "
+			"Steuer für den innergemeinschaftlichen Erwerb (§ 15 Absatz 1 Satz 1 Nummer 3 UStG), die die Meldung "
+			"in Abschnitt C mit ihrer Bemessungsgrundlage schuldet: Ihr fehlt die Umsatzsteuer aus dem Erwerb. "
+			"Prüfen Sie in der Kontenzuordnung unter „Verprobungen“, dass eine Verprobung der Erwerbe das Konto "
+			"prüft, auf das die Steuervorlage die Umsatzsteuer aus dem Erwerb bucht."
 		)
+		found.append(Hint(Code.INPUT_TAX_ABOVE_ACQUISITION_TAX, text))
 	reverse_charge = _reported(values, "67")
 	owed = sum((_reported(values, number) for number in SECTION_13B_TAX), ZERO)
 	if reverse_charge > owed + CONSISTENCY_TOLERANCE:
-		found.append(
-			Hint(
-				Code.INPUT_TAX_ABOVE_13B_TAX,
-				f"Kz 67 meldet {figures.money(reverse_charge)} Vorsteuer aus Leistungen im Sinne des § 13b UStG, "
-				f"Kz 47, 74 und 85 aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die Steuer, die das "
-				"Unternehmen als Leistungsempfänger für Leistungen im Sinne des § 13b Absatz 1 und 2 UStG schuldet "
-				"(§ 15 Absatz 1 Satz 1 Nummer 4 UStG): Der Meldung fehlt diese Steuer. Prüfen Sie in der "
-				"Kontenzuordnung unter „Verprobungen“, dass eine Verprobung des § 13b UStG das Konto prüft, auf das "
-				"die Steuervorlage die Umsatzsteuer nach § 13b UStG bucht.",
-			)
+		text = (
+			f"Kz 67 meldet {figures.money(reverse_charge)} Vorsteuer aus Leistungen im Sinne des § 13b UStG, "
+			f"Kz 47, 74 und 85 aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die Steuer, die das "
+			"Unternehmen als Leistungsempfänger für Leistungen im Sinne des § 13b Absatz 1 und 2 UStG schuldet "
+			"(§ 15 Absatz 1 Satz 1 Nummer 4 UStG): Der Meldung fehlt diese Steuer. Prüfen Sie in der "
+			"Kontenzuordnung unter „Verprobungen“, dass eine Verprobung des § 13b UStG das Konto prüft, auf das "
+			"die Steuervorlage die Umsatzsteuer nach § 13b UStG bucht."
 		)
+		found.append(Hint(Code.INPUT_TAX_ABOVE_13B_TAX, text))
 	return found
 
 
@@ -889,26 +885,22 @@ def _pair_hints(
 ) -> list[Hint]:
 	base_amount, tax_amount = _reported(values, base.number), _reported(values, tax.number)
 	if tax_amount and not base_amount:
-		return [
-			Hint(
-				Code.TAX_WITHOUT_BASE,
-				f"Kz {tax.number} meldet {figures.money(tax_amount)} Steuer, Kz {base.number} aber keine "
-				"Bemessungsgrundlage. Die Steuer ist ein Prozentsatz der Bemessungsgrundlage (§ 12 Absatz 1 UStG), "
-				f"und der Vordruck fragt beide in Zeile {base.line}. Ordnen Sie in der Kontenzuordnung die Konten der "
-				f"Bemessungsgrundlage Kz {base.number} zu, oder prüfen Sie das Steuerkonto in einer Verprobung, die "
-				f"die Bemessungsgrundlage ohne Grundlagenkonto in Kz {base.number} meldet.",
-			)
-		]
+		text = (
+			f"Kz {tax.number} meldet {figures.money(tax_amount)} Steuer, Kz {base.number} aber keine "
+			"Bemessungsgrundlage. Die Steuer ist ein Prozentsatz der Bemessungsgrundlage (§ 12 Absatz 1 UStG), "
+			f"und der Vordruck fragt beide in Zeile {base.line}. Ordnen Sie in der Kontenzuordnung die Konten der "
+			f"Bemessungsgrundlage Kz {base.number} zu, oder prüfen Sie das Steuerkonto in einer Verprobung, die "
+			f"die Bemessungsgrundlage ohne Grundlagenkonto in Kz {base.number} meldet."
+		)
+		return [Hint(Code.TAX_WITHOUT_BASE, text)]
 	if base_amount and not tax_amount:
-		return [
-			Hint(
-				Code.BASE_WITHOUT_TAX,
-				f"Kz {base.number} meldet eine Bemessungsgrundlage von {figures.money(base_amount)}, Kz {tax.number} "
-				"aber keine Steuer. Das stimmt nur für Umsätze zum Steuersatz von 0 % (§ 12 Absatz 3 UStG); sonst "
-				f"fehlt der Meldung die Steuer, und die Kontenzuordnung braucht für Kz {tax.number} ein Steuerkonto "
-				f"oder einen Steuersatz an den Konten von Kz {base.number}.",
-			)
-		]
+		text = (
+			f"Kz {base.number} meldet eine Bemessungsgrundlage von {figures.money(base_amount)}, Kz {tax.number} "
+			"aber keine Steuer. Das stimmt nur für Umsätze zum Steuersatz von 0 % (§ 12 Absatz 3 UStG); sonst "
+			f"fehlt der Meldung die Steuer, und die Kontenzuordnung braucht für Kz {tax.number} ein Steuerkonto "
+			f"oder einen Steuersatz an den Konten von Kz {base.number}."
+		)
+		return [Hint(Code.BASE_WITHOUT_TAX, text)]
 	return []
 
 

@@ -88,7 +88,6 @@ from steuerbote.ustva.assignment import changes
 from steuerbote.ustva.defaults import (
 	DEFAULTS,
 	TIMING_ACCOUNTS,
-	default_mapping,
 	deliberately_without_kennzahl,
 	purchase_rates,
 )
@@ -1276,8 +1275,9 @@ def _tax_template_hints(
 	)
 	numbers = [account.account_number for account in unplaced if account.account_number]
 	lines = load_lines(company, period.start, period.end, numbers) if numbers else []
-	defaults = default_mapping(mapping.chart, mapping.year) if mapping.chart in DEFAULTS else None
-	return tax_templates.hints(unplaced, tax_templates.balances(lines, numbers), figures, defaults)
+	return tax_templates.hints(
+		unplaced, tax_templates.balances(lines, numbers), figures, DEFAULTS.get(mapping.chart)
+	)
 
 
 def _figures(company: str) -> SiteFigures:
