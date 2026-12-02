@@ -94,16 +94,70 @@ class BalancesTest(TestCase):
 
 
 class HintsTest(TestCase):
-	def test_names_the_account_its_templates_and_its_balance(self):
+	def test_a_balance_without_place_holds_the_return_and_says_where_to_give_it_one(self):
 		(hint,) = hints((WITHOUT_PLACE,), {"1775": AccountBalance("1775", d("16.00"), d("160.00"))}, FIGURES)
-		self.assertEqual((hint.code, hint.severity), (Code.TAX_TEMPLATE_WITHOUT_PLACE, Severity.HINT))
+		self.assertEqual(
+			(hint.code, hint.severity), (Code.TAX_TEMPLATE_BALANCE_WITHOUT_PLACE, Severity.ERROR)
+		)
 		self.assertEqual(
 			hint.text,
 			"Konto 1775 Umsatzsteuer 16 % aus den Steuervorlagen „Inland 16 % - STB“ und „Artikel 16 % - STB“ "
 			"hat keinen Platz in der Kontenzuordnung und im Zeitraum einen Saldo von 144,00 € im Haben "
-			"(Soll 16,00 €, Haben 160,00 €), der in keine Kennzahl eingeht.",
+			"(Soll 16,00 €, Haben 160,00 €), der in keine Kennzahl eingeht. Ordnen Sie es in der Kontenzuordnung "
+			"unter „Zuordnungen“ einer Kennzahl zu, prüfen Sie es unter „Verprobungen“ als Steuerkonto, oder "
+			"beobachten Sie es unter „Beobachtete Konten“. Bis dahin ist die Meldung nicht bereit.",
 		)
 		self.assertEqual((hint.voucher_type, hint.voucher_no, hint.party), ("", "", ""))
+
+	def test_the_verprobung_of_the_defaults_that_checks_the_account_is_named_with_its_base_account(self):
+		owed = account(
+			"1774", "Umsatzsteuer aus innergemeinschaftlichem Erwerb 19 %", "Lieferung aus der EU - STB"
+		)
+		(hint,) = hints(
+			(owed,), {"1774": AccountBalance("1774", d("0"), d("38.00"))}, FIGURES, defaults=SKR03
+		)
+		self.assertEqual(hint.code, Code.TAX_TEMPLATE_BALANCE_WITHOUT_PLACE)
+		self.assertTrue(
+			hint.text.endswith(
+				"der in keine Kennzahl eingeht. Die Vorgaben für SKR03 prüfen es in der Verprobung „Umsatzsteuer aus "
+				"innergemeinschaftlichem Erwerb 19 %“, die die Bemessungsgrundlage eines Belegs ohne Grundlagenkonto "
+				"in Kz 89 meldet. Die Verprobung braucht ein Grundlagenkonto der Vorgabe, etwa 3425: Legen Sie es an, "
+				"wenn es im Kontenplan fehlt (es braucht keine Buchungen), und übernehmen Sie die Verprobung in der "
+				"Kontenzuordnung mit „Vorgaben aktualisieren“. Bis dahin ist die Meldung nicht bereit."
+			),
+			hint.text,
+		)
+
+	def test_an_account_the_defaults_map_is_named_with_its_kennzahl(self):
+		(hint,) = hints(
+			(INPUT_TAX_19,), {"1576": AccountBalance("1576", d("19.00"), d("0"))}, FIGURES, defaults=SKR03
+		)
+		self.assertIn(
+			"der in keine Kennzahl eingeht. Die Vorgaben für SKR03 ordnen es Kz 66 zu: Übernehmen Sie die Zeile in "
+			"der Kontenzuordnung mit „Vorgaben aktualisieren“. Bis dahin ist die Meldung nicht bereit.",
+			hint.text,
+		)
+
+	def test_a_verprobung_without_a_kennzahl_for_a_derived_base_names_its_base_account_only(self):
+		owed = account(
+			"1779", "Umsatzsteuer aus innergemeinschaftlichem Erwerb ohne Vorsteuerabzug", "EU - STB"
+		)
+		(hint,) = hints((owed,), {"1779": AccountBalance("1779", d("0"), d("7.00"))}, FIGURES, defaults=SKR03)
+		self.assertIn(
+			"Die Vorgaben für SKR03 prüfen es in der Verprobung „Umsatzsteuer aus innergemeinschaftlichem Erwerb ohne "
+			"Vorsteuerabzug“. Die Verprobung braucht ein Grundlagenkonto der Vorgabe, etwa 3430:",
+			hint.text,
+		)
+
+	def test_an_account_the_defaults_do_not_name_gets_the_tables_of_the_mapping(self):
+		(hint,) = hints(
+			(WITHOUT_PLACE,), {"1775": AccountBalance("1775", d("0"), d("16.00"))}, FIGURES, defaults=SKR03
+		)
+		self.assertIn("Ordnen Sie es in der Kontenzuordnung unter „Zuordnungen“ einer Kennzahl zu", hint.text)
+
+	def test_an_account_without_a_balance_stays_a_hint(self):
+		(hint,) = hints((WITHOUT_PLACE,), {}, FIGURES, defaults=SKR03)
+		self.assertEqual((hint.code, hint.severity), (Code.TAX_TEMPLATE_WITHOUT_PLACE, Severity.HINT))
 
 	def test_a_debit_balance(self):
 		(hint,) = hints((WITHOUT_PLACE,), {"1775": AccountBalance("1775", d("50.00"), d("0"))}, FIGURES)

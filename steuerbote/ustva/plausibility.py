@@ -40,7 +40,7 @@ from enum import Enum, StrEnum
 from types import MappingProxyType
 from typing import Protocol
 
-from steuerbote.ustva.calculation import AccountBalance, DerivedBase, require_cents
+from steuerbote.ustva.calculation import AccountBalance, DerivedBase, KennzahlValue, require_cents
 from steuerbote.ustva.kennzahlen import Kennzahl
 from steuerbote.ustva.mapping import DERIVED_TURNOVER_KENNZAHLEN, AccountRule, Mapping, is_account_number
 from steuerbote.ustva.period import Period, day_label
@@ -86,6 +86,11 @@ class Code(StrEnum):
 	OUTPUT_TAX_WITHOUT_REVENUE = "UMSATZ-OHNE-ERLOESKONTO"
 	ASSET_SALE_TAX_FREE = "ANLAGENVERKAUF-STEUERFREI"
 	ACCOUNT_WITHOUT_RATE = "KONTO-OHNE-STEUERSATZ"
+	TAX_TEMPLATE_BALANCE_WITHOUT_PLACE = "STEUERVORLAGE-SALDO-OHNE-KENNZAHL"
+	INPUT_TAX_ABOVE_ACQUISITION_TAX = "VORSTEUER-UEBER-ERWERBSTEUER"
+	INPUT_TAX_ABOVE_13B_TAX = "VORSTEUER-UEBER-STEUER-13B"
+	TAX_WITHOUT_BASE = "STEUER-OHNE-GRUNDLAGE"
+	BASE_WITHOUT_TAX = "GRUNDLAGE-OHNE-STEUER"
 
 
 # A turnover that loses its exemption without a valid USt-IdNr. of the customer and an override that hides a change of
@@ -121,6 +126,11 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.OUTPUT_TAX_WITHOUT_REVENUE: Severity.HINT,
 		Code.ASSET_SALE_TAX_FREE: Severity.WARNING,
 		Code.ACCOUNT_WITHOUT_RATE: Severity.HINT,
+		Code.TAX_TEMPLATE_BALANCE_WITHOUT_PLACE: Severity.ERROR,
+		Code.INPUT_TAX_ABOVE_ACQUISITION_TAX: Severity.ERROR,
+		Code.INPUT_TAX_ABOVE_13B_TAX: Severity.ERROR,
+		Code.TAX_WITHOUT_BASE: Severity.ERROR,
+		Code.BASE_WITHOUT_TAX: Severity.WARNING,
 	}
 )
 # The order of the hints of a return: errors, then warnings, then hints.
@@ -811,6 +821,100 @@ def _deviation_hint(row: ComparisonRow, previous: Period, figures: Figures) -> H
 	earlier = f"der Vorperiode {previous.label} ({figures.money(row.previous_period)})"
 	text = f"Kz {row.kennzahl} liegt mit {figures.money(row.current)}{share} {direction} {earlier}."
 	return Hint(Code.PREVIOUS_PERIOD, text)
+
+
+# The Vorsteuer of an innergemeinschaftlicher Erwerb (Kz 61) and of a Leistung under § 13b UStG (Kz 67) is the tax the
+# company owes for that purchase: „die Steuer für den innergemeinschaftlichen Erwerb von Gegenständen für sein
+# Unternehmen“ (§ 15 Absatz 1 Satz 1 Nummer 3 UStG) and „die Steuer für Leistungen im Sinne des § 13b Absatz 1 und 2, die
+# für sein Unternehmen ausgeführt worden sind“ (Nummer 4). That tax is reported in sections C and D of the form with its
+# base: Kz 89 and 93, whose tax the form computes from the base, and the tax Kennzahlen 98 and 96 (lines 25 to 29),
+# Kz 47, 74 and 85 (lines 30 to 32). The Vorsteuer can therefore not exceed it. The form computes the tax of Kz 89 and 93
+# from the base in full euros while the Vorsteuer is booked to the cent, per voucher, so CONSISTENCY_TOLERANCE allows
+# that rounding.
+ACQUISITION_TAX = ("89", "93", "98", "96")
+SECTION_13B_TAX = ("47", "74", "85")
+CONSISTENCY_TOLERANCE = EURO
+
+
+def consistency_hints(
+	values: ReadOnlyMapping[str, KennzahlValue], catalogue: ReadOnlyMapping[str, Kennzahl], figures: Figures
+) -> list[Hint]:
+	"""The Kennzahlen of a return against each other, in the order of the form:
+
+	- a base whose tax the form reports in a Kennzahl of its own (lines 16, 18 and 28 to 32) and that tax go together.
+	  The tax is a share of the base, „Die Steuer beträgt für jeden steuerpflichtigen Umsatz 19 Prozent der
+	  Bemessungsgrundlage“ (§ 12 Absatz 1 UStG), so a tax without its base is an error. A base without its tax is a
+	  warning: it is right only at the rate of 0 % of § 12 Absatz 3 UStG;
+	- the Vorsteuer of Kz 61 and of Kz 67 against the tax of sections C and D, see ACQUISITION_TAX: more Vorsteuer than
+	  that tax, beyond CONSISTENCY_TOLERANCE, is an error. It is what a tax account of the purchase without a place in
+	  the Kontenzuordnung leaves: its Vorsteuer is reported and the tax owed is not.
+	"""
+	found: list[Hint] = []
+	for kennzahl in catalogue.values():
+		if kennzahl.tax_kennzahl is not None:
+			found += _pair_hints(kennzahl, catalogue[kennzahl.tax_kennzahl], values, figures)
+	acquisitions = _reported(values, "61")
+	owed = sum((_tax_of(values, number) for number in ACQUISITION_TAX), ZERO)
+	if acquisitions > owed + CONSISTENCY_TOLERANCE:
+		text = (
+			f"Kz 61 meldet {figures.money(acquisitions)} Vorsteuer aus innergemeinschaftlichen Erwerben, die "
+			f"Erwerbe in Kz 89, 93, 95 und 94 tragen aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die "
+			"Steuer für den innergemeinschaftlichen Erwerb (§ 15 Absatz 1 Satz 1 Nummer 3 UStG), die die Meldung "
+			"in Abschnitt C mit ihrer Bemessungsgrundlage schuldet: Ihr fehlt die Umsatzsteuer aus dem Erwerb. "
+			"Prüfen Sie in der Kontenzuordnung unter „Verprobungen“, dass eine Verprobung der Erwerbe das Konto "
+			"prüft, auf das die Steuervorlage die Umsatzsteuer aus dem Erwerb bucht."
+		)
+		found.append(Hint(Code.INPUT_TAX_ABOVE_ACQUISITION_TAX, text))
+	reverse_charge = _reported(values, "67")
+	owed = sum((_reported(values, number) for number in SECTION_13B_TAX), ZERO)
+	if reverse_charge > owed + CONSISTENCY_TOLERANCE:
+		text = (
+			f"Kz 67 meldet {figures.money(reverse_charge)} Vorsteuer aus Leistungen im Sinne des § 13b UStG, "
+			f"Kz 47, 74 und 85 aber nur {figures.money(owed)} Steuer. Abziehbar ist nur die Steuer, die das "
+			"Unternehmen als Leistungsempfänger für Leistungen im Sinne des § 13b Absatz 1 und 2 UStG schuldet "
+			"(§ 15 Absatz 1 Satz 1 Nummer 4 UStG): Der Meldung fehlt diese Steuer. Prüfen Sie in der "
+			"Kontenzuordnung unter „Verprobungen“, dass eine Verprobung des § 13b UStG das Konto prüft, auf das "
+			"die Steuervorlage die Umsatzsteuer nach § 13b UStG bucht."
+		)
+		found.append(Hint(Code.INPUT_TAX_ABOVE_13B_TAX, text))
+	return found
+
+
+def _pair_hints(
+	base: Kennzahl, tax: Kennzahl, values: ReadOnlyMapping[str, KennzahlValue], figures: Figures
+) -> list[Hint]:
+	base_amount, tax_amount = _reported(values, base.number), _reported(values, tax.number)
+	if tax_amount and not base_amount:
+		text = (
+			f"Kz {tax.number} meldet {figures.money(tax_amount)} Steuer, Kz {base.number} aber keine "
+			"Bemessungsgrundlage. Die Steuer ist ein Prozentsatz der Bemessungsgrundlage (§ 12 Absatz 1 UStG), "
+			f"und der Vordruck fragt beide in Zeile {base.line}. Ordnen Sie in der Kontenzuordnung die Konten der "
+			f"Bemessungsgrundlage Kz {base.number} zu, oder prüfen Sie das Steuerkonto in einer Verprobung, die "
+			f"die Bemessungsgrundlage ohne Grundlagenkonto in Kz {base.number} meldet."
+		)
+		return [Hint(Code.TAX_WITHOUT_BASE, text)]
+	if base_amount and not tax_amount:
+		text = (
+			f"Kz {base.number} meldet eine Bemessungsgrundlage von {figures.money(base_amount)}, Kz {tax.number} "
+			"aber keine Steuer. Das stimmt nur für Umsätze zum Steuersatz von 0 % (§ 12 Absatz 3 UStG); sonst "
+			f"fehlt der Meldung die Steuer, und die Kontenzuordnung braucht für Kz {tax.number} ein Steuerkonto "
+			f"oder einen Steuersatz an den Konten von Kz {base.number}."
+		)
+		return [Hint(Code.BASE_WITHOUT_TAX, text)]
+	return []
+
+
+def _reported(values: ReadOnlyMapping[str, KennzahlValue], number: str) -> Decimal:
+	value = values.get(number)
+	return value.reported if value is not None else ZERO
+
+
+def _tax_of(values: ReadOnlyMapping[str, KennzahlValue], number: str) -> Decimal:
+	"""The tax a Kennzahl adds to the return: the tax of a base at a statutory rate, the amount of a tax Kennzahl."""
+	value = values.get(number)
+	if value is None:
+		return ZERO
+	return value.tax if value.tax is not None else value.reported
 
 
 def hints(

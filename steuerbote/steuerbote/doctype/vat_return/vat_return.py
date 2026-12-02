@@ -85,7 +85,12 @@ from steuerbote.suppliers import load_vouchers
 from steuerbote.tax_templates import template_accounts
 from steuerbote.ustva import carried, input_tax, obligations, plausibility, registers, tax_templates
 from steuerbote.ustva.assignment import changes
-from steuerbote.ustva.defaults import TIMING_ACCOUNTS, deliberately_without_kennzahl, purchase_rates
+from steuerbote.ustva.defaults import (
+	DEFAULTS,
+	TIMING_ACCOUNTS,
+	deliberately_without_kennzahl,
+	purchase_rates,
+)
 from steuerbote.vat_periods import VatLedger, filed_amounts
 from steuerbote.vatid import Details, UrllibFetch
 from steuerbote.zm import rhythm as zm_rhythm
@@ -1187,12 +1192,13 @@ def return_hints(
 	settings: Document,
 	result: ustva.UstvaResult,
 ) -> list[plausibility.Hint]:
-	"""The hints on the input tax of the vouchers of the period (steuerbote.ustva.input_tax), with the tolerance per
-	voucher of the Verprobung, on a period that has not ended, and on turnover of the Zusammenfassende Meldung in
-	months without its rhythm (steuerbote.ustva.obligations)."""
+	"""The Kennzahlen against each other (plausibility.consistency_hints), the hints on the input tax of the vouchers of
+	the period (steuerbote.ustva.input_tax), with the tolerance per voucher of the Verprobung, on a period that has not
+	ended, and on turnover of the Zusammenfassende Meldung in months without its rhythm (steuerbote.ustva.obligations)."""
 	figures = SiteFigures(frappe.get_cached_value("Company", company, "default_currency"))
 	amounts = {number: value.reported for number, value in result.values.items()}
 	return [
+		*plausibility.consistency_hints(result.values, mapping.catalogue, figures),
 		*input_tax.input_tax_hints(
 			lines, mapping, purchase_rates(mapping.chart), bridge.to_amount(settings.tolerance), figures
 		),
@@ -1262,13 +1268,16 @@ def _tax_template_hints(
 	company: str, period: ustva.Period, mapping: ustva.Mapping, figures: plausibility.Figures
 ) -> list[plausibility.Hint]:
 	"""A hint per account of the company's tax templates without a place in the mapping, with its balance in the
-	period from the same query of the ledger as Berechnen, for these accounts only."""
+	period from the same query of the ledger as Berechnen, for these accounts only; one with a balance names where the
+	defaults of the chart give it a place."""
 	unplaced = tax_templates.without_place(
 		template_accounts(company), mapping, deliberately_without_kennzahl(mapping.chart)
 	)
 	numbers = [account.account_number for account in unplaced if account.account_number]
 	lines = load_lines(company, period.start, period.end, numbers) if numbers else []
-	return tax_templates.hints(unplaced, tax_templates.balances(lines, numbers), figures)
+	return tax_templates.hints(
+		unplaced, tax_templates.balances(lines, numbers), figures, DEFAULTS.get(mapping.chart)
+	)
 
 
 def _figures(company: str) -> SiteFigures:
