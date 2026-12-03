@@ -447,16 +447,27 @@ def _wid_nr_check_digit(
 	context: ElementTree.Element, kind: Datenart, header: EnvelopeHeader
 ) -> Message | None:
 	"""ERiC refuses a W-IdNr. whose check digit is wrong (ungueltigeWirtschaftsIdentifikationsnummer, validation of a
-	Voranmeldung 2026 with ERiC 44.3.6.0), and from 2027 one without its Unterscheidungsmerkmal after the nine digits
-	(ungueltigeWirtschaftsIdentifikationsnummerU, UStVA-2027.xsd and validation with ERiC 45.2.6.0)."""
+	Voranmeldung 2026 with ERiC 44.3.6.0). It refuses one with its Unterscheidungsmerkmal before 2027, which
+	UStVA-2026.xsd does not take, with the same code, and from 2027 one without it with
+	ungueltigeWirtschaftsIdentifikationsnummerU (UStVA-2027.xsd); both validations with ERiC 45.2.6.0 on 3 December
+	2026."""
 	wid_nr = context.findtext(f"{{{kind.namespace}}}WIdNr", default="").strip()
 	if not wid_nr:
 		return None
-	if kind.year >= UNTERSCHEIDUNGSMERKMAL_FROM and not WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(wid_nr):
+	with_merkmal = kind.year >= UNTERSCHEIDUNGSMERKMAL_FROM
+	if with_merkmal and not WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(wid_nr):
 		return Message(
 			"ungueltigeWirtschaftsIdentifikationsnummerU",
 			f"Die W-IdNr. {wid_nr} hat nicht den Aufbau, den ELSTER ab {UNTERSCHEIDUNGSMERKMAL_FROM} verlangt: DE, neun "
 			"Ziffern, ein Bindestrich und das fünfstellige Unterscheidungsmerkmal.",
+			ERROR,
+			"WIdNr",
+		)
+	if not with_merkmal and "-" in wid_nr:
+		return Message(
+			"ungueltigeWirtschaftsIdentifikationsnummer",
+			f"Die W-IdNr. {wid_nr} hat nicht den Aufbau, den ELSTER vor {UNTERSCHEIDUNGSMERKMAL_FROM} verlangt: DE und "
+			"neun Ziffern, ohne Unterscheidungsmerkmal.",
 			ERROR,
 			"WIdNr",
 		)
