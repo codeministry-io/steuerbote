@@ -765,11 +765,11 @@ class TestVATReturn(IntegrationTestCase):
 
 # Files monthly from 2027, with the Dauerfristverlängerung and a Sondervorauszahlung of 4.000 € in 2027.
 COMPANY_2027 = "Steuerbote Test Voranmeldung 2027 GmbH"
-PROVISIONAL_2027 = "provisionally from the documentation of Beta ERiC 45.1.5.0 and form USt 1 A 2026"
+PROVISIONAL_2027 = "provisionally from the documentation of ERiC 45.2.6.0 and form USt 1 A 2026: until the BMF publishes those of 2027"
 
 
 class TestVATReturn2027(IntegrationTestCase):
-	"""A Voranmeldung of 2027, whose forms come provisionally from the beta ERiC 45.1.5.0 and the form of 2026
+	"""A Voranmeldung of 2027, whose forms come provisionally from ERiC 45.2.6.0 and the form of 2026
 	(steuerbote/ustva/years.py): computed as in 2026, not ready while the forms are provisional, and written in the
 	schema of 2027."""
 

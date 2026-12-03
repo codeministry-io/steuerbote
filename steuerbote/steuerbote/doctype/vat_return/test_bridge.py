@@ -85,7 +85,7 @@ class ProvisionalFormsTest(TestCase):
 
 	def test_2027_takes_the_beta_45_1_5_0_and_the_form_of_2026(self):
 		self.assertEqual(
-			bridge.provisional_forms(2027), {"documentation": "Beta ERiC 45.1.5.0", "form_year": 2026}
+			bridge.provisional_forms(2027), {"documentation": "ERiC 45.2.6.0", "form_year": 2026}
 		)
 
 	def test_a_final_year_and_a_year_without_data_have_none(self):

@@ -133,7 +133,7 @@ class CatalogueTest(TestCase):
 
 
 class Catalogue2027Test(TestCase):
-	"""Jahresdokumentation_UStVA_2027.ods of the beta ERiC 45.1.5.0 lists the fields of Umsatzsteuervoranmeldung of 2026
+	"""Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0 lists the fields of Umsatzsteuervoranmeldung of 2026
 	with the same Vordruckzeile, Formatkennzeichen and Beschreibung, so 2027 keeps the Kennzahlen of form USt 1 A 2026
 	until the BMF letter with the form of 2027 (steuerbote/ustva/years.py)."""
 
