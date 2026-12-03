@@ -677,6 +677,17 @@ class Year2027Test(SimulationTestCase):
 		self.assertIn("DE123456788", error.text)
 		self.assertIn("Unterscheidungsmerkmal", error.text)
 
+	def test_refuses_a_wid_nr_with_its_unterscheidungsmerkmal_before_2027(self):
+		"""ERiC 45.2.6.0 refuses DE123456788-00001 in a Voranmeldung 2026 with ungueltigeWirtschaftsIdentifikationsnummer
+		(validation of 3 December 2026)."""
+		with_wid_nr = NUTZDATEN.replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>DE123456788-00001</WIdNr>\n", 1
+		)
+		result = Simulation().run(Operation.VALIDATE, with_wid_nr, HEADER)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummer", "WIdNr"))
+		self.assertIn("DE123456788-00001", error.text)
+
 	def test_the_first_year_of_the_unterscheidungsmerkmal_is_that_of_the_schemas(self):
 		self.assertEqual(
 			fake.UNTERSCHEIDUNGSMERKMAL_FROM,
