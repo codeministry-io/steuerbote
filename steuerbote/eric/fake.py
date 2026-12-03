@@ -10,8 +10,8 @@ Dokumentation.
 
 The Datenart UStVA holds form USt 1 H next to the Voranmeldung (ERiC-Entwicklerhandbuch 44.3.6.0, Tabelle 2-13),
 and the schema leaves the rules that tie its elements together to ERiC. Of these the simulation checks those
-on the structure, from the sheet "Anmeldungssteuern - Regeln" of the Jahresdokumentationen UStVA 2026 and, from
-the beta ERiC 45.1.5.0, 2027, which keeps them: the Steuerfall holds exactly one of the three contexts (110085099),
+on the structure, from the sheet "Anmeldungssteuern - Regeln" of the Jahresdokumentationen UStVA 2026 and 2027 of
+ERiC 45.2.6.0, which keeps them: the Steuerfall holds exactly one of the three contexts (110085099),
 each context the fields it requires (CONTEXTS), and a context's Jahr is the year of the Datenart (110085047,
 110085130, 110085131). Of the Hinweise it gives those of HINTS, from 2027 the one on a delivery of a new vehicle
 in Kz 44 (11085156), and leaves the others to ERiC. Its schema is UStVA-<Jahr>.xsd in the namespace of the year.
@@ -60,12 +60,15 @@ from steuerbote.eric.result import (
 )
 from steuerbote.eric.runtime import Check
 from steuerbote.eric.simulation import Checks, Structure, bilanz, gewst, kst, ust
-from steuerbote.vatid.ustid import has_german_check_digit
+from steuerbote.vatid.ustid import WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL, has_german_check_digit
 
 DOCUMENTATION_VARIABLE = "STEUERBOTE_ERIC_DOC_DIR"
 SIMULATED_VERSION = "simulation"
 TICKET_PREFIX = "SIM-"
 PDF_TITLE = "Simulation, keine Übermittlung"
+# The first year whose plugin takes the W-IdNr. only with its Unterscheidungsmerkmal: ERiC 45.2.6.0 refuses DE and nine
+# digits in a Voranmeldung 2027 (ungueltigeWirtschaftsIdentifikationsnummerU) and takes them in 2026.
+UNTERSCHEIDUNGSMERKMAL_FROM = 2027
 
 SIMULATION_NOTICE = Message(
 	"SIM-000", "Simulationsmodus: ERiC ist nicht eingerichtet, es wird nichts an ELSTER übermittelt.", HINT
@@ -444,9 +447,31 @@ def _wid_nr_check_digit(
 	context: ElementTree.Element, kind: Datenart, header: EnvelopeHeader
 ) -> Message | None:
 	"""ERiC refuses a W-IdNr. whose check digit is wrong (ungueltigeWirtschaftsIdentifikationsnummer, validation of a
-	Voranmeldung 2026 with ERiC 44.3.6.0)."""
+	Voranmeldung 2026 with ERiC 44.3.6.0). It refuses one with its Unterscheidungsmerkmal before 2027, which
+	UStVA-2026.xsd does not take, with the same code, and from 2027 one without it with
+	ungueltigeWirtschaftsIdentifikationsnummerU (UStVA-2027.xsd); both validations with ERiC 45.2.6.0 on 3 December
+	2026."""
 	wid_nr = context.findtext(f"{{{kind.namespace}}}WIdNr", default="").strip()
-	if not wid_nr or has_german_check_digit(wid_nr):
+	if not wid_nr:
+		return None
+	with_merkmal = kind.year >= UNTERSCHEIDUNGSMERKMAL_FROM
+	if with_merkmal and not WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(wid_nr):
+		return Message(
+			"ungueltigeWirtschaftsIdentifikationsnummerU",
+			f"Die W-IdNr. {wid_nr} hat nicht den Aufbau, den ELSTER ab {UNTERSCHEIDUNGSMERKMAL_FROM} verlangt: DE, neun "
+			"Ziffern, ein Bindestrich und das fünfstellige Unterscheidungsmerkmal.",
+			ERROR,
+			"WIdNr",
+		)
+	if not with_merkmal and "-" in wid_nr:
+		return Message(
+			"ungueltigeWirtschaftsIdentifikationsnummer",
+			f"Die W-IdNr. {wid_nr} hat nicht den Aufbau, den ELSTER vor {UNTERSCHEIDUNGSMERKMAL_FROM} verlangt: DE und "
+			"neun Ziffern, ohne Unterscheidungsmerkmal.",
+			ERROR,
+			"WIdNr",
+		)
+	if has_german_check_digit(wid_nr.partition("-")[0]):
 		return None
 	return Message(
 		"ungueltigeWirtschaftsIdentifikationsnummer",

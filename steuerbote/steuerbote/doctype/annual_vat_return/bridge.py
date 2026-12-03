@@ -33,7 +33,7 @@ from typing import Any
 
 from steuerbote.elster import ust2a_xml
 from steuerbote.elster.erklaerung import NOT_IN_FORMAT, python_pattern, value_text
-from steuerbote.elster.ustva_xml import XmlError
+from steuerbote.elster.ustva_xml import XmlError, without_unterscheidungsmerkmal
 from steuerbote.jahresmeldung import corrections
 from steuerbote.jahresmeldung.findings import DATA_LENGTH
 from steuerbote.jahresmeldung.findings import Finding as AnnualFinding
@@ -813,7 +813,7 @@ def details(
 		values[KZ_110] = True
 	address = company.address or Address()
 	texts = {
-		"E3000401": company.wid_nr,
+		"E3000401": without_unterscheidungsmerkmal(company.wid_nr),
 		"E3000901": company.name,
 		"E3001001": company.business_purpose,
 		"E3001101": address.street,

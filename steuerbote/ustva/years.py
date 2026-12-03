@@ -19,10 +19,10 @@ years (steuerbote/ustva/tests/test_years.py), and ``python -m steuerbote.ustva.y
 year with the ERiC documentation; docs/entwicklung.md, section Jahreswechsel, describes how a year is added.
 
 The beta of the main release of ERiC brings the Jahresdokumentation and the schema of the coming year in mid
-November, the BMF letter with its forms follows in December (ERiC-Entwicklerhandbuch, Kap. 2.3; the letter for 2026
-is of 29 December 2025). A year added in between is ``provisional``: its data come from the documentation of the beta,
-its lines and labels from the form of the year before, and the documents of the year say so until both are
-published and the year is made final.
+November, the release follows, and the BMF letter with its forms comes in December (ERiC-Entwicklerhandbuch, Kap.
+2.3; the letter for 2026 is of 29 December 2025). A year added before the letter is ``provisional``: its data come
+from the documentation of ERiC, its lines and labels from the form of the year before, and the documents of the year
+say so until the letter is published and the year is made final.
 
 The Zusammenfassende Meldung is no part of a year. Its Datenart ZMDO has one datenartVersion and one plugin for
 every year, ZMDO and checkZMDO without year or version (Datenartversionmatrix.ods), and its schema has a version
@@ -65,7 +65,7 @@ class Year:
 	"""A year Steuerbote files, with the BMF letter that publishes its forms USt 1 A, USt 1 E, USt 1 H and USt 5 E.
 
 	A ``provisional`` year has no letter yet: its data come from the Jahresdokumentation and the schema of the year in
-	the ``documentation`` of a beta of ERiC, its lines, labels and print layout from the form of ``form_year``.
+	the ``documentation`` of ERiC, its lines, labels and print layout from the form of ``form_year``.
 	"""
 
 	year: int
@@ -75,7 +75,7 @@ class Year:
 	url: str | None
 	provisional: bool = False
 	documentation: str | None = None
-	"""The release of ERiC whose documentation the data of a provisional year come from, such as Beta ERiC 45.1.5.0."""
+	"""The release of ERiC whose documentation the data of a provisional year come from, such as ERiC 45.2.6.0."""
 	form_year: int | None = None
 	"""The year of the form whose lines, labels and print layout the year takes, the year itself unless given."""
 
@@ -126,15 +126,15 @@ YEARS: MappingProxyType[int, Year] = MappingProxyType(
 			"https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/"
 			"2025-12-29-vordruckmuster-USt-voranmeldung-2026.pdf",
 		),
-		# On 23 November 2026 the BMF had published no letter with the forms of 2027, its latest letter being of 13
-		# November 2026, and ERiC 45 was a beta.
+		# On 3 December 2026 the BMF had published no letter with the forms of 2027, its latest letter being of 2
+		# December 2026; ERiC 45.2.6.0 of 29 November 2026 holds Jahresdokumentation and schema of 2027.
 		2027: Year(
 			2027,
 			None,
 			None,
 			None,
 			provisional=True,
-			documentation="Beta ERiC 45.1.5.0",
+			documentation="ERiC 45.2.6.0",
 			form_year=2026,
 		),
 	}

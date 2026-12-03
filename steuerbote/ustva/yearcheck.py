@@ -14,6 +14,7 @@ It compares
   Kennzahl a rule makes mandatory; and with the elements of the context in the schema and the kind of their types;
 - the schema of the XML writer (SCHEMAS of steuerbote/elster/ustva_xml.py) with the schema: namespace, version and
   the order of the elements, and its Kennzahlen without sign with the types of the schema and the Formatkennzeichen;
+  with the JD the regular expression and the lengths of the W-IdNr. it writes into the Umsatzsteuervoranmeldung;
 - the layout of form USt 1 H (LAYOUTS of steuerbote/dauerfrist/form.py) with the fields and rules of its two
   contexts and with their elements in the schema;
 - the datenartVersion and the plugin of the year (steuerbote/ustva/years.py) with the row of the Datenart UStVA in
@@ -21,8 +22,8 @@ It compares
 
 A year that a table lacks is a year in the making: the command names those tables and compares the part of the
 latest year in its place, so that its lines are what the new year changes. A provisional year comes from the
-documentation of a later release of ERiC than the one the CI pins, such as 2027 from Beta ERiC 45.1.5.0 against
-44.3.6.0: without years the command passes over it where the documentation holds no Jahresdokumentation of it
+documentation of a later release of ERiC than the one the CI pins, as 2027 came from the beta 45.1.5.0 while the CI
+pinned 44.3.6.0: without years the command passes over it where the documentation holds no Jahresdokumentation of it
 (passes_over), and named it ends the check as any year without its documentation does.
 """
 
@@ -271,6 +272,7 @@ def _schema(doc: YearDocumentation, schema: Schema) -> Iterator[Difference]:
 		for row in _of(doc.fields, UMSATZSTEUERVORANMELDUNG)
 		if (number := _number(row["Name"])) is not None
 	}
+	yield from _wid_nr(doc, subject, schema)
 	for number in schema.order:
 		where, unsigned = f"{subject}, Kz {number}", number in schema.unsigned
 		ours = "without sign" if unsigned else "with sign"
@@ -279,6 +281,25 @@ def _schema(doc: YearDocumentation, schema: Schema) -> Iterator[Difference]:
 		if number in formats and (formats[number] in UNSIGNED_FORMATS) != unsigned:
 			format_ = formats[number] or "none"
 			yield Difference(where, ours, doc.jahresdokumentation, f"Formatkennzeichen {format_}")
+
+
+def _wid_nr(doc: YearDocumentation, subject: str, schema: Schema) -> Iterator[Difference]:
+	"""The format of the W-IdNr. that the writer gives the element WIdNr of the Umsatzsteuervoranmeldung."""
+	row = next((row for row in _of(doc.fields, UMSATZSTEUERVORANMELDUNG) if row["Name"] == "WIdNr"), None)
+	if row is None:
+		yield Difference(f"{subject}, WIdNr", "a field", doc.jahresdokumentation, "no such field")
+		return
+	wid_nr = schema.wid_nr_format
+	for column, ours in (
+		("Format als regulärer Ausdruck", wid_nr.regex),
+		("Min. Länge", str(wid_nr.length)),
+		("Max. Länge", str(wid_nr.length)),
+	):
+		if row.get(column, "") != ours:
+			theirs = row.get(column) or "none"
+			yield Difference(
+				f"{subject}, WIdNr", f"{column} {ours}", doc.jahresdokumentation, f"{column} {theirs}"
+			)
 
 
 def _layout(doc: YearDocumentation, layout: Layout) -> Iterator[Difference]:

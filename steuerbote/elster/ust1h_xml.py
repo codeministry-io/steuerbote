@@ -35,10 +35,11 @@ into the DatenTeil.
 The rules (JD, sheet "Anmeldungssteuern - Regeln"):
 
 - One context per file (110085099), without Unternehmer, Berater or Mandant, so that Kz 09 holds the Hersteller-ID
-  alone (110085046); from 2027 its format takes nothing else (Jahresdokumentation_UStVA_2027.ods of the beta ERiC
-  45.1.5.0, which drops that rule).
+  alone (110085046); from 2027 its format takes nothing else (Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0,
+  which drops that rule).
 - Jahr is the year of the schema (110085130, 110085131) and required (110085048); the Steuernummer of the filer is
-  required (110085044), the Wirtschafts-Identifikationsnummer is written when the filer has one (11085154).
+  required (110085044), the Wirtschafts-Identifikationsnummer is written when the filer has one (11085154), from 2027
+  with its Unterscheidungsmerkmal (type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods).
 - Kz 09 carries the Hersteller-ID in both contexts (110085045), checked as for the Voranmeldung.
 - Kz 38 is required in the Anmeldung, 0 if need be (110085143), in whole euros without sign (Formatkennzeichen U);
   Kz 29 goes only with Kz 10 (11085150); Kz 500 and its Begründung go together (11085137). dauerfrist.form.Ust1H
@@ -73,7 +74,7 @@ def build(filer: Filer, ust1h: Ust1H, created: date, hersteller_id: str) -> etre
 		**ust1h.texts(),
 		"Jahr": str(schema.year),
 		"Steuernummer": filer.steuernummer,
-		"WIdNr": filer.wid_nr,
+		"WIdNr": schema.wid_nr(filer.wid_nr),
 		"Kz09": require_hersteller_id(hersteller_id),
 		**supplementary_details(ust1h.supplementary_code, ust1h.begruendung),
 	}

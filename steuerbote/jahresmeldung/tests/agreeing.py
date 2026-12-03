@@ -55,7 +55,7 @@ def ust_jahresdokumentation(year: int = 2026) -> Documented:
 	conditions = {rule.code: rule.condition for rule in ustjahr_rules.LOCAL_RULES[year]}
 	documented = Documented(
 		information=[
-			f"Dokumentation erzeugt für VZ {year} ERiC 44.3 (Versionslabel 9.0)",
+			f"Dokumentation erzeugt für VZ {year} ERiC 45.2 (Versionslabel 11.0)",
 			*(listed(form) for form in catalogue.forms),
 			f"Für Nutzdaten muss der Namensraum '{catalogue.datenart.namespace}' angegeben werden.",
 		]

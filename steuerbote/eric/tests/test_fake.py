@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase, mock
 
-from steuerbote.elster import zm_xml
+from steuerbote.elster import ustva_xml, zm_xml
 from steuerbote.elster.tests import eric_schema, zm_examples
 from steuerbote.eric import fake
 from steuerbote.eric.datenart import of_version
@@ -601,8 +601,8 @@ VEHICLE_2027 = (
 
 
 class Year2027Test(SimulationTestCase):
-	"""The Datenart UStVA_2027 with the rules of Jahresdokumentation_UStVA_2027.ods of the beta ERiC 45.1.5.0: those of
-	2026 on the structure, and the Hinweis 11085156 on Kz 44, which 2027 adds."""
+	"""The Datenart UStVA_2027 with the rules of Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0: those of 2026 on
+	the structure, and the Hinweis 11085156 on Kz 44, which 2027 adds."""
 
 	def test_the_voranmeldung_and_both_contexts_are_valid(self):
 		for nutzdaten in (of_2027(NUTZDATEN), of_2027(ANMELDUNG), of_2027(ANTRAG)):
@@ -649,6 +649,51 @@ class Year2027Test(SimulationTestCase):
 			"11085156", codes(Simulation().run(Operation.VALIDATE, of_2027(NUTZDATEN), HEADER_2027))
 		)
 
+	def test_the_check_digit_of_a_wid_nr_with_its_unterscheidungsmerkmal(self):
+		"""The W-IdNr. of 2027 carries its Unterscheidungsmerkmal (UStVA-2027.xsd of ERiC 45.2.6.0); the check digit is
+		the last of its nine digits as before."""
+		with_wid_nr = of_2027(NUTZDATEN).replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>{}</WIdNr>\n", 1
+		)
+		self.assertTrue(
+			Simulation().run(Operation.VALIDATE, with_wid_nr.format("DE123456788-00001"), HEADER_2027).ok
+		)
+		result = Simulation().run(Operation.VALIDATE, with_wid_nr.format("DE123456789-00001"), HEADER_2027)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummer", "WIdNr"))
+		self.assertIn("DE123456789-00001", error.text)
+
+	def test_refuses_a_wid_nr_without_its_unterscheidungsmerkmal(self):
+		"""ERiC 45.2.6.0 refuses DE and nine digits in 2027 with ungueltigeWirtschaftsIdentifikationsnummerU and takes them
+		in 2026 (validation of a Voranmeldung of each year, 3 December 2026)."""
+		with_wid_nr = NUTZDATEN.replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>DE123456788</WIdNr>\n", 1
+		)
+		self.assertTrue(Simulation().run(Operation.VALIDATE, with_wid_nr, HEADER).ok)
+		result = Simulation().run(Operation.VALIDATE, of_2027(with_wid_nr), HEADER_2027)
+		self.assertIs(result.outcome, Outcome.INVALID)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummerU", "WIdNr"))
+		self.assertIn("DE123456788", error.text)
+		self.assertIn("Unterscheidungsmerkmal", error.text)
+
+	def test_refuses_a_wid_nr_with_its_unterscheidungsmerkmal_before_2027(self):
+		"""ERiC 45.2.6.0 refuses DE123456788-00001 in a Voranmeldung 2026 with ungueltigeWirtschaftsIdentifikationsnummer
+		(validation of 3 December 2026)."""
+		with_wid_nr = NUTZDATEN.replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>DE123456788-00001</WIdNr>\n", 1
+		)
+		result = Simulation().run(Operation.VALIDATE, with_wid_nr, HEADER)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummer", "WIdNr"))
+		self.assertIn("DE123456788-00001", error.text)
+
+	def test_the_first_year_of_the_unterscheidungsmerkmal_is_that_of_the_schemas(self):
+		self.assertEqual(
+			fake.UNTERSCHEIDUNGSMERKMAL_FROM,
+			min(year for year, schema in ustva_xml.SCHEMAS.items() if schema.unterscheidungsmerkmal),
+		)
+
 	def test_form_ust_1_h_names_its_year_in_the_protocol(self):
 		result = Simulation().run(Operation.SEND, of_2027(ANMELDUNG), HEADER_2027)
 		self.assertIn(b"Vordruck: Anmeldung der Sondervorauszahlung 2027", result.protocol_pdf)
@@ -656,11 +701,10 @@ class Year2027Test(SimulationTestCase):
 
 class RulesDocumentationTest(TestCase):
 	"""The rules of the simulation on the Datenart UStVA against the sheet „Anmeldungssteuern - Regeln“ of the
-	Jahresdokumentation of each year: 2026 from the documentation of the CI, 2027 from that of the beta ERiC 45.1.5.0,
-	skipped without it (eric_schema.ustva_year)."""
+	Jahresdokumentation of each year in the documentation the CI pins."""
 
 	def rules(self, year: int) -> list[dict[str, str]]:
-		root = eric_schema.documentation() if year == 2026 else eric_schema.ustva_year(year)
+		root = eric_schema.documentation()
 		return [dict(row) for row in ustva_documentation.read(root, year).rules]
 
 	def assert_follow_the_jahresdokumentation(self, year: int) -> None:

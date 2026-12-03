@@ -1,8 +1,9 @@
 """The Umsatzsteuererklärung as ELSTER XML: the element E50 of the schema of its year, with form USt2A and the Vorsatz.
 
 Sources are the ERiC documentation 44.3.6.0 (https://download.elster.de/download/eric/eric_44/), cited as HB for
-ERiC-Entwicklerhandbuch.pdf and JD for Jahresdokumentation_E50_2026.ods (Versionslabel 9.0) with its sheets „Allg.
-Information“, „USt2A - Felder“ and „USt2A - Kontexte“, the schema E50-2026.xsd and the example
+ERiC-Entwicklerhandbuch.pdf and JD for Jahresdokumentation_E50_2026.ods (Versionslabel 9.0; Versionslabel 11.0 of
+ERiC 45.2.6.0 keeps its fields and rules) with its sheets „Allg. Information“, „USt2A - Felder“ and „USt2A -
+Kontexte“, the schema E50-2026.xsd and the example
 Beispiele/USt_2026.xml; and the ELSTER help „Benutzeranleitung zum Hochladen von Formulardaten“
 (https://www.elster.de/eportal/helpGlobal?themaGlobal=ustva_upload, read 23 November 2026).
 
@@ -161,7 +162,7 @@ SCHEMAS: MappingProxyType[int, FormCatalogue] = MappingProxyType(
 	{
 		2026: form_catalogue(
 			CATALOGUES[2026],
-			"Jahresdokumentation_E50_2026.ods (Versionslabel 9.0)",
+			"Jahresdokumentation_E50_2026.ods (Versionslabel 11.0)",
 			_PATTERNS_2026,
 			_OPTIONS_2026,
 		)

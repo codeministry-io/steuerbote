@@ -40,15 +40,15 @@ from steuerbote.ustva import Kind, Period, Rhythm, catalogue_for
 
 XS = "{http://www.w3.org/2001/XMLSchema}"
 HERSTELLER_ID = "12345"
-# The DatenLieferant and Steuernummer of the examples of form USt 1 H in the ERiC documentation 44.3.6.0.
+# The DatenLieferant and Steuernummer of the examples of form USt 1 H in the ERiC documentation 45.2.6.0.
 DOCUMENTATION_FILER = {
-	"steuernummer": "9198011310134",
+	"steuernummer": "9198081508152",
 	"name": "Alois Mustermann",
 	"street": "Testgasse 13",
-	"postal_code": "08151",
+	"postal_code": "12345",
 	"city": "Musterstadt",
-	"phone": "0815/99999999",
-	"email": "Mustermann@Geschaeft.de",
+	"phone": "12345",
+	"email": "max.mustermann@example.com",
 }
 DOCUMENTATION_CREATED = date(2023, 1, 5)
 

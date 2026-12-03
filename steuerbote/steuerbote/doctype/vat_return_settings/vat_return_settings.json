@@ -192,11 +192,11 @@
    "label": "Tax Office"
   },
   {
-   "description": "DE and nine digits, without the five-digit suffix, if the company has one.",
+   "description": "DE and nine digits with the five-digit Unterscheidungsmerkmal, such as DE123456788-00001, if the company has one. The Voranmeldung 2026 and the annual filings take the nine digits alone, the Voranmeldung from 2027 the whole number.",
    "fieldname": "wid_nr",
    "fieldtype": "Data",
    "label": "Wirtschafts-Identifikationsnummer",
-   "length": 11
+   "length": 17
   },
   {
    "description": "The company's own German USt-IdNr., DE and nine digits, with which the USt-IdNrn. of its customers are confirmed. Empty: the field VAT ID of the company (tax_id), if it holds a German USt-IdNr.",
@@ -413,7 +413,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-30 20:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Settings",

@@ -227,6 +227,23 @@ class SchemaTest(SyntheticTestCase):
 			"schema 2026, version: 2026; UStVA-2026.xsd: 2099",
 		)
 
+	def test_finds_another_format_of_the_wid_nr(self):
+		"""Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0 gives the W-IdNr. its Unterscheidungsmerkmal, which the
+		beta 45.1.5.0 did not."""
+		row = self.documented.field(USTVA, "WIdNr")
+		row["Format als regulärer Ausdruck"] = "DE[0-9]{9}-[0-9]{5}"
+		row["Min. Länge"] = row["Max. Länge"] = "17"
+		self.assertFound(
+			"schema 2026, WIdNr: Format als regulärer Ausdruck DE[0-9]{9}; Jahresdokumentation_UStVA_2026.ods: "
+			"Format als regulärer Ausdruck DE[0-9]{9}-[0-9]{5}",
+			"schema 2026, WIdNr: Min. Länge 11; Jahresdokumentation_UStVA_2026.ods: Min. Länge 17",
+			"schema 2026, WIdNr: Max. Länge 11; Jahresdokumentation_UStVA_2026.ods: Max. Länge 17",
+		)
+
+	def test_finds_a_jahresdokumentation_without_the_wid_nr(self):
+		self.documented.fields.remove(self.documented.field(USTVA, "WIdNr"))
+		self.assertFound("schema 2026, WIdNr: a field; Jahresdokumentation_UStVA_2026.ods: no such field")
+
 	def test_finds_a_schema_without_namespace_and_version(self):
 		root = self.written()
 		xsd = root / "Datenarten/ElsterAnmeldung/UStVA/Schema/2026/UStVA-2026.xsd"
@@ -512,8 +529,8 @@ class CommandTest(SyntheticTestCase):
 
 
 class ProvisionalYearTest(SyntheticTestCase):
-	"""A provisional year comes from the documentation of a later release, which a documentation of an earlier one does
-	not hold: the 44.3.6.0 of the CI knows nothing of 2027, whose data come from the beta 45.1.5.0."""
+	"""A provisional year may come from the documentation of a later release, which a documentation of an earlier one
+	does not hold, as the 44.3.6.0 of the CI knew nothing of 2027, whose data came from the beta 45.1.5.0."""
 
 	def run_main(self, *arguments: str) -> tuple[int, str, str]:
 		stdout, stderr = io.StringIO(), io.StringIO()
@@ -595,30 +612,43 @@ class DocumentationTest(TestCase):
 			(1, "catalogue 2026, Kz 66: line 37; Jahresdokumentation_UStVA_2026.ods: Vordruckzeile 38\n"),
 		)
 
-	def test_2027_agrees_with_the_documentation_of_the_beta_it_comes_from(self):
+	def test_2027_agrees_with_the_documentation_it_comes_from(self):
 		self.assertTrue(YEARS[2027].provisional)
-		documentation = eric_schema.ustva_year(2027)
+		documentation = eric_schema.documentation()
 		self.assertEqual([str(difference) for difference in check(documentation, 2027)], [])
 		self.assertFalse(passes_over(documentation, 2027))
 
-	def test_2027_changes_kz09_and_its_rules_against_2026(self):
+	def test_2027_changes_the_wid_nr_kz09_and_its_rules_against_2026(self):
 		"""What the year check of 2027 finds with the data of 2026 in its place: the namespace and version of the
-		schema, Kz 09 of form USt 1 H, which takes the Hersteller-ID alone, and the two rules on its length, which are
-		gone (Jahresdokumentation_UStVA_2027.ods of the beta ERiC 45.1.5.0)."""
-		documentation = eric_schema.ustva_year(2027)
+		schema, the W-IdNr. with its Unterscheidungsmerkmal in all three contexts, Kz 09 of form USt 1 H, which takes the
+		Hersteller-ID alone, and the two rules on its length, which are gone (Jahresdokumentation_UStVA_2027.ods of ERiC
+		45.2.6.0)."""
+		documentation = eric_schema.documentation()
 		found = [str(difference) for difference in differences(read(documentation, 2027), data_for(2026))]
 		jd = "Jahresdokumentation_UStVA_2027.ods"
 		pattern = r"^(?=.{5,95}$)([0-9]{5})|([0-9]{5}\*.{0,85}\*.{0,85}\*.{0,85}\*.{0,85}\*.{0,85})"
+		wid_nr = "DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})"
+
+		def wid_nr_lines(subject: str) -> tuple[str, ...]:
+			return (
+				f"{subject}, WIdNr: Format als regulärer Ausdruck DE[0-9]{{9}}; {jd}: Format als regulärer Ausdruck "
+				f"{wid_nr}",
+				f"{subject}, WIdNr: Min. Länge 11; {jd}: Min. Länge 17",
+				f"{subject}, WIdNr: Max. Länge 11; {jd}: Max. Länge 17",
+			)
+
 		self.assertEqual(
 			found,
 			[
 				"schema 2026, namespace: http://finkonsens.de/elster/elsteranmeldung/ustva/v2026; UStVA-2027.xsd: "
 				"http://finkonsens.de/elster/elsteranmeldung/ustva/v2027",
 				"schema 2026, version: 2026; UStVA-2027.xsd: 2027",
+				*wid_nr_lines("schema 2026"),
 				*(
 					line
 					for context in (DF, SVZ)
 					for line in (
+						*wid_nr_lines(f"layout 2026, {context}"),
 						f"layout 2026, {context}, Kz09: Format als regulärer Ausdruck {pattern}; {jd}: Format als "
 						r"regulärer Ausdruck ^(?=.{5,5}$)[0-9]+",
 						f"layout 2026, {context}, Kz09: Max. Länge 95; {jd}: Max. Länge 5",
@@ -640,12 +670,11 @@ class DocumentationTest(TestCase):
 		self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, b"", b""))
 
 
-class BetaCommandTest(TestCase):
-	"""The command against the documentation of the beta ERiC 45.1.5.0, which holds 2026 and 2027; skipped with a
-	documentation that holds no UStVA 2027, see eric_schema.ustva_year."""
+class CommandTest2027(TestCase):
+	"""The command without years against the documentation the CI pins, which holds 2026 and 2027."""
 
 	def test_prints_nothing_for_2026_and_2027(self):
-		documentation = eric_schema.ustva_year(2027)
+		documentation = eric_schema.documentation()
 		completed = subprocess.run(  # noqa: S603 - this interpreter, a fixed module and the documentation of the test
 			[sys.executable, "-m", "steuerbote.ustva.yearcheck", str(documentation)],
 			capture_output=True,

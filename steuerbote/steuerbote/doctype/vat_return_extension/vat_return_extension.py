@@ -312,6 +312,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		with xml_errors(_("ELSTER Transmission")), self._form_errors():
 			layout_for(cint(self.year))
 			ustva_xml.schema_for(cint(self.year))
+			vat_return_bridge.check_wid_nr(settings_for(self.company), cint(self.year))
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the form, once: it needs the form fit for filing and no earlier filing of the year."""
@@ -496,7 +497,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		if forms is None:
 			return None
 		return _(
-			"Steuerbote has form USt 1 H of {0} provisionally from the documentation of {1} and the form of {2}: until ERiC and the BMF publish that of {0}, the form is not ready."
+			"Steuerbote has form USt 1 H of {0} provisionally from the documentation of {1} and the form of {2}: until the BMF publishes that of {0}, the form is not ready."
 		).format(year, forms["documentation"], forms["form_year"])
 
 	def provisional_forms(self) -> dict | None:

@@ -765,11 +765,11 @@ class TestVATReturn(IntegrationTestCase):
 
 # Files monthly from 2027, with the Dauerfristverlängerung and a Sondervorauszahlung of 4.000 € in 2027.
 COMPANY_2027 = "Steuerbote Test Voranmeldung 2027 GmbH"
-PROVISIONAL_2027 = "provisionally from the documentation of Beta ERiC 45.1.5.0 and form USt 1 A 2026"
+PROVISIONAL_2027 = "provisionally from the documentation of ERiC 45.2.6.0 and form USt 1 A 2026: until the BMF publishes those of 2027"
 
 
 class TestVATReturn2027(IntegrationTestCase):
-	"""A Voranmeldung of 2027, whose forms come provisionally from the beta ERiC 45.1.5.0 and the form of 2026
+	"""A Voranmeldung of 2027, whose forms come provisionally from ERiC 45.2.6.0 and the form of 2026
 	(steuerbote/ustva/years.py): computed as in 2026, not ready while the forms are provisional, and written in the
 	schema of 2027."""
 
@@ -860,8 +860,7 @@ class TestVATReturn2027(IntegrationTestCase):
 		self.assertEqual(elements(document)[:2], [("Jahr", "2027"), ("Zeitraum", "01")])
 		self.assertEqual(kennzahlen(document), {"Kz66": "95.00", "Kz81": "1000", "Kz83": "95.00"})
 
-	def test_the_import_file_follows_the_schema_of_2027_of_the_beta(self):
-		eric_schema.ustva_year(2027)
+	def test_the_import_file_follows_the_schema_of_2027(self):
 		schema = eric_schema.nutzdaten_schema(2027)
 		doc = self.calculated(1, remarks="Vordruck 2027 mit der Steuerberatung abgestimmt.")
 		document = contents(doc.make_import_file())

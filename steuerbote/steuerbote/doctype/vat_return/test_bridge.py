@@ -83,9 +83,9 @@ class SondervorauszahlungTest(TestCase):
 class ProvisionalFormsTest(TestCase):
 	"""What the documents and prints of a provisional year say of its forms (steuerbote/ustva/years.py)."""
 
-	def test_2027_takes_the_beta_45_1_5_0_and_the_form_of_2026(self):
+	def test_2027_takes_erics_45_2_6_0_and_the_form_of_2026(self):
 		self.assertEqual(
-			bridge.provisional_forms(2027), {"documentation": "Beta ERiC 45.1.5.0", "form_year": 2026}
+			bridge.provisional_forms(2027), {"documentation": "ERiC 45.2.6.0", "form_year": 2026}
 		)
 
 	def test_a_final_year_and_a_year_without_data_have_none(self):
@@ -659,6 +659,19 @@ class FilerTest(TestCase):
 			bridge.filer({**SETTINGS, "filer_name": "Beispiel Holding"}).name, "Beispiel Holding"
 		)
 
+	def test_the_wid_nr_of_the_settings_fits_the_year_before_the_job_runs(self):
+		"""Prüfen and Senden say before the job what the XML of the year would refuse: from 2027 a W-IdNr. without its
+		Unterscheidungsmerkmal."""
+		bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788"}, 2026)
+		bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788-00001"}, 2027)
+		bridge.check_wid_nr(SETTINGS, 2027)
+		with self.assertRaises(ustva_xml.XmlError) as raised:
+			bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788"}, 2027)
+		self.assertEqual(
+			(raised.exception.template, raised.exception.values),
+			(ustva_xml.WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL, ("DE123456788", 2027)),
+		)
+
 	def test_a_missing_street_is_refused(self):
 		with self.assertRaises(ustva_xml.XmlError) as raised:
 			bridge.filer({**SETTINGS, "street": None})
@@ -671,7 +684,7 @@ class FilerTest(TestCase):
 		for attribute, fieldname in bridge.DATENLIEFERANT_FIELDS.items():
 			with self.subTest(field=fieldname):
 				self.assertEqual(lengths[fieldname], ustva_xml.DATENLIEFERANT[attribute].length)
-		self.assertEqual(lengths["wid_nr"], len("DE123456788"))
+		self.assertEqual(lengths["wid_nr"], len("DE123456788-00001"))
 
 
 # The company, its address and its contact as datenlieferant_defaults takes them, invented.

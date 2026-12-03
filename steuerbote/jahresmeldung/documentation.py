@@ -63,6 +63,7 @@ _LISTED = re.compile(
 	r"(?P<name>\S+) - max\. lfd\. Nr\. Vordruck: (?P<count>\d+)(?P<mandatory> - Pflichtvordruck)?"
 )
 _KEY = re.compile(r"(?:FK|B) \S.*")
+INDEX_MARK = " (Index)"
 _TAXONOMY_FILE = re.compile(r"Jahresdokumentation_Bilanz_Taxonomie_(?P<major>\d+)_(?P<minor>\d+)\.ods")
 _XS = "{http://www.w3.org/2001/XMLSchema}"
 
@@ -86,9 +87,10 @@ class Text:
 
 	@property
 	def feldkennung(self) -> str | None:
-		"""The Feldkennung of the text of a field, None for a block."""
+		"""The Feldkennung of the text of a field, None for a block. The text of an Indexfeld carries the mark „(Index)“
+		after it (Jahresdokumentationen E30 and E20 2025 of ERiC 45.2.6.0)."""
 		kind, _, name = self.key.partition(" ")
-		return name if kind == "FK" else None
+		return name.removesuffix(INDEX_MARK) if kind == "FK" else None
 
 
 @dataclass(frozen=True, slots=True)

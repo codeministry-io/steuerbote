@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from steuerbote.dauerfrist.form import Context
+from steuerbote.elster.ustva_xml import WidNrFormat
 from steuerbote.ustva.documentation import FIELDS, MATRIX, RULES, USTVA, VERSIONS
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL, Kind
 from steuerbote.ustva.yearcheck import Data
@@ -102,7 +103,10 @@ class Documented:
 def documented(data: Data, year: int | None = None) -> Documented:
 	"""What a documentation of the year says that agrees with the data, the year of the schema by default."""
 	schema, catalogue = data.schema, data.catalogue
-	fields = [_ustva_field(name, schema.order, schema.unsigned, catalogue) for name in schema.elements]
+	fields = [
+		_ustva_field(name, schema.order, schema.unsigned, catalogue, schema.wid_nr_format)
+		for name in schema.elements
+	]
 	elements = [(name, _type(name, schema.unsigned, catalogue)) for name in schema.elements]
 	contexts: dict[str, list[tuple[str, str]]] = {USTVA_CONTEXT: elements}
 	for context in Context:
@@ -206,10 +210,18 @@ def schema(documented: Documented) -> bytes:
 
 
 def _ustva_field(
-	name: str, order: Sequence[str], unsigned: frozenset[str], catalogue: Mapping
+	name: str, order: Sequence[str], unsigned: frozenset[str], catalogue: Mapping, wid_nr: WidNrFormat
 ) -> dict[str, str]:
 	number = name.removeprefix("Kz")
 	row = {"Kontext": f"Steuerfall/{USTVA_CONTEXT}", "Name": name, "Änderungsinformation": "KEIN_DELTA"}
+	if name == "WIdNr":
+		return {
+			**row,
+			"Formatkennzeichen": OTHER_FIELDS[name],
+			"Format als regulärer Ausdruck": wid_nr.regex,
+			"Min. Länge": str(wid_nr.length),
+			"Max. Länge": str(wid_nr.length),
+		}
 	if name in OTHER_FIELDS:
 		return {**row, "Formatkennzeichen": OTHER_FIELDS[name]}
 	kennzahl = catalogue[number]

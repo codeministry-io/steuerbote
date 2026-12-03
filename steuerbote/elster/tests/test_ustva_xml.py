@@ -134,8 +134,9 @@ class NutzdatenTest(TestCase):
 
 
 class Year2027Test(TestCase):
-	"""January 2027 in the schema of 2027, UStVA-2027.xsd of the beta ERiC 45.1.5.0: the namespace and version of the
-	year, the elements of 2026 in their order; Kz 09 takes the Hersteller-ID alone, as the writer always wrote it."""
+	"""January 2027 in the schema of 2027, UStVA-2027.xsd of ERiC 45.2.6.0: the namespace and version of the year, the
+	elements of 2026 in their order; Kz 09 takes the Hersteller-ID alone, as the writer always wrote it, and the W-IdNr.
+	its Unterscheidungsmerkmal."""
 
 	JANUARY = Period.month(2027, 1)
 	CREATED = date(2027, 2, 3)
@@ -495,11 +496,21 @@ class FilerTest(TestCase):
 				filer(steuernummer=number)
 			self.assertEqual(raised.exception.template, ustva_xml.NOT_A_STEUERNUMMER)
 
-	def test_takes_the_wid_nr_as_de_and_nine_digits(self):
+	def test_takes_the_wid_nr_as_de_and_nine_digits_with_or_without_its_unterscheidungsmerkmal(self):
 		self.assertEqual(filer(wid_nr=" de 123 456 788 ").wid_nr, "DE123456788")
+		self.assertEqual(filer(wid_nr=" de 123 456 788 - 00001 ").wid_nr, "DE123456788-00001")
+		self.assertEqual(filer(wid_nr="DE123456788-99999").wid_nr, "DE123456788-99999")
 		self.assertIsNone(filer(wid_nr="  ").wid_nr)
 		self.assertIsNone(filer().wid_nr)
-		for value in ("DE123456788-00001", "DE12345678", "AT123456789", "123456789"):
+		for value in (
+			"DE123456788-00000",
+			"DE123456788-0001",
+			"DE123456788-000001",
+			"DE12345678800001",
+			"DE12345678",
+			"AT123456789",
+			"123456789",
+		):
 			with self.subTest(value=value), self.assertRaises(XmlError) as raised:
 				filer(wid_nr=value)
 			self.assertEqual(
@@ -508,12 +519,63 @@ class FilerTest(TestCase):
 
 	def test_refuses_a_wid_nr_with_a_wrong_check_digit(self):
 		"""ERiC 44.3.6.0 refuses it, ungueltigeWirtschaftsIdentifikationsnummer (validation of a Voranmeldung 2026)."""
+		for value in ("DE123456789", "DE123456789-00001"):
+			with self.subTest(value=value), self.assertRaises(XmlError) as raised:
+				filer(wid_nr=value)
+			self.assertEqual(
+				(raised.exception.template, raised.exception.values),
+				(ustva_xml.WRONG_WID_NR_CHECK_DIGIT, (value,)),
+			)
+
+	def test_2026_writes_the_wid_nr_without_its_unterscheidungsmerkmal(self):
+		"""UStVA-2026.xsd takes DE and nine digits, type W_IdNr of Jahresdokumentation_UStVA_2026.ods."""
+		for value in ("DE123456788", "DE123456788-00001"):
+			with self.subTest(value=value):
+				document = to_import_file(filer(wid_nr=value), voranmeldung(), CREATED)
+				self.assertIn(("WIdNr", "DE123456788"), elements(document))
+
+	def test_2027_writes_the_wid_nr_with_its_unterscheidungsmerkmal(self):
+		"""UStVA-2027.xsd of ERiC 45.2.6.0 takes the type W_IdNr_mit_U_Merkmal, seventeen characters."""
+		january = voranmeldung(period=Period.month(2027, 1))
+		document = to_import_file(filer(wid_nr="DE123456788-00002"), january, CREATED)
+		self.assertIn(("WIdNr", "DE123456788-00002"), elements(document))
+		self.assertNotIn("WIdNr", dict(elements(to_import_file(filer(), january, CREATED))))
 		with self.assertRaises(XmlError) as raised:
-			filer(wid_nr="DE123456789")
+			to_import_file(filer(wid_nr="DE123456788"), january, CREATED)
 		self.assertEqual(
 			(raised.exception.template, raised.exception.values),
-			(ustva_xml.WRONG_WID_NR_CHECK_DIGIT, ("DE123456789",)),
+			(ustva_xml.WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL, ("DE123456788", 2027)),
 		)
+
+	def test_the_schema_of_each_year_says_whether_the_wid_nr_carries_its_unterscheidungsmerkmal(self):
+		self.assertEqual(
+			{year: schema.unterscheidungsmerkmal for year, schema in SCHEMAS.items()},
+			{2026: False, 2027: True},
+		)
+		self.assertIsNone(SCHEMAS[2027].wid_nr(None))
+
+	def test_the_schema_of_each_year_gives_the_format_of_the_wid_nr(self):
+		"""Types W_IdNr of Jahresdokumentation_UStVA_2026.ods and W_IdNr_mit_U_Merkmal of
+		Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0)."""
+		self.assertEqual(SCHEMAS[2026].wid_nr_format, ustva_xml.WidNrFormat("DE[0-9]{9}", 11))
+		self.assertEqual(
+			SCHEMAS[2027].wid_nr_format,
+			ustva_xml.WidNrFormat(
+				"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})", 17
+			),
+		)
+
+	def test_names_the_first_year_that_needs_the_unterscheidungsmerkmal_of_a_wid_nr_without_it(self):
+		self.assertEqual(ustva_xml.first_year_needing_unterscheidungsmerkmal("DE123456788"), 2027)
+		for value in ("DE123456788-00001", None):
+			with self.subTest(value=value):
+				self.assertIsNone(ustva_xml.first_year_needing_unterscheidungsmerkmal(value))
+
+	def test_the_annual_filings_take_the_wid_nr_without_its_unterscheidungsmerkmal(self):
+		self.assertEqual(ustva_xml.without_unterscheidungsmerkmal("DE123456788-00001"), "DE123456788")
+		self.assertEqual(ustva_xml.without_unterscheidungsmerkmal("DE123456788"), "DE123456788")
+		self.assertIsNone(ustva_xml.without_unterscheidungsmerkmal(None))
+		self.assertIsNone(ustva_xml.without_unterscheidungsmerkmal(""))
 
 	def test_writes_the_wid_nr_after_the_steuernummer(self):
 		document = to_import_file(filer(wid_nr="DE123456788"), voranmeldung(), CREATED)

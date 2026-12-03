@@ -14,12 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 # The ERiC documentation and the HGB-Taxonomie may not be passed on, so they are not in the repository: the jobs load
-# them from ELSTER and esteuer.de and check their SHA-256. 44.3.6.0 is the productive release of ERiC; 45.1 is a beta
-# with the same 2026 schema. esteuer.de does not send its intermediate certificate, which comes from GlobalSign with
-# its SHA-256 checked.
+# them from ELSTER and esteuer.de and check their SHA-256. 45.2.6.0 is the release of ERiC that knows the UStVA of 2026
+# and 2027. esteuer.de does not send its intermediate certificate, which comes from GlobalSign with its SHA-256 checked.
 env:
-  ERIC_DOCUMENTATION: https://download.elster.de/download/eric/eric_44/ERiC-44.3.6.0-Dokumentation.zip
-  ERIC_DOCUMENTATION_SHA256: bad21c27ecce56d04fc04bccfd2dfa17b9ff2455aa878758100fc73a28492ad5
+  ERIC_DOCUMENTATION: https://download.elster.de/download/eric/eric_45/ERiC-45.2.6.0-Dokumentation.zip
+  ERIC_DOCUMENTATION_SHA256: 2ebe351667ed5b320c9dd00eec4cc08eacc0d119d985e33ff2025e495fc98507
   TAXONOMY: https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip
   TAXONOMY_SHA256: accd62202d73c036910fee118b30730f0392934afc9730617788e30a0480df87
   INTERMEDIATE: http://secure.globalsign.com/cacert/gsgccr46dvtlsca2025.crt
@@ -450,8 +449,8 @@ jobs:
   xbrl:
     name: XBRL (Arelle)
     runs-on: ubuntu-latest
-    # Arelle validates eighteen instances against the 279 files of the taxonomy 6.9 in about four minutes, and
-    # thirteen against the 286 files of 6.10 in about three more: the documentation 44.3.6.0 has no examples of 6.10.
+    # Arelle validates eighteen instances against the 279 files of the taxonomy 6.9 in about four minutes, and as many
+    # against the 286 files of 6.10, whose examples the documentation 45.2.6.0 brings, in about four more.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -76,7 +76,7 @@ from xml.etree import ElementTree
 from steuerbote.ebilanz.defaults import defaults_for
 from steuerbote.elster import kst_xml
 from steuerbote.elster.erklaerung import Field
-from steuerbote.elster.ustva_xml import XmlError
+from steuerbote.elster.ustva_xml import XmlError, without_unterscheidungsmerkmal
 from steuerbote.elster.vorsatz import Vorsatz
 from steuerbote.eric.datenart import kst as kst_datenart
 from steuerbote.eric.simulation import kst as kst_rules
@@ -233,8 +233,7 @@ WJ_FROM, WJ_TO, FOUNDED = "E8002606", "E8002607", "E8000703"
 TRADING_BOOK, SECTION_8_9, SHAREHOLDERS_CHANGED = "E8001008", "E8001007", "E8122601"
 SHAREHOLDER_NAME, SHAREHOLDER_STREET, SHAREHOLDER_TOWN = "E8122101", "E8122102", "E8122103"
 SHAREHOLDER_DATA_CHANGED = "E8122111"
-# E8122112 holds the W-IdNr. without its Unterscheidungsmerkmal: eleven characters (E30-2025.xsd).
-WID_NR_LENGTH = 11
+# E8000102 and E8122112 hold the W-IdNr. without its Unterscheidungsmerkmal: eleven characters (E30-2025.xsd).
 SHAREHOLDER_TAX_NUMBER, SHAREHOLDER_IDNR, SHAREHOLDER_WID_NR, SHAREHOLDER_FOREIGN_ID = (
 	"E8122109",
 	"E8122110",
@@ -983,7 +982,7 @@ def kst1_entries(ret: Return, settings: Settings | None) -> list[Entry]:
 	if company is not None:
 		for feldkennung, value in (
 			(COMPANY_NAME, company.name),
-			(WID_NR, company.wid_nr),
+			(WID_NR, without_unterscheidungsmerkmal(company.wid_nr)),
 			(MANAGEMENT_SEAT, company.management_seat),
 			(REGISTERED_SEAT, company.registered_seat),
 			(RECHTSFORM, company.rechtsform),
@@ -1034,7 +1033,7 @@ def shareholder_entries(ret: Return, shareholders: Iterable[rules.Shareholder]) 
 		for feldkennung, value in (
 			(SHAREHOLDER_TAX_NUMBER, first.tax_number),
 			(SHAREHOLDER_IDNR, first.idnr),
-			(SHAREHOLDER_WID_NR, (first.wid_nr or "")[:WID_NR_LENGTH] or None),
+			(SHAREHOLDER_WID_NR, without_unterscheidungsmerkmal(first.wid_nr)),
 			(SHAREHOLDER_FOREIGN_ID, first.foreign_id),
 			(SHAREHOLDER_NAME, first.name),
 			(SHAREHOLDER_STREET, first.street),

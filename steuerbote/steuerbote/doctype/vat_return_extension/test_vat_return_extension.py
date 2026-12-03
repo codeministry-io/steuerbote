@@ -402,7 +402,7 @@ class TestVATReturnExtension(IntegrationTestCase):
 		)
 
 	def test_the_form_of_2027_is_provisional_and_not_ready(self):
-		"""Form USt 1 H 2027 comes provisionally from the beta ERiC 45.1.5.0 and the form of 2026
+		"""Form USt 1 H 2027 comes provisionally from ERiC 45.2.6.0 and the form of 2026
 		(steuerbote/ustva/years.py), so a form of 2027 is not ready even with all it needs."""
 		doc = self.calculated(
 			base_override=44000, base_override_reason="Januar bis November im Altsystem abgegeben"
@@ -412,8 +412,8 @@ class TestVATReturnExtension(IntegrationTestCase):
 		)
 		self.assertEqual(
 			doc.findings,
-			"Steuerbote has form USt 1 H of 2027 provisionally from the documentation of Beta ERiC 45.1.5.0 and the "
-			"form of 2026: until ERiC and the BMF publish that of 2027, the form is not ready.",
+			"Steuerbote has form USt 1 H of 2027 provisionally from the documentation of ERiC 45.2.6.0 and the form of "
+			"2026: until the BMF publishes that of 2027, the form is not ready.",
 		)
 		self.assertEqual(self.extension(FILING_COMPANY, 2026).provisional, 0)
 
@@ -757,9 +757,7 @@ class TestVATReturnExtension(IntegrationTestCase):
 
 	def test_prints_the_form_of_2027_as_provisional_and_that_of_2026_as_final(self):
 		text = cells(self.printed(self.calculated()))
-		self.assertIn(
-			"Anmeldung der Sondervorauszahlung 2027 vorläufig (Beta ERiC 45.1.5.0, Vordruck 2026)", text
-		)
+		self.assertIn("Anmeldung der Sondervorauszahlung 2027 vorläufig (ERiC 45.2.6.0, Vordruck 2026)", text)
 		final = self.calculated(
 			FILING_COMPANY, 2026, base_override=44000, base_override_reason="Voranmeldungen 2025 im Altsystem"
 		)

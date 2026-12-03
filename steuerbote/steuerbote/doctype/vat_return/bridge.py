@@ -595,6 +595,12 @@ def filer(settings: Row) -> ustva_xml.Filer:
 	)
 
 
+def check_wid_nr(settings: Row, year: int) -> None:
+	"""Refuse before Prüfen, Testsenden or Senden the W-IdNr. of the settings that the XML of the year would refuse:
+	from 2027 one without its Unterscheidungsmerkmal (UStVA-2027.xsd)."""
+	ustva_xml.schema_for(year).wid_nr(ustva_xml.normalized_wid_nr(settings.get("wid_nr")))
+
+
 def voranmeldung(return_: Row, period: Period, reported_before: Iterable[str] = ()) -> ustva_xml.Voranmeldung:
 	"""The return as filed: the final amount of each row, Kz 83 as the return keeps it, the tax as booked it files with
 	(filed_taxes), and its further details.

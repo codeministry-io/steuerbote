@@ -193,7 +193,7 @@ class TestUmsatzsteuerVoranmeldung(IntegrationTestCase):
 		doc.calculate()
 		doc.reload()
 		text = cells(self.printed(doc))
-		self.assertIn("Umsatzsteuer-Voranmeldung 2027 vorläufig (Beta ERiC 45.1.5.0, Vordruck 2026)", text)
+		self.assertIn("Umsatzsteuer-Voranmeldung 2027 vorläufig (ERiC 45.2.6.0, Vordruck 2026)", text)
 		self.assertIn("Voranmeldungszeitraum | Januar 2027 |", text)
 		self.assertNotIn("vorläufig", cells(self.printed(self.calculated_return(3))))
 

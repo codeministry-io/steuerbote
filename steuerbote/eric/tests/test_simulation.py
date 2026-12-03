@@ -452,16 +452,27 @@ class BilanzTest(SimulationTestCase):
 
 class BilanzDocumentationTest(TestCase):
 	def test_the_example_of_the_documentation_is_valid(self):
-		"""Sent to the Finanzamt its NutzdatenHeader names, as rule 170205001 wants it for its Steuernummer."""
-		document = etree.fromstring(eric_schema.bilanz_example("6.9"))
+		"""Sent to the Finanzamt its NutzdatenHeader names, as rule 170205001 wants it for its Steuernummer. The example
+		with the Anlagenspiegel brutto, which the simulation requires of 6.9 (SIM-011)."""
+		result = self.validated("Anlagenspiegel_brutto_mitUeberleitung.xml")
+		self.assertIs(result.outcome, Outcome.VALID)
+
+	def test_the_example_of_a_gmbh_lacks_the_anlagenspiegel_since_45_2(self):
+		"""HandelsbilanzLandwirt_GmbH.xml of the documentation 45.2.6.0 no longer carries the Anlagenspiegel brutto of
+		44.3.6.0, which the Technischer Leitfaden asks for and the simulation keeps asking for."""
+		result = self.validated("HandelsbilanzLandwirt_GmbH.xml")
+		errors = [message.code for message in result.messages if message.severity == ERROR]
+		self.assertEqual(errors, ["SIM-011"])
+
+	def validated(self, name: str):
+		document = etree.fromstring(eric_schema.bilanz_example("6.9", name))
 		((data,),) = document.iter("{http://www.elster.de/elsterxml/schema/v11}Nutzdaten")
 		(empfaenger,) = document.iter("{http://www.elster.de/elsterxml/schema/v11}Empfaenger")
-		result = Simulation(eric_schema.documentation()).run(
+		return Simulation(eric_schema.documentation()).run(
 			Operation.VALIDATE,
 			etree.tostring(data, encoding="unicode"),
 			replace(BILANZ_HEADER, empfaenger=empfaenger.text),
 		)
-		self.assertIs(result.outcome, Outcome.VALID)
 
 
 class RegistryTest(TestCase):

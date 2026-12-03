@@ -1263,6 +1263,16 @@ class Kst1Test(TestCase):
 		)
 		self.assertEqual(bridge.IDENTIFIERS, {"E8122109", "E8122110", "E8122112", "E8122113"})
 
+	def test_the_company_takes_its_w_idnr_without_its_unterscheidungsmerkmal(self):
+		"""KSt 1 line 1a holds the W-IdNr. in eleven characters (E30-2025.xsd, E8000102); the VAT Return Settings may hold
+		it with the Unterscheidungsmerkmal the Voranmeldung takes from 2027."""
+		company = replace(COMPANY, wid_nr="DE123456788-00001")
+		found = {
+			entry.feldkennung: entry.value
+			for entry in bridge.kst1_entries(RETURN, replace(SETTINGS, company=company))
+		}
+		self.assertEqual(found[bridge.WID_NR], "DE123456788")
+
 	def test_the_kst_1_takes_the_w_idnr_without_its_unterscheidungsmerkmal(self):
 		"""KSt 1 line 23b holds the W-IdNr. in eleven characters (E30-2025.xsd, E8122112); the settings may hold it with
 		the Unterscheidungsmerkmal the GCD of the E-Bilanz takes."""

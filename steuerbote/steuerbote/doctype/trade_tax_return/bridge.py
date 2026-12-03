@@ -38,6 +38,7 @@ from types import MappingProxyType
 from typing import Any
 
 from steuerbote.elster import gewst_xml
+from steuerbote.elster.ustva_xml import without_unterscheidungsmerkmal
 from steuerbote.eric.datenart import gewst as gewst_datenart
 from steuerbote.eric.simulation import gewst as gewst_rules
 from steuerbote.gewst.chain import STEPS, GewstInputs, GewstResult
@@ -332,7 +333,7 @@ def general_entries(ret: Return, settings: kst.Settings | None, municipalities: 
 		for feldkennung, value in (
 			(COMPANY_NAME, company.name),
 			(BUSINESS_PURPOSE, company.business_purpose),
-			(WID_NR, company.wid_nr),
+			(WID_NR, without_unterscheidungsmerkmal(company.wid_nr)),
 			(RECHTSFORM, company.rechtsform),
 		):
 			if value:

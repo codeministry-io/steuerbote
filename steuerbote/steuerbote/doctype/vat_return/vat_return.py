@@ -592,7 +592,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		forms = bridge.provisional_forms(cint(self.year))
 		if forms is not None:
 			return _(
-				"Steuerbote has the forms of {0} provisionally from the documentation of {1} and form USt 1 A {2}: until ERiC and the BMF publish those of {0}, the return is not ready. Explain in the remarks why it is filed nonetheless."
+				"Steuerbote has the forms of {0} provisionally from the documentation of {1} and form USt 1 A {2}: until the BMF publishes those of {0}, the return is not ready. Explain in the remarks why it is filed nonetheless."
 			).format(cint(self.year), forms["documentation"], forms["form_year"])
 		if any(row.code == plausibility.Code.PERIOD_NOT_ENDED for row in self.hints):
 			period = self._chosen_period(cint(self.year))
@@ -634,6 +634,8 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self.refuse_while_confirming()
 		self._require_amounts_as_stored(self)
 		self._require_explained_differences()
+		with xml_errors(_("ELSTER Transmission")):
+			bridge.check_wid_nr(settings_for(self.company), cint(self.year))
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the return, once: it needs the return fit for filing and no earlier filing."""

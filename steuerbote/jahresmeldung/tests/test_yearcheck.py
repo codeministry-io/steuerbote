@@ -251,12 +251,12 @@ class UStFormCatalogueTest(SyntheticTestCase):
 		return self.jd().row("USt2A", "Felder", Name=element)
 
 	def test_finds_another_versionslabel_namespace_and_version(self):
-		self.jd().information[0] = "Dokumentation erzeugt für VZ 2026 ERiC 45.1 (Versionslabel 11.0)"
+		self.jd().information[0] = "Dokumentation erzeugt für VZ 2026 ERiC 46.1 (Versionslabel 12.0)"
 		self.jd().information[-1] = "Für Nutzdaten muss der Namensraum 'urn:anders' angegeben werden."
 		self.documentation.schemas[UST_2026]["namespace"] = "urn:schema"
 		self.documentation.schemas[UST_2026]["version"] = "2027"
 		self.assertLines(
-			f"USt 2026, source: {E50} (Versionslabel 9.0); {E50}: Versionslabel 11.0",
+			f"USt 2026, source: {E50} (Versionslabel 11.0); {E50}: Versionslabel 12.0",
 			f"USt 2026, namespace: {UST_2026.namespace}; {E50}: urn:anders",
 			f"USt 2026, namespace: {UST_2026.namespace}; E50-2026.xsd: urn:schema",
 			"USt 2026, version: 2026; E50-2026.xsd: 2027",
@@ -268,7 +268,7 @@ class UStFormCatalogueTest(SyntheticTestCase):
 			line for line in self.jd().information if "Versionslabel" not in line and "Namensraum" not in line
 		]
 		self.assertLines(
-			f"USt 2026, source: {E50} (Versionslabel 9.0); {E50}: Versionslabel none",
+			f"USt 2026, source: {E50} (Versionslabel 11.0); {E50}: Versionslabel none",
 			f"USt 2026, namespace: {UST_2026.namespace}; {E50}: none",
 			arguments=("USt",),
 		)
@@ -705,7 +705,7 @@ class UStYearInTheMakingTest(SyntheticTestCase):
 			"LOCAL_RULES of steuerbote/ustjahr/rules.py, LEFT_TO_ERIC of steuerbote/ustjahr/rules.py, ROLE_FIELDS of "
 			"steuerbote/ustjahr/defaults.py, ANNUAL_ACCOUNTS of steuerbote/ustjahr/defaults.py, REVISIONS of "
 			"steuerbote/ustjahr/defaults.py, SCHEMAS of steuerbote/elster/ust2a_xml.py; the latest data take its place:",
-			f"USt 2027, source: {E50} (Versionslabel 9.0); Jahresdokumentation_E50_2027.ods: Versionslabel 9.0",
+			f"USt 2027, source: {E50} (Versionslabel 11.0); Jahresdokumentation_E50_2027.ods: Versionslabel 11.0",
 			"USt 2027, version: 2026; E50-2027.xsd: 2027",
 			arguments=("USt", "2027"),
 		)
@@ -1001,8 +1001,25 @@ class DocumentationTest(TestCase):
 		code = main([str(self.documentation), *arguments], stdout, stderr)
 		return code, stdout.getvalue(), stderr.getvalue()
 
-	def test_every_datenart_agrees_with_its_documentation(self):
-		self.assertEqual(self.run_main(), (0, "", ""))
+	def test_every_datenart_but_kst_agrees_with_its_documentation(self):
+		self.assertEqual(self.run_main("UStVA", "USt", "GewSt", "Bilanz"), (0, "", ""))
+
+	def test_kst_2026_takes_the_vordrucke_of_2025_while_the_documentation_has_those_of_2026(self):
+		"""ERiC 45.2.6.0 brings Jahresdokumentation_E30_2026.ods with E30-2026.xsd and the Datenart KSt_30_2026 with
+		Testmerkerpflicht (ERiC-Releasenotes 45.2.6.0, Kap. 3.1.1). Steuerbote files KSt 2026 provisionally with the
+		Vordrucke of 2025 until the year is built (docs/roadmap.md), so the year check names the newer
+		Jahresdokumentation first and then each of the 146 facts the Vordrucke of 2026 change, and nothing else."""
+		code, stdout, stderr = self.run_main("KSt")
+		found = stdout.splitlines()
+		self.assertEqual((code, stderr), (1, ""))
+		self.assertEqual(
+			found[0],
+			"KSt 2026, Jahresdokumentation: Jahresdokumentation_E30_2025.ods, provisionally; "
+			"Datenarten/ElsterErklaerung/KSt/Jahresdokumentation: Jahresdokumentation_E30_2026.ods, the newest up to 2026",
+		)
+		self.assertEqual(len(found), 147)
+		self.assertEqual([line for line in found if not line.startswith("KSt 2026, ")], [])
+		self.assertEqual([line for line in found if ", rule " in line], [])
 
 	def test_finds_deliberately_altered_data(self):
 		later = replace(kst_years.YEARS[2026], rate=kst_years.statutory_rate(2028))
@@ -1013,19 +1030,20 @@ class DocumentationTest(TestCase):
 			mock.patch.object(ustva_yearcheck, "CATALOGUES", MappingProxyType(catalogue)),
 		):
 			code, stdout, _ = self.run_main("KSt", "UStVA", "2026")
+		_, unaltered, _ = self.run_main("KSt", "UStVA", "2026")
 		self.assertEqual(
-			(code, stdout.splitlines()),
+			(code, [line for line in stdout.splitlines() if line not in unaltered.splitlines()]),
 			(
 				1,
 				[
-					"KSt 2026, rule 8900331 of ZVE: Abrunden([E8007504]*0.14); Jahresdokumentation_E30_2025.ods: not in "
+					"KSt 2026, rule 8900331 of ZVE: Abrunden([E8007504]*0.14); Jahresdokumentation_E30_2026.ods: not in "
 					"its Prüfbedingung",
 					"UStVA 2026, catalogue 2026, Kz 66: line 37; Jahresdokumentation_UStVA_2026.ods: Vordruckzeile 38",
 				],
 			),
 		)
 
-	def test_runs_as_a_command_that_prints_nothing_for_44_3_6_0(self):
+	def test_runs_as_a_command_that_prints_only_kst_2026_for_45_2_6_0(self):
 		completed = subprocess.run(  # noqa: S603 - this interpreter, a fixed module and the documentation of the test
 			[sys.executable, "-m", "steuerbote.jahresmeldung.yearcheck", str(self.documentation)],
 			capture_output=True,
@@ -1033,14 +1051,16 @@ class DocumentationTest(TestCase):
 			timeout=300,
 			check=False,
 		)
-		self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, b"", b""))
+		_, kst_lines, _ = self.run_main("KSt")
+		self.assertEqual(
+			(completed.returncode, completed.stdout.decode(), completed.stderr), (1, kst_lines, b"")
+		)
 
 
-class BetaDocumentationTest(TestCase):
-	"""The UStVA against the documentation of the beta ERiC 45.1.5.0, which holds 2026 and 2027; skipped with a
-	documentation that holds no UStVA 2027, see eric_schema.ustva_year."""
+class UStVADocumentationTest(TestCase):
+	"""The UStVA against the documentation the CI pins, which holds 2026 and 2027."""
 
 	def test_the_ustva_and_form_ust_1_h_agree_with_it_in_2026_and_2027(self):
 		stdout, stderr = io.StringIO(), io.StringIO()
-		code = main([str(eric_schema.ustva_year(2027)), "UStVA"], stdout, stderr)
+		code = main([str(eric_schema.documentation()), "UStVA"], stdout, stderr)
 		self.assertEqual((code, stdout.getvalue(), stderr.getvalue()), (0, "", ""))

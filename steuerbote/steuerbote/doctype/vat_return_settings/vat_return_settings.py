@@ -205,6 +205,10 @@ class VATReturnSettings(Document):
 		"""Refuse a W-IdNr. or a Datenlieferant that ELSTER would not take, before the first file is made."""
 		with xml_errors(_("VAT Return Settings")):
 			self.wid_nr = ustva_xml.normalized_wid_nr(self.wid_nr)
+		year = ustva_xml.first_year_needing_unterscheidungsmerkmal(self.wid_nr)
+		if year is not None and self.has_value_changed("wid_nr"):
+			frappe.msgprint(_(ustva_xml.WID_NR_NOTICE).format(self.wid_nr, year), indicator="orange")
+		with xml_errors(_("VAT Return Settings")):
 			for attribute, field in ustva_xml.DATENLIEFERANT.items():
 				ustva_xml.elster_text(
 					self.get(bridge.DATENLIEFERANT_FIELDS[attribute]), field.label, field.length
