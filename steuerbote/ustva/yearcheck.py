@@ -22,8 +22,8 @@ It compares
 
 A year that a table lacks is a year in the making: the command names those tables and compares the part of the
 latest year in its place, so that its lines are what the new year changes. A provisional year comes from the
-documentation of a later release of ERiC than the one the CI pins, such as 2027 from Beta ERiC 45.1.5.0 against
-44.3.6.0: without years the command passes over it where the documentation holds no Jahresdokumentation of it
+documentation of a later release of ERiC than the one the CI pins, as 2027 came from the beta 45.1.5.0 while the CI
+pinned 44.3.6.0: without years the command passes over it where the documentation holds no Jahresdokumentation of it
 (passes_over), and named it ends the check as any year without its documentation does.
 """
 

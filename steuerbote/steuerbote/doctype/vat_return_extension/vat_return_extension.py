@@ -497,7 +497,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		if forms is None:
 			return None
 		return _(
-			"Steuerbote has form USt 1 H of {0} provisionally from the documentation of {1} and the form of {2}: until ERiC and the BMF publish that of {0}, the form is not ready."
+			"Steuerbote has form USt 1 H of {0} provisionally from the documentation of {1} and the form of {2}: until the BMF publishes that of {0}, the form is not ready."
 		).format(year, forms["documentation"], forms["form_year"])
 
 	def provisional_forms(self) -> dict | None:

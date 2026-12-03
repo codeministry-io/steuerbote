@@ -10,8 +10,8 @@ Dokumentation.
 
 The Datenart UStVA holds form USt 1 H next to the Voranmeldung (ERiC-Entwicklerhandbuch 44.3.6.0, Tabelle 2-13),
 and the schema leaves the rules that tie its elements together to ERiC. Of these the simulation checks those
-on the structure, from the sheet "Anmeldungssteuern - Regeln" of the Jahresdokumentationen UStVA 2026 and, from
-the beta ERiC 45.1.5.0, 2027, which keeps them: the Steuerfall holds exactly one of the three contexts (110085099),
+on the structure, from the sheet "Anmeldungssteuern - Regeln" of the Jahresdokumentationen UStVA 2026 and 2027 of
+ERiC 45.2.6.0, which keeps them: the Steuerfall holds exactly one of the three contexts (110085099),
 each context the fields it requires (CONTEXTS), and a context's Jahr is the year of the Datenart (110085047,
 110085130, 110085131). Of the Hinweise it gives those of HINTS, from 2027 the one on a delivery of a new vehicle
 in Kz 44 (11085156), and leaves the others to ERiC. Its schema is UStVA-<Jahr>.xsd in the namespace of the year.

@@ -172,7 +172,7 @@
   },
   {
    "default": "0",
-   "description": "The forms of the year come provisionally from the documentation of a beta of ERiC and the form of an earlier year, until ERiC and the BMF publish those of the year. Until then the document is not ready.",
+   "description": "The forms of the year come provisionally from the documentation of ERiC and the form of an earlier year, until the BMF publishes those of the year. Until then the document is not ready.",
    "fieldname": "provisional",
    "fieldtype": "Check",
    "label": "Provisional Forms",
@@ -384,7 +384,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-25 20:30:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Extension",

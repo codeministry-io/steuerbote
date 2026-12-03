@@ -592,7 +592,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		forms = bridge.provisional_forms(cint(self.year))
 		if forms is not None:
 			return _(
-				"Steuerbote has the forms of {0} provisionally from the documentation of {1} and form USt 1 A {2}: until ERiC and the BMF publish those of {0}, the return is not ready. Explain in the remarks why it is filed nonetheless."
+				"Steuerbote has the forms of {0} provisionally from the documentation of {1} and form USt 1 A {2}: until the BMF publishes those of {0}, the return is not ready. Explain in the remarks why it is filed nonetheless."
 			).format(cint(self.year), forms["documentation"], forms["form_year"])
 		if any(row.code == plausibility.Code.PERIOD_NOT_ENDED for row in self.hints):
 			period = self._chosen_period(cint(self.year))

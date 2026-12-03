@@ -83,7 +83,7 @@ class SondervorauszahlungTest(TestCase):
 class ProvisionalFormsTest(TestCase):
 	"""What the documents and prints of a provisional year say of its forms (steuerbote/ustva/years.py)."""
 
-	def test_2027_takes_the_beta_45_1_5_0_and_the_form_of_2026(self):
+	def test_2027_takes_erics_45_2_6_0_and_the_form_of_2026(self):
 		self.assertEqual(
 			bridge.provisional_forms(2027), {"documentation": "ERiC 45.2.6.0", "form_year": 2026}
 		)
