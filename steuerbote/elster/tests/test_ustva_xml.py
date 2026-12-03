@@ -554,6 +554,23 @@ class FilerTest(TestCase):
 		)
 		self.assertIsNone(SCHEMAS[2027].wid_nr(None))
 
+	def test_the_schema_of_each_year_gives_the_format_of_the_wid_nr(self):
+		"""Types W_IdNr of Jahresdokumentation_UStVA_2026.ods and W_IdNr_mit_U_Merkmal of
+		Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0)."""
+		self.assertEqual(SCHEMAS[2026].wid_nr_format, ustva_xml.WidNrFormat("DE[0-9]{9}", 11))
+		self.assertEqual(
+			SCHEMAS[2027].wid_nr_format,
+			ustva_xml.WidNrFormat(
+				"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})", 17
+			),
+		)
+
+	def test_names_the_first_year_that_needs_the_unterscheidungsmerkmal_of_a_wid_nr_without_it(self):
+		self.assertEqual(ustva_xml.first_year_needing_unterscheidungsmerkmal("DE123456788"), 2027)
+		for value in ("DE123456788-00001", None):
+			with self.subTest(value=value):
+				self.assertIsNone(ustva_xml.first_year_needing_unterscheidungsmerkmal(value))
+
 	def test_the_annual_filings_take_the_wid_nr_without_its_unterscheidungsmerkmal(self):
 		self.assertEqual(ustva_xml.without_unterscheidungsmerkmal("DE123456788-00001"), "DE123456788")
 		self.assertEqual(ustva_xml.without_unterscheidungsmerkmal("DE123456788"), "DE123456788")

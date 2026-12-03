@@ -227,6 +227,19 @@ class SchemaTest(SyntheticTestCase):
 			"schema 2026, version: 2026; UStVA-2026.xsd: 2099",
 		)
 
+	def test_finds_another_format_of_the_wid_nr(self):
+		"""Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0 gives the W-IdNr. its Unterscheidungsmerkmal, which the
+		beta 45.1.5.0 did not."""
+		row = self.documented.field(USTVA, "WIdNr")
+		row["Format als regulärer Ausdruck"] = "DE[0-9]{9}-[0-9]{5}"
+		row["Min. Länge"] = row["Max. Länge"] = "17"
+		self.assertFound(
+			"schema 2026, WIdNr: Format als regulärer Ausdruck DE[0-9]{9}; Jahresdokumentation_UStVA_2026.ods: "
+			"Format als regulärer Ausdruck DE[0-9]{9}-[0-9]{5}",
+			"schema 2026, WIdNr: Min. Länge 11; Jahresdokumentation_UStVA_2026.ods: Min. Länge 17",
+			"schema 2026, WIdNr: Max. Länge 11; Jahresdokumentation_UStVA_2026.ods: Max. Länge 17",
+		)
+
 	def test_finds_a_schema_without_namespace_and_version(self):
 		root = self.written()
 		xsd = root / "Datenarten/ElsterAnmeldung/UStVA/Schema/2026/UStVA-2026.xsd"

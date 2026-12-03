@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase, mock
 
-from steuerbote.elster import zm_xml
+from steuerbote.elster import ustva_xml, zm_xml
 from steuerbote.elster.tests import eric_schema, zm_examples
 from steuerbote.eric import fake
 from steuerbote.eric.datenart import of_version
@@ -662,6 +662,26 @@ class Year2027Test(SimulationTestCase):
 		(error,) = (message for message in result.messages if message.severity == ERROR)
 		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummer", "WIdNr"))
 		self.assertIn("DE123456789-00001", error.text)
+
+	def test_refuses_a_wid_nr_without_its_unterscheidungsmerkmal(self):
+		"""ERiC 45.2.6.0 refuses DE and nine digits in 2027 with ungueltigeWirtschaftsIdentifikationsnummerU and takes them
+		in 2026 (validation of a Voranmeldung of each year, 3 December 2026)."""
+		with_wid_nr = NUTZDATEN.replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>DE123456788</WIdNr>\n", 1
+		)
+		self.assertTrue(Simulation().run(Operation.VALIDATE, with_wid_nr, HEADER).ok)
+		result = Simulation().run(Operation.VALIDATE, of_2027(with_wid_nr), HEADER_2027)
+		self.assertIs(result.outcome, Outcome.INVALID)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummerU", "WIdNr"))
+		self.assertIn("DE123456788", error.text)
+		self.assertIn("Unterscheidungsmerkmal", error.text)
+
+	def test_the_first_year_of_the_unterscheidungsmerkmal_is_that_of_the_schemas(self):
+		self.assertEqual(
+			fake.UNTERSCHEIDUNGSMERKMAL_FROM,
+			min(year for year, schema in ustva_xml.SCHEMAS.items() if schema.unterscheidungsmerkmal),
+		)
 
 	def test_form_ust_1_h_names_its_year_in_the_protocol(self):
 		result = Simulation().run(Operation.SEND, of_2027(ANMELDUNG), HEADER_2027)
