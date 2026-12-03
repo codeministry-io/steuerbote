@@ -312,6 +312,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		with xml_errors(_("ELSTER Transmission")), self._form_errors():
 			layout_for(cint(self.year))
 			ustva_xml.schema_for(cint(self.year))
+			vat_return_bridge.check_wid_nr(settings_for(self.company), cint(self.year))
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the form, once: it needs the form fit for filing and no earlier filing of the year."""

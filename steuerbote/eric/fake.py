@@ -60,12 +60,15 @@ from steuerbote.eric.result import (
 )
 from steuerbote.eric.runtime import Check
 from steuerbote.eric.simulation import Checks, Structure, bilanz, gewst, kst, ust
-from steuerbote.vatid.ustid import has_german_check_digit
+from steuerbote.vatid.ustid import WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL, has_german_check_digit
 
 DOCUMENTATION_VARIABLE = "STEUERBOTE_ERIC_DOC_DIR"
 SIMULATED_VERSION = "simulation"
 TICKET_PREFIX = "SIM-"
 PDF_TITLE = "Simulation, keine Übermittlung"
+# The first year whose plugin takes the W-IdNr. only with its Unterscheidungsmerkmal: ERiC 45.2.6.0 refuses DE and nine
+# digits in a Voranmeldung 2027 (ungueltigeWirtschaftsIdentifikationsnummerU) and takes them in 2026.
+UNTERSCHEIDUNGSMERKMAL_FROM = 2027
 
 SIMULATION_NOTICE = Message(
 	"SIM-000", "Simulationsmodus: ERiC ist nicht eingerichtet, es wird nichts an ELSTER übermittelt.", HINT
@@ -444,10 +447,20 @@ def _wid_nr_check_digit(
 	context: ElementTree.Element, kind: Datenart, header: EnvelopeHeader
 ) -> Message | None:
 	"""ERiC refuses a W-IdNr. whose check digit is wrong (ungueltigeWirtschaftsIdentifikationsnummer, validation of a
-	Voranmeldung 2026 with ERiC 44.3.6.0). From 2027 the W-IdNr. carries its Unterscheidungsmerkmal after the nine
-	digits (UStVA-2027.xsd of ERiC 45.2.6.0)."""
+	Voranmeldung 2026 with ERiC 44.3.6.0), and from 2027 one without its Unterscheidungsmerkmal after the nine digits
+	(ungueltigeWirtschaftsIdentifikationsnummerU, UStVA-2027.xsd and validation with ERiC 45.2.6.0)."""
 	wid_nr = context.findtext(f"{{{kind.namespace}}}WIdNr", default="").strip()
-	if not wid_nr or has_german_check_digit(wid_nr.partition("-")[0]):
+	if not wid_nr:
+		return None
+	if kind.year >= UNTERSCHEIDUNGSMERKMAL_FROM and not WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(wid_nr):
+		return Message(
+			"ungueltigeWirtschaftsIdentifikationsnummerU",
+			f"Die W-IdNr. {wid_nr} hat nicht den Aufbau, den ELSTER ab {UNTERSCHEIDUNGSMERKMAL_FROM} verlangt: DE, neun "
+			"Ziffern, ein Bindestrich und das fünfstellige Unterscheidungsmerkmal.",
+			ERROR,
+			"WIdNr",
+		)
+	if has_german_check_digit(wid_nr.partition("-")[0]):
 		return None
 	return Message(
 		"ungueltigeWirtschaftsIdentifikationsnummer",

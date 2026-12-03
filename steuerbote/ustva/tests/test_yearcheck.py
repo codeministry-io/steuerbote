@@ -240,6 +240,10 @@ class SchemaTest(SyntheticTestCase):
 			"schema 2026, WIdNr: Max. Länge 11; Jahresdokumentation_UStVA_2026.ods: Max. Länge 17",
 		)
 
+	def test_finds_a_jahresdokumentation_without_the_wid_nr(self):
+		self.documented.fields.remove(self.documented.field(USTVA, "WIdNr"))
+		self.assertFound("schema 2026, WIdNr: a field; Jahresdokumentation_UStVA_2026.ods: no such field")
+
 	def test_finds_a_schema_without_namespace_and_version(self):
 		root = self.written()
 		xsd = root / "Datenarten/ElsterAnmeldung/UStVA/Schema/2026/UStVA-2026.xsd"

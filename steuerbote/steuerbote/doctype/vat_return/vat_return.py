@@ -634,6 +634,8 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self.refuse_while_confirming()
 		self._require_amounts_as_stored(self)
 		self._require_explained_differences()
+		with xml_errors(_("ELSTER Transmission")):
+			bridge.check_wid_nr(settings_for(self.company), cint(self.year))
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the return, once: it needs the return fit for filing and no earlier filing."""

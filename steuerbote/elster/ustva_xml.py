@@ -63,7 +63,7 @@ from steuerbote.elster.charset import CharsetError, describe, transliterate
 from steuerbote.ustva import Kennzahl, Kind, Mapping, Period, StatutoryTax, calculate, catalogue_for
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL
 from steuerbote.ustva.rounding import ZERO, require_decimal, to_cents, to_full_euros
-from steuerbote.vatid.ustid import has_german_check_digit
+from steuerbote.vatid.ustid import WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL, has_german_check_digit
 
 IMPORT_DECLARATION = b'<?xml version="1.0" encoding="ISO-8859-15" standalone="no"?>\n'
 IMPORT_ENCODING = "iso-8859-15"
@@ -74,12 +74,20 @@ SUPPLEMENTARY_CODES = ("1", "2", "3", "4")
 BEGRUENDUNG_LENGTH = 180
 EXAMPLE_HERSTELLER_ID = "74931"
 STEUERNUMMER_PATTERN = re.compile("[0-9]{4}0[0-9]{8}")
-WID_NR_PATTERN = re.compile("DE[0-9]{9}")
-# Type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods: the Unterscheidungsmerkmal runs from 00001 to 99999.
-WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL = re.compile(
-	"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})"
-)
-WID_NR_LENGTH = 11
+
+
+class WidNrFormat(NamedTuple):
+	"""The element WIdNr of a year as the JD gives it: the regular expression and the length of the W-IdNr."""
+
+	regex: str
+	length: int
+
+
+# Type W_IdNr of Jahresdokumentation_UStVA_2026.ods, and W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods.
+W_IDNR = WidNrFormat("DE[0-9]{9}", 11)
+W_IDNR_MIT_U_MERKMAL = WidNrFormat(WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.pattern, 17)
+WID_NR_PATTERN = re.compile(W_IDNR.regex)
+WID_NR_LENGTH = W_IDNR.length
 HERSTELLER_ID_PATTERN = re.compile("[0-9]{5}")
 
 NO_SCHEMA = "Steuerbote cannot write the ELSTER XML for {0} yet."
@@ -108,6 +116,10 @@ WRONG_WID_NR_CHECK_DIGIT = (
 WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL = (
 	"ELSTER takes the W-IdNr. {0} in {1} only with its five-digit Unterscheidungsmerkmal, such as {0}-00001."
 )
+WID_NR_NOTICE = (
+	"The W-IdNr. {0} lacks its five-digit Unterscheidungsmerkmal. From {1} on ELSTER takes the Voranmeldung and form "
+	"USt 1 H only with it: enter the W-IdNr. as the Bundeszentralamt für Steuern assigned it, such as {0}-00001."
+)
 NOT_A_HERSTELLER_ID = "{0} is not a Hersteller-ID of five digits."
 ILLUSTRATION_HERSTELLER_ID = "74931 only illustrates the ERiC documentation and is no Hersteller-ID."
 TEXT_MISSING = "{label} is missing."
@@ -130,6 +142,7 @@ MESSAGES = (
 	NOT_A_WID_NR,
 	WRONG_WID_NR_CHECK_DIGIT,
 	WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL,
+	WID_NR_NOTICE,
 	NOT_A_HERSTELLER_ID,
 	ILLUSTRATION_HERSTELLER_ID,
 	TEXT_MISSING,
@@ -189,6 +202,11 @@ class Schema:
 		"""Every child of Umsatzsteuervoranmeldung, in the order of the schema."""
 		kennzahlen = tuple(f"Kz{number}" for number in self.order)
 		return ("Jahr", "Zeitraum", "Steuernummer", "WIdNr", "Kz09", *kennzahlen, "Kz500_Begruendung")
+
+	@property
+	def wid_nr_format(self) -> WidNrFormat:
+		"""The format of the element WIdNr of the year."""
+		return W_IDNR_MIT_U_MERKMAL if self.unterscheidungsmerkmal else W_IDNR
 
 	def wid_nr(self, value: str | None) -> str | None:
 		"""The W-IdNr. of the filer as the element WIdNr of the year takes it; one without its Unterscheidungsmerkmal
@@ -293,6 +311,15 @@ def normalized_wid_nr(value: str | None) -> str | None:
 	if not has_german_check_digit(compact[:WID_NR_LENGTH]):
 		raise XmlError(WRONG_WID_NR_CHECK_DIGIT, value)
 	return compact
+
+
+def first_year_needing_unterscheidungsmerkmal(value: str | None) -> int | None:
+	"""The first year whose Voranmeldung and form USt 1 H take the W-IdNr. only with its Unterscheidungsmerkmal, when the
+	normalized ``value`` lacks it; None for a W-IdNr. with it, or none. The settings say so when it is saved
+	(WID_NR_NOTICE); the BZSt assigns the Unterscheidungsmerkmal, so Steuerbote never adds one."""
+	if not value or WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(value):
+		return None
+	return min((year for year, schema in SCHEMAS.items() if schema.unterscheidungsmerkmal), default=None)
 
 
 def without_unterscheidungsmerkmal(value: str | None) -> str | None:
