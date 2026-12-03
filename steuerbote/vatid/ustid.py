@@ -40,12 +40,12 @@ MIN_LENGTH = 7
 MAX_LENGTH = 14
 COUNTRY_CODE = re.compile(r"[A-Z]{2}")
 GERMAN = re.compile(r"DE[0-9]{9}")
+"""DE and nine digits, as the Merkblatt describes the German USt-IdNr."""
 # A W-IdNr. with its Unterscheidungsmerkmal from 00001 to 99999: type W_IdNr_mit_U_Merkmal of
 # Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0); ERiC-Entwicklerhandbuch 45.2.6.0, Kap. 6.3.5.
 WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL = re.compile(
 	"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})"
 )
-"""DE and nine digits, as the Merkblatt describes the German USt-IdNr."""
 
 
 @dataclass(frozen=True, slots=True)
