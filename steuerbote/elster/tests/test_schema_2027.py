@@ -111,7 +111,7 @@ class ImportFileTest(Schema2027TestCase):
 			regelbesteuerung_from=date(YEAR, 12, 31),
 		)
 		longest = filer(
-			wid_nr="DE123456788",
+			wid_nr="DE123456788-00001",
 			**{attribute: "x" * field.length for attribute, field in DATENLIEFERANT.items()},
 		)
 		self.assert_valid(self.nutzdaten, to_import_file(longest, full, CREATED))
@@ -125,6 +125,14 @@ class ImportFileTest(Schema2027TestCase):
 		self.assert_invalid(self.nutzdaten, with_berater)
 		before = eric_schema.nutzdaten_schema(2026)
 		self.assert_valid(before, with_berater.replace("/v2027", "/v2026").replace('"2027"', '"2026"'))
+
+	def test_the_wid_nr_takes_its_unterscheidungsmerkmal(self):
+		"""UStVA-2027.xsd of ERiC 45.2.6.0: seventeen characters, where UStVA-2026.xsd takes eleven."""
+		text = to_nutzdaten(filer(wid_nr="DE123456788-00001"), january(), CREATED, HERSTELLER_ID)
+		self.assertIn("<WIdNr>DE123456788-00001</WIdNr>", text)
+		self.assert_valid(self.nutzdaten, text)
+		self.assert_invalid(self.nutzdaten, text.replace("DE123456788-00001", "DE123456788"))
+		self.assert_invalid(self.nutzdaten, text.replace("DE123456788-00001", "DE123456788-00000"))
 
 	def test_the_envelope_follows_the_schema(self):
 		for testmerker in (True, False):
@@ -201,7 +209,7 @@ class Ust1HTest(Schema2027TestCase):
 
 	def test_every_element_follows_the_schema(self):
 		longest = {
-			"wid_nr": "DE123456788",
+			"wid_nr": "DE123456788-00001",
 			**{attribute: "x" * field.length for attribute, field in DATENLIEFERANT.items()},
 		}
 		for filing in (

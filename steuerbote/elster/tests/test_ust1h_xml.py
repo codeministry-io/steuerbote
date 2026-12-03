@@ -87,7 +87,7 @@ class NutzdatenTest(TestCase):
 
 
 class Year2027Test(TestCase):
-	"""Form USt 1 H 2027 in the schema of 2027 of the beta ERiC 45.1.5.0, with the elements of 2026 in both contexts."""
+	"""Form USt 1 H 2027 in the schema of 2027 of ERiC 45.2.6.0, with the elements of 2026 in both contexts."""
 
 	def test_writes_the_anmeldung_byte_for_byte(self):
 		self.assertEqual(
@@ -118,6 +118,21 @@ class Year2027Test(TestCase):
 				("Kz38", "4000"),
 			],
 		)
+
+
+	def test_writes_the_wid_nr_with_its_unterscheidungsmerkmal(self):
+		"""Type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0) in both contexts."""
+		for filing in (antrag(year=2027), anmeldung(year=2027)):
+			with self.subTest(context=filing.context):
+				self.assertEqual(
+					dict(elements(written(filing, wid_nr="DE123456788-00001")))["WIdNr"], "DE123456788-00001"
+				)
+				with self.assertRaises(XmlError) as raised:
+					written(filing, wid_nr="DE123456788")
+				self.assertEqual(
+					(raised.exception.template, raised.exception.values),
+					(ustva_xml.WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL, ("DE123456788", 2027)),
+				)
 
 
 class ContextTest(TestCase):
@@ -308,15 +323,17 @@ class FilerTest(TestCase):
 		self.assertEqual(dict(elements(written(anmeldung())))["Steuernummer"], TEST_STEUERNUMMER)
 
 	def test_writes_the_wid_nr_after_the_steuernummer(self):
-		self.assertEqual(
-			elements(written(antrag(), wid_nr=" de 123 456 788 ")),
-			[
-				("Jahr", "2026"),
-				("Steuernummer", TEST_STEUERNUMMER),
-				("WIdNr", "DE123456788"),
-				("Kz09", HERSTELLER_ID),
-			],
-		)
+		for value in (" de 123 456 788 ", "DE123456788-00001"):
+			with self.subTest(value=value):
+				self.assertEqual(
+					elements(written(antrag(), wid_nr=value)),
+					[
+						("Jahr", "2026"),
+						("Steuernummer", TEST_STEUERNUMMER),
+						("WIdNr", "DE123456788"),
+						("Kz09", HERSTELLER_ID),
+					],
+				)
 
 
 class HerstellerIdTest(TestCase):

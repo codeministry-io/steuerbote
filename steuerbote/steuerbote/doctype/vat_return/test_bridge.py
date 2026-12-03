@@ -671,7 +671,7 @@ class FilerTest(TestCase):
 		for attribute, fieldname in bridge.DATENLIEFERANT_FIELDS.items():
 			with self.subTest(field=fieldname):
 				self.assertEqual(lengths[fieldname], ustva_xml.DATENLIEFERANT[attribute].length)
-		self.assertEqual(lengths["wid_nr"], len("DE123456788"))
+		self.assertEqual(lengths["wid_nr"], len("DE123456788-00001"))
 
 
 # The company, its address and its contact as datenlieferant_defaults takes them, invented.

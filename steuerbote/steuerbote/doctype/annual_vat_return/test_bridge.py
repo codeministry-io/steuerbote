@@ -660,6 +660,12 @@ class DetailsTest(TestCase):
 			},
 		)
 
+	def test_line_4_takes_the_w_idnr_without_its_unterscheidungsmerkmal(self):
+		"""E3000401 holds eleven characters (E50-2026.xsd); the VAT Return Settings may hold the W-IdNr. with the
+		Unterscheidungsmerkmal the Voranmeldung takes from 2027."""
+		values = bridge.details(YEAR, Company("Muster GmbH", wid_nr="DE123456788-00001"), {})
+		self.assertEqual(values["E3000401"], "DE123456788")
+
 	def test_a_company_without_details_files_its_name_and_kz_133(self):
 		self.assertEqual(
 			bridge.details(YEAR, Company("Muster GmbH"), {}), {"E3000901": "Muster GmbH", "E3002203": "1"}

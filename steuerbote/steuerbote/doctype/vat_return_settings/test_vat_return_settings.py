@@ -282,6 +282,11 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			("089 1234567", "erika@example.org", "DE123456788"),
 		)
 
+	def test_keeps_the_wid_nr_with_its_unterscheidungsmerkmal(self):
+		"""The Voranmeldung of 2027 takes the W-IdNr. with it (UStVA-2027.xsd of ERiC 45.2.6.0)."""
+		self.make_settings(wid_nr="de 123456788 - 00001").insert()
+		self.assertEqual(frappe.db.get_value("VAT Return Settings", COMPANY, "wid_nr"), "DE123456788-00001")
+
 	def contact_settings(self, **values: object) -> Document:
 		settings = self.make_settings(company=CONTACT_COMPANY, **values).insert()
 		self.addCleanup(frappe.delete_doc, "VAT Return Settings", settings.name)

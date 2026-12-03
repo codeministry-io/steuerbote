@@ -375,6 +375,16 @@ class ReadinessTest(TestCase):
 		self.assertNotIn(ESTABLISHMENTS, codes(computation))
 		self.assertEqual(computation.municipalities, [])
 
+	def test_gewst_1_a_takes_the_w_idnr_without_its_unterscheidungsmerkmal(self):
+		"""GewSt 1 A line 5, E4000502, holds eleven characters (E20-2025.xsd); the VAT Return Settings may hold the W-IdNr. with the
+		Unterscheidungsmerkmal the Voranmeldung takes from 2027."""
+		company = replace(SETTINGS.company, wid_nr="DE123456788-00001")
+		found = {
+			entry.feldkennung: entry.value
+			for entry in bridge.general_entries(RETURN, replace(SETTINGS, company=company), ())
+		}
+		self.assertEqual(found[bridge.WID_NR], "DE123456788")
+
 	def test_gewst_1_a_needs_the_gegenstand_and_the_rechtsform(self):
 		company = replace(corporate.COMPANY, business_purpose=None)
 		computation = compute(settings=replace(SETTINGS, company=company))

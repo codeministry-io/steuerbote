@@ -139,9 +139,10 @@ class LayoutTest(TestCase):
 
 
 class Layout2027Test(TestCase):
-	"""Form USt 1 H 2027 as Jahresdokumentation_UStVA_2027.ods of the beta ERiC 45.1.5.0 has it, against 2026: the
-	same fields in both contexts but Kz 09, which takes the Hersteller-ID alone, without the two rules on its length;
-	the lines and labels of form USt 1 H 2026 until the BMF letter with the form of 2027 (steuerbote/ustva/years.py)."""
+	"""Form USt 1 H 2027 as Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0 has it, against 2026: the same fields
+	in both contexts but Kz 09, which takes the Hersteller-ID alone, without the two rules on its length, and the
+	W-IdNr., which takes its Unterscheidungsmerkmal; the lines and labels of form USt 1 H 2026 until the BMF letter
+	with the form of 2027 (steuerbote/ustva/years.py)."""
 
 	def setUp(self):
 		self.layout = layout_for(2027)
@@ -156,10 +157,10 @@ class Layout2027Test(TestCase):
 			with self.subTest(context=context):
 				self.assertEqual(self.layout.elements(context), self.before.elements(context))
 
-	def test_every_field_but_kz09_and_the_year_of_kz38_is_that_of_2026(self):
+	def test_every_field_but_kz09_the_wid_nr_and_the_year_of_kz38_is_that_of_2026(self):
 		for context in Context:
 			for field in self.layout.fields[context]:
-				if field.element in ("Kz09", "Kz38"):
+				if field.element in ("Kz09", "WIdNr", "Kz38"):
 					continue
 				with self.subTest(context=context, element=field.element):
 					self.assertEqual(field, self.before.field(context, field.element))
@@ -176,6 +177,22 @@ class Layout2027Test(TestCase):
 				for text in ("12345*Berater*Mandant*1*2*3", "1234", "123456", "1234a"):
 					self.assertFalse(field.accepts(text), text)
 				self.assertTrue(self.before.field(context, "Kz09").accepts("12345*Berater*Mandant*1*2*3"))
+
+	def test_the_wid_nr_takes_its_unterscheidungsmerkmal_of_five_digits(self):
+		"""Type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0): DE, nine digits, a hyphen
+		and the Unterscheidungsmerkmal from 00001 to 99999, in both contexts and in the Umsatzsteuervoranmeldung."""
+		for context in Context:
+			field = self.layout.field(context, "WIdNr")
+			with self.subTest(context=context):
+				self.assertEqual(
+					(field.format, field.min_length, field.max_length, field.line),
+					(Format.GENERAL, 17, 17, 2),
+				)
+				for text in ("DE123456788-00001", "DE123456788-00010", "DE123456788-99999"):
+					self.assertTrue(field.accepts(text), text)
+				for text in ("DE123456788", "DE123456788-00000", "DE123456788-0001", "DE123456788 00001"):
+					self.assertFalse(field.accepts(text), text)
+				self.assertTrue(self.before.field(context, "WIdNr").accepts("DE123456788"))
 
 	def test_110085046_the_rules_on_the_length_of_kz09_are_gone(self):
 		names = {rule.name for rule in self.layout.rules}
@@ -552,8 +569,7 @@ class JahresdokumentationTest(TestCase):
 
 
 class Jahresdokumentation2027Test(TestCase):
-	"""The layout of 2027 against the beta ERiC 45.1.5.0; skipped with a documentation that holds no UStVA 2027, such as
-	44.3.6.0 of the CI, see eric_schema.ustva_year."""
+	"""The layout of 2027 against Jahresdokumentation_UStVA_2027.ods of the documentation the CI pins."""
 
 	@classmethod
 	def setUpClass(cls) -> None:

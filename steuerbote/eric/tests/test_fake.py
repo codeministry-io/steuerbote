@@ -601,8 +601,8 @@ VEHICLE_2027 = (
 
 
 class Year2027Test(SimulationTestCase):
-	"""The Datenart UStVA_2027 with the rules of Jahresdokumentation_UStVA_2027.ods of the beta ERiC 45.1.5.0: those of
-	2026 on the structure, and the Hinweis 11085156 on Kz 44, which 2027 adds."""
+	"""The Datenart UStVA_2027 with the rules of Jahresdokumentation_UStVA_2027.ods of ERiC 45.2.6.0: those of 2026 on
+	the structure, and the Hinweis 11085156 on Kz 44, which 2027 adds."""
 
 	def test_the_voranmeldung_and_both_contexts_are_valid(self):
 		for nutzdaten in (of_2027(NUTZDATEN), of_2027(ANMELDUNG), of_2027(ANTRAG)):
@@ -648,6 +648,20 @@ class Year2027Test(SimulationTestCase):
 		self.assertNotIn(
 			"11085156", codes(Simulation().run(Operation.VALIDATE, of_2027(NUTZDATEN), HEADER_2027))
 		)
+
+	def test_the_check_digit_of_a_wid_nr_with_its_unterscheidungsmerkmal(self):
+		"""The W-IdNr. of 2027 carries its Unterscheidungsmerkmal (UStVA-2027.xsd of ERiC 45.2.6.0); the check digit is
+		the last of its nine digits as before."""
+		with_wid_nr = of_2027(NUTZDATEN).replace(
+			"</Steuernummer>\n", "</Steuernummer>\n\t\t\t<WIdNr>{}</WIdNr>\n", 1
+		)
+		self.assertTrue(
+			Simulation().run(Operation.VALIDATE, with_wid_nr.format("DE123456788-00001"), HEADER_2027).ok
+		)
+		result = Simulation().run(Operation.VALIDATE, with_wid_nr.format("DE123456789-00001"), HEADER_2027)
+		(error,) = (message for message in result.messages if message.severity == ERROR)
+		self.assertEqual((error.code, error.field), ("ungueltigeWirtschaftsIdentifikationsnummer", "WIdNr"))
+		self.assertIn("DE123456789-00001", error.text)
 
 	def test_form_ust_1_h_names_its_year_in_the_protocol(self):
 		result = Simulation().run(Operation.SEND, of_2027(ANMELDUNG), HEADER_2027)
