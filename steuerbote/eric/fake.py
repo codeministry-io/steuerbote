@@ -444,9 +444,10 @@ def _wid_nr_check_digit(
 	context: ElementTree.Element, kind: Datenart, header: EnvelopeHeader
 ) -> Message | None:
 	"""ERiC refuses a W-IdNr. whose check digit is wrong (ungueltigeWirtschaftsIdentifikationsnummer, validation of a
-	Voranmeldung 2026 with ERiC 44.3.6.0)."""
+	Voranmeldung 2026 with ERiC 44.3.6.0). From 2027 the W-IdNr. carries its Unterscheidungsmerkmal after the nine
+	digits (UStVA-2027.xsd of ERiC 45.2.6.0)."""
 	wid_nr = context.findtext(f"{{{kind.namespace}}}WIdNr", default="").strip()
-	if not wid_nr or has_german_check_digit(wid_nr):
+	if not wid_nr or has_german_check_digit(wid_nr.partition("-")[0]):
 		return None
 	return Message(
 		"ungueltigeWirtschaftsIdentifikationsnummer",

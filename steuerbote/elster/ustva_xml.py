@@ -4,9 +4,11 @@ Sources are the ERiC documentation 44.3.6.0 (https://download.elster.de/download
 HB for ERiC-Entwicklerhandbuch.pdf and JD for Jahresdokumentation_UStVA_2026.ods with its rules by
 Fehlercode, and the ELSTER help "Benutzeranleitung zum Hochladen von Formulardaten"
 (https://www.elster.de/eportal/helpGlobal?themaGlobal=ustva_upload, retrieved 18 November 2026). The schema of
-2027 comes provisionally from the documentation of Beta ERiC 45.1.5.0
-(https://download.elster.de/download/eric/eric_45/): UStVA-2027.xsd orders the elements as UStVA-2026.xsd does and
-gives Kz 09 five digits alone, which is what the writer writes there in every year.
+2027 comes provisionally from the documentation of ERiC 45.2.6.0
+(https://download.elster.de/download/eric/eric_45/): UStVA-2027.xsd orders the elements as UStVA-2026.xsd does,
+gives Kz 09 five digits alone, which is what the writer writes there in every year, and takes the
+Wirtschafts-Identifikationsnummer with its Unterscheidungsmerkmal (type W_IdNr_mit_U_Merkmal of
+Jahresdokumentation_UStVA_2027.ods), where 2026 takes DE and nine digits (type W_IdNr).
 
 One tree serves both ways of filing:
 
@@ -73,6 +75,11 @@ BEGRUENDUNG_LENGTH = 180
 EXAMPLE_HERSTELLER_ID = "74931"
 STEUERNUMMER_PATTERN = re.compile("[0-9]{4}0[0-9]{8}")
 WID_NR_PATTERN = re.compile("DE[0-9]{9}")
+# Type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods: the Unterscheidungsmerkmal runs from 00001 to 99999.
+WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL = re.compile(
+	"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})"
+)
+WID_NR_LENGTH = 11
 HERSTELLER_ID_PATTERN = re.compile("[0-9]{5}")
 
 NO_SCHEMA = "Steuerbote cannot write the ELSTER XML for {0} yet."
@@ -92,11 +99,14 @@ BEGRUENDUNG_WITHOUT_CODE = "A Begründung is only filed with Kennzahl 500."
 SWITCH_IN_ANOTHER_YEAR = "The date in Kennzahl 70 has to lie in {0}, not in {1}."
 NOT_A_STEUERNUMMER = "{0} is not a Steuernummer in the 13-digit ELSTER format."
 NOT_A_WID_NR = (
-	"{0} is not a Wirtschafts-Identifikationsnummer: ELSTER takes DE and nine digits, without the "
-	"five-digit suffix."
+	"{0} is not a Wirtschafts-Identifikationsnummer: ELSTER takes DE and nine digits, followed by a hyphen and the "
+	"five-digit Unterscheidungsmerkmal from 00001 on, such as DE123456788-00001."
 )
 WRONG_WID_NR_CHECK_DIGIT = (
 	"The W-IdNr. {0} is not valid: its check digit, the last of the nine digits, is wrong."
+)
+WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL = (
+	"ELSTER takes the W-IdNr. {0} in {1} only with its five-digit Unterscheidungsmerkmal, such as {0}-00001."
 )
 NOT_A_HERSTELLER_ID = "{0} is not a Hersteller-ID of five digits."
 ILLUSTRATION_HERSTELLER_ID = "74931 only illustrates the ERiC documentation and is no Hersteller-ID."
@@ -119,6 +129,7 @@ MESSAGES = (
 	NOT_A_STEUERNUMMER,
 	NOT_A_WID_NR,
 	WRONG_WID_NR_CHECK_DIGIT,
+	WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL,
 	NOT_A_HERSTELLER_ID,
 	ILLUSTRATION_HERSTELLER_ID,
 	TEXT_MISSING,
@@ -163,19 +174,30 @@ class Schema:
 	"""What the XML schema of a year adds to the Kennzahlen of its form.
 
 	``order`` lists the Kennzahlen as the xs:sequence of the element Umsatzsteuervoranmeldung does, which is
-	not their numeric order; ``unsigned`` holds those whose type takes no sign.
+	not their numeric order; ``unsigned`` holds those whose type takes no sign; ``unterscheidungsmerkmal`` says
+	whether the element WIdNr takes the W-IdNr. with its Unterscheidungsmerkmal or DE and nine digits alone.
 	"""
 
 	year: int
 	namespace: str
 	order: tuple[str, ...]
 	unsigned: frozenset[str]
+	unterscheidungsmerkmal: bool = False
 
 	@property
 	def elements(self) -> tuple[str, ...]:
 		"""Every child of Umsatzsteuervoranmeldung, in the order of the schema."""
 		kennzahlen = tuple(f"Kz{number}" for number in self.order)
 		return ("Jahr", "Zeitraum", "Steuernummer", "WIdNr", "Kz09", *kennzahlen, "Kz500_Begruendung")
+
+	def wid_nr(self, value: str | None) -> str | None:
+		"""The W-IdNr. of the filer as the element WIdNr of the year takes it; one without its Unterscheidungsmerkmal
+		is refused where the year needs it, since nothing else knows it."""
+		if value is None or not self.unterscheidungsmerkmal:
+			return without_unterscheidungsmerkmal(value)
+		if not WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(value):
+			raise XmlError(WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL, value, self.year)
+		return value
 
 
 # UStVA-2026.xsd and UStVA-2027.xsd, type Umsatzsteuervoranmeldung_m472961002_CType; JD of both years:
@@ -200,6 +222,7 @@ SCHEMAS: MappingProxyType[int, Schema] = MappingProxyType(
 			namespace="http://finkonsens.de/elster/elsteranmeldung/ustva/v2027",
 			order=_ORDER_2026,
 			unsigned=_UNSIGNED_2026,
+			unterscheidungsmerkmal=True,
 		),
 	}
 )
@@ -256,19 +279,26 @@ def required_text(value: str | None, label: str, length: int) -> str:
 
 
 def normalized_wid_nr(value: str | None) -> str | None:
-	"""The Wirtschafts-Identifikationsnummer as the schema takes it, DE and nine digits, or None.
+	"""The Wirtschafts-Identifikationsnummer, DE and nine digits with or without its Unterscheidungsmerkmal, or None.
 
-	A W-IdNr. carries a five-digit suffix such as -00001; the Voranmeldung takes the number without it
-	(pattern DE[0-9]{9} in UStVA-2026.xsd). Blanks are dropped and the letters capitalised.
+	A W-IdNr. carries a five-digit Unterscheidungsmerkmal such as -00001. UStVA-2026.xsd takes the number without it
+	(pattern DE[0-9]{9}), UStVA-2027.xsd only with it (type W_IdNr_mit_U_Merkmal), so the filer keeps what it is given
+	and the schema of the year writes it (Schema.wid_nr). Blanks are dropped and the letters capitalised.
 	"""
 	compact = "".join((value or "").split()).upper()
 	if not compact:
 		return None
-	if not WID_NR_PATTERN.fullmatch(compact):
+	if not (WID_NR_PATTERN.fullmatch(compact) or WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL.fullmatch(compact)):
 		raise XmlError(NOT_A_WID_NR, value)
-	if not has_german_check_digit(compact):
+	if not has_german_check_digit(compact[:WID_NR_LENGTH]):
 		raise XmlError(WRONG_WID_NR_CHECK_DIGIT, value)
 	return compact
+
+
+def without_unterscheidungsmerkmal(value: str | None) -> str | None:
+	"""DE and the nine digits of a W-IdNr., as UStVA-2026.xsd and the schemas of the Erklärungen of 2026 and of the
+	Körperschaft- and Gewerbesteuer 2025 take it (type W_IdNr, eleven characters); None without one."""
+	return (value or "")[:WID_NR_LENGTH] or None
 
 
 def require_hersteller_id(value: str) -> str:
@@ -373,7 +403,7 @@ def build(
 		"Jahr": str(schema.year),
 		"Zeitraum": voranmeldung.period.code,
 		"Steuernummer": filer.steuernummer,
-		"WIdNr": filer.wid_nr,
+		"WIdNr": schema.wid_nr(filer.wid_nr),
 		"Kz09": None if hersteller_id is None else require_hersteller_id(hersteller_id),
 		**_kennzahlen(schema, voranmeldung),
 	}

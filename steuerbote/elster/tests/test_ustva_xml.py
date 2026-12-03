@@ -523,7 +523,8 @@ class FilerTest(TestCase):
 			with self.subTest(value=value), self.assertRaises(XmlError) as raised:
 				filer(wid_nr=value)
 			self.assertEqual(
-				(raised.exception.template, raised.exception.values), (ustva_xml.WRONG_WID_NR_CHECK_DIGIT, (value,))
+				(raised.exception.template, raised.exception.values),
+				(ustva_xml.WRONG_WID_NR_CHECK_DIGIT, (value,)),
 			)
 
 	def test_2026_writes_the_wid_nr_without_its_unterscheidungsmerkmal(self):
@@ -548,7 +549,8 @@ class FilerTest(TestCase):
 
 	def test_the_schema_of_each_year_says_whether_the_wid_nr_carries_its_unterscheidungsmerkmal(self):
 		self.assertEqual(
-			{year: schema.unterscheidungsmerkmal for year, schema in SCHEMAS.items()}, {2026: False, 2027: True}
+			{year: schema.unterscheidungsmerkmal for year, schema in SCHEMAS.items()},
+			{2026: False, 2027: True},
 		)
 		self.assertIsNone(SCHEMAS[2027].wid_nr(None))
 

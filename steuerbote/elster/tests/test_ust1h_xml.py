@@ -119,7 +119,6 @@ class Year2027Test(TestCase):
 			],
 		)
 
-
 	def test_writes_the_wid_nr_with_its_unterscheidungsmerkmal(self):
 		"""Type W_IdNr_mit_U_Merkmal of Jahresdokumentation_UStVA_2027.ods (ERiC 45.2.6.0) in both contexts."""
 		for filing in (antrag(year=2027), anmeldung(year=2027)):

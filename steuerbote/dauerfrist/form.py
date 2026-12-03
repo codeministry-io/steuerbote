@@ -24,7 +24,8 @@ python -m steuerbote.ustva.yearcheck compares it with the JD and the schema of i
 2027 comes provisionally from Jahresdokumentation_UStVA_2027.ods of the documentation of Beta ERiC 45.1.5.0 and its
 UStVA-2027.xsd: the fields of 2026 in both contexts, but Kz 09 of five digits alone, without the data of a Berater
 that 2026 took after them, and so without the rules Df_Kz09_Laenge and Svz_Kz09_Laenge (110085046) on its length.
-Lines and labels are those of form USt 1 H 2026 until the BMF letter with the form of 2027.
+ERiC 45.2.6.0 gives the W-IdNr. its Unterscheidungsmerkmal, seventeen characters (type W_IdNr_mit_U_Merkmal). Lines
+and labels are those of form USt 1 H 2026 until the BMF letter with the form of 2027.
 """
 
 import re
@@ -273,8 +274,18 @@ _LAYOUT_2026 = Layout(
 )
 
 _HERSTELLER_ID_2027 = Field("Kz09", "Hersteller-ID", Format.GENERAL, r"^(?=.{5,5}$)[0-9]+", 5, 5, line=6)
+_WID_NR_2027 = Field(
+	"WIdNr",
+	"Wirtschafts-Identifikationsnummer",
+	Format.GENERAL,
+	"DE[0-9]{9}-(0000[1-9]|000[1-9][0-9]|00[1-9][0-9]{2}|0[1-9][0-9]{3}|[1-9][0-9]{4})",
+	17,
+	17,
+	line=2,
+)
 _FIELDS_OF_THE_FILER_2027 = tuple(
-	_HERSTELLER_ID_2027 if field.element == "Kz09" else field for field in _FIELDS_OF_THE_FILER_2026
+	{"Kz09": _HERSTELLER_ID_2027, "WIdNr": _WID_NR_2027}.get(field.element, field)
+	for field in _FIELDS_OF_THE_FILER_2026
 )
 _SONDERVORAUSZAHLUNG_FIELDS_2027 = tuple(
 	replace(field, label="Davon 1/11 = Sondervorauszahlung 2027") if field.element == "Kz38" else field
