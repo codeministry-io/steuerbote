@@ -230,6 +230,10 @@ class ReadTest(DirectoryTestCase):
 			[text.feldkennung for text in self.jd.vordruck("USt2A").texts], [None, "E3000601", None]
 		)
 
+	def test_the_text_of_an_indexfeld_names_its_feldkennung(self):
+		"""The Jahresdokumentationen E30 and E20 2025 of ERiC 45.2.6.0 key the text of the Indexfeld „FK WJ (Index)“."""
+		self.assertEqual(Text("", 2, "Wirtschaftsjahr", "FK WJ (Index)", "GK", "/GK[2]").feldkennung, "WJ")
+
 	def test_keeps_every_sheet_with_a_head_row_by_its_name(self):
 		self.assertEqual(
 			list(self.jd.sheets),
