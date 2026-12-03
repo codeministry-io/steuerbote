@@ -2,8 +2,8 @@
 
 2026: BMF letter of 29 December 2025 (GZ III C 3 - S 7344/00040/008/034), Vordruckmuster USt 2 A 2026 and its
 Anleitung USt 2 E 2026, and the ERiC documentation 44.3.6.0 (https://download.elster.de/download/eric/eric_44/):
-Jahresdokumentation_E50_2026.ods (Versionslabel 9.0), cited as JD, with its sheets "USt2A - Felder", "USt2A -
-Kennzahlen", "USt2A - Kontexte", "USt2A - Regeln" and "Allg. Information", and the schema E50-2026.xsd. The forms
+Jahresdokumentation_E50_2026.ods (Versionslabel 9.0; Versionslabel 11.0 of ERiC 45.2.6.0 keeps its fields and rules),
+cited as JD, with its sheets "USt2A - Felder", "USt2A - Kennzahlen", "USt2A - Kontexte", "USt2A - Regeln" and "Allg. Information", and the schema E50-2026.xsd. The forms
 of the Voranmeldung, USt 1 A and USt 1 E 2026, come from the BMF letter of the same day, GZ III C 3 - S
 7344/00039/007/036.
 
