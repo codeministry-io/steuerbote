@@ -6,6 +6,7 @@ simulation, the filing, the Berichtigung and the print. A second company has no 
 number and amount is invented.
 """
 
+import os
 import re
 from datetime import date
 from decimal import Decimal
@@ -15,6 +16,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, getdate
 
+from steuerbote.elster.tests import eric_schema
+from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import Outcome
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.tests import income_tax
@@ -699,7 +702,21 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 
 	# Prüfen and the print.
 
+	def test_pruefen_with_the_documentation_finds_that_e30_2026_takes_the_zuwendungen_otherwise(self):
+		"""ERiC 45.2.6.0 brings E30-2026.xsd, whose Anlage Z orders the Zuwendungen otherwise than E30-2025.xsd; the
+		simulation with that documentation refuses KSt 2026 on the Vordrucke of 2025 until the year is built."""
+		eric_schema.documentation()
+		doc = self.calculated()
+		transmission, _, _ = self.transmitted(doc, "validate")
+		self.assertEqual(
+			(transmission.status, transmission.outcome), ("Fehlgeschlagen", Outcome.INVALID.value)
+		)
+		self.assertIn("SIM-005", self.codes(transmission))
+
 	def test_pruefen_in_the_simulation_checks_e30_with_the_vorsatz(self):
+		"""Without a documentation, so on the rules of the Vordrucke alone: KSt 2026 takes those of 2025."""
+		self.enterContext(patch.dict(os.environ))
+		os.environ.pop(DOCUMENTATION_VARIABLE, None)
 		doc = self.calculated()
 		transmission, _, run = self.transmitted(doc, "validate")
 		self.assertEqual(

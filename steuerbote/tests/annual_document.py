@@ -13,9 +13,9 @@ Transmission name the first.
 Berechnen of a test document reads its field source, JSON such as [{"key": "A", "label": "Umsätze", "computed":
 "100.00"}], where an entry with "finding" is a finding of the sources; check_reported finds an error on a line that
 reports less than zero, so that a correction changes what Berechnen checked. The test document of FILING goes to
-ELSTER as the Körperschaftsteuererklärung of its year with an empty KSt1, whose schema ERiC 44.3.6.0 does not have
-yet; under structure_only() the simulation checks its structure and its Vorsatz without the rules of the Vordrucke of
-the year (steuerbote.eric.simulation.kst), which refuse an empty KSt1. With the kind Bilanz it goes as the E-Bilanz
+ELSTER as the Körperschaftsteuererklärung of its year with an empty KSt1, which its test of Prüfen checks without
+the documentation and so without E30-2026.xsd of ERiC 45.2.6.0; under structure_only() the simulation checks its
+structure and its Vorsatz without the rules of the Vordrucke of the year (steuerbote.eric.simulation.kst), which refuse an empty KSt1. With the kind Bilanz it goes as the E-Bilanz
 of taxonomy 6.9, in the frame of ebilanz_000002.xsd around an instance without facts, which structure_only() checks
 for its frame alone. All names, numbers and addresses are invented.
 """

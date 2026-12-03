@@ -7,9 +7,13 @@ The simulation checks the structure and the Vorsatz of the Erklärung alone (ann
 Without a runtime the simulation answers; FakeEric of steuerbote/tests/transmitting.py stands in for an installed
 ERiC."""
 
+import os
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import TESTMERKER, Outcome
 from steuerbote.tests import annual_document
 from steuerbote.tests.annual_document import COMPANY, DOCTYPE, LINE_DOCTYPE, LINES, source
@@ -51,6 +55,8 @@ class TestErklaerung(AnnualTransmissionTestCase):
 	def test_pruefen_goes_with_the_datenart_of_the_year_the_vorsatz_and_the_finanzamt_of_the_steuernummer(
 		self,
 	):
+		self.enterContext(patch.dict(os.environ))
+		os.environ.pop(DOCUMENTATION_VARIABLE, None)
 		doc = self.calculated()
 		transmission, _, run = self.transmitted(doc, "validate")
 		self.assertEqual(
