@@ -1,8 +1,7 @@
 """The XML of 2027 against UStVA-2027.xsd, elster11_UStVA_2027_extern.xsd and the examples of 2027 in the
-documentation of the beta ERiC 45.1.5.0, from which the data of 2027 come provisionally (steuerbote/ustva/years.py).
+documentation of ERiC 45.2.6.0, from which the data of 2027 come provisionally (steuerbote/ustva/years.py).
 
-The tests take the documentation from STEUERBOTE_ERIC_DOC_DIR, as test_schema.py does for 2026, and are skipped while
-it holds no UStVA 2027, as the documentation 44.3.6.0 of the CI does not (eric_schema.ustva_year).
+The tests take the documentation from STEUERBOTE_ERIC_DOC_DIR, as test_schema.py does for 2026.
 """
 
 from datetime import date
@@ -39,16 +38,16 @@ XS = "{http://www.w3.org/2001/XMLSchema}"
 HERSTELLER_ID = "12345"
 CREATED = date(2027, 2, 3)
 JANUARY = Period.month(YEAR, 1)
-# The DatenLieferant and Steuernummer of the examples of 2027 in the documentation of the beta ERiC 45.1.5.0, and the
-# day they are made on.
+# The DatenLieferant and Steuernummer of the examples of 2027 in the documentation of ERiC 45.2.6.0, and the day they
+# are made on.
 EXAMPLE_FILER = {
 	"steuernummer": "9198081508152",
 	"name": "Alois Mustermann",
 	"street": "Testgasse 13",
 	"postal_code": "12345",
 	"city": "Musterstadt",
-	"phone": "12345678901",
-	"email": "Mustermann@Geschaeft.de",
+	"phone": "12345",
+	"email": "max.mustermann@example.com",
 }
 EXAMPLE_CREATED = date(2023, 1, 5)
 # Kz 09 with the data of a Berater after the Hersteller-ID, which the schema of 2026 takes and that of 2027 no more.
@@ -68,7 +67,7 @@ class Schema2027TestCase(TestCase):
 	@classmethod
 	def setUpClass(cls) -> None:
 		super().setUpClass()
-		cls.documentation = eric_schema.ustva_year(YEAR)
+		cls.documentation = eric_schema.documentation()
 		cls.nutzdaten = eric_schema.nutzdaten_schema(YEAR)
 		cls.envelope = eric_schema.envelope_schema(YEAR)
 

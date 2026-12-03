@@ -574,7 +574,7 @@ class Jahresdokumentation2027Test(TestCase):
 	@classmethod
 	def setUpClass(cls) -> None:
 		super().setUpClass()
-		cls.documentation = eric_schema.ustva_year(2027)
+		cls.documentation = eric_schema.documentation()
 		cls.layout = layout_for(2027)
 
 	def test_fields_follow_the_sheet_felder(self):

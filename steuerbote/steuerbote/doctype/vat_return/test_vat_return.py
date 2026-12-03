@@ -860,8 +860,7 @@ class TestVATReturn2027(IntegrationTestCase):
 		self.assertEqual(elements(document)[:2], [("Jahr", "2027"), ("Zeitraum", "01")])
 		self.assertEqual(kennzahlen(document), {"Kz66": "95.00", "Kz81": "1000", "Kz83": "95.00"})
 
-	def test_the_import_file_follows_the_schema_of_2027_of_the_beta(self):
-		eric_schema.ustva_year(2027)
+	def test_the_import_file_follows_the_schema_of_2027(self):
 		schema = eric_schema.nutzdaten_schema(2027)
 		doc = self.calculated(1, remarks="Vordruck 2027 mit der Steuerberatung abgestimmt.")
 		document = contents(doc.make_import_file())

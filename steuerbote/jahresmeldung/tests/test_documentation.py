@@ -409,7 +409,7 @@ def real(kind_version: str) -> Jahresdokumentation:
 
 
 class RealDocumentationTest(TestCase):
-	"""The reader against the ERiC documentation 44.3.6.0; skipped without it, see eric_schema.py."""
+	"""The reader against the ERiC documentation 45.2.6.0; skipped without it, see eric_schema.py."""
 
 	def test_finds_the_directory_dokumentation(self):
 		self.assertEqual(find(eric_schema.documentation()), eric_schema.documentation())
@@ -417,7 +417,7 @@ class RealDocumentationTest(TestCase):
 	def test_reads_the_jahresdokumentation_e50_2026(self):
 		jd = real("USt_2026")
 		ust2a = jd.vordruck("USt2A")
-		self.assertEqual((jd.versionslabel, jd.namespace), ("9.0", ust(2026).namespace))
+		self.assertEqual((jd.versionslabel, jd.namespace), ("11.0", ust(2026).namespace))
 		self.assertEqual(
 			jd.forms,
 			(Form("USt2A", 1, True), Form("UN", 1, False), Form("FV", 1, False), Form("Vorsatz", 1, True)),
@@ -456,7 +456,7 @@ class RealDocumentationTest(TestCase):
 		self.assertEqual(jd.forms, (Form("Kontext", 1, True), Form("Header", 1, False)))
 		self.assertEqual(
 			(len(jd.vordruck("Kontext").rules), len(jd.vordruck("Header").rules), len(jd.structural_errors)),
-			(270, 1, 171),
+			(270, 1, 172),
 		)
 		self.assertEqual(
 			[row["Name"] for row in jd.vordruck("Kontext").rules_of("170205010")], ["AktivaUngleichPassiva"]
@@ -473,5 +473,5 @@ class RealDocumentationTest(TestCase):
 		self.assertEqual((e30.repeats["GK"], e30.repeats["KSt1/AE/Einzel"]), ("2", "99"))
 		(row,) = matrix_rows(datenart_versions(root), kst(2026))
 		self.assertEqual(
-			(row["Jahr / Version"], row["Plugin-Bibliothek"]), ("<Jahr>: ab 2015", "checkKSt_<Jahr>")
+			(row["Jahr / Version"], row["Plugin-Bibliothek"]), ("<Jahr>: ab 2016", "checkKSt_<Jahr>")
 		)

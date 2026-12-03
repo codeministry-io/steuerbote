@@ -690,11 +690,10 @@ class Year2027Test(SimulationTestCase):
 
 class RulesDocumentationTest(TestCase):
 	"""The rules of the simulation on the Datenart UStVA against the sheet „Anmeldungssteuern - Regeln“ of the
-	Jahresdokumentation of each year: 2026 from the documentation of the CI, 2027 from that of the beta ERiC 45.1.5.0,
-	skipped without it (eric_schema.ustva_year)."""
+	Jahresdokumentation of each year in the documentation the CI pins."""
 
 	def rules(self, year: int) -> list[dict[str, str]]:
-		root = eric_schema.documentation() if year == 2026 else eric_schema.ustva_year(year)
+		root = eric_schema.documentation()
 		return [dict(row) for row in ustva_documentation.read(root, year).rules]
 
 	def assert_follow_the_jahresdokumentation(self, year: int) -> None:

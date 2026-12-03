@@ -3,19 +3,21 @@ Nutzdaten written by steuerbote.elster.kst_xml, the worked example „Muster IT 
 the Prüfbedingungen against the sheets „<Vordruck> - Regeln“ of Jahresdokumentation_E30_2025.ods."""
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping
 from decimal import Decimal
 from types import MappingProxyType
-from unittest import TestCase
+from unittest import TestCase, mock
 from xml.etree import ElementTree
 
 from lxml import etree
 
 from steuerbote.elster import kst_xml
+from steuerbote.elster.tests import eric_schema
 from steuerbote.elster.tests.test_kst_xml import KST1, VORSATZ, muster_it_gmbh
 from steuerbote.eric.datenart import kst
-from steuerbote.eric.fake import Simulation
+from steuerbote.eric.fake import DOCUMENTATION_VARIABLE, Simulation
 from steuerbote.eric.result import ERROR, Operation, Outcome
 from steuerbote.eric.simulation import kst as simulation
 from steuerbote.eric.simulation.kst import (
@@ -211,6 +213,9 @@ class ExampleTest(TestCase):
 		self.assertEqual(failing(*muster_it_gmbh()), {})
 
 	def test_the_simulation_finds_the_muster_it_gmbh_valid_and_names_a_failed_rule(self):
+		"""Without a documentation, so on the rules alone: the provisional KSt 2026 takes the Vordrucke of 2025."""
+		self.enterContext(mock.patch.dict(os.environ))
+		os.environ.pop(DOCUMENTATION_VARIABLE, None)
 		data = kst_xml.to_nutzdaten(2026, muster_it_gmbh(), VORSATZ)
 		result = Simulation().run(Operation.VALIDATE, data, HEADER)
 		self.assertIs(result.outcome, Outcome.VALID)
@@ -225,6 +230,17 @@ class ExampleTest(TestCase):
 			error.text,
 			"Die Regel 8906010 (Regel_160100_GK_allg) der Jahresdokumentation E30 2025 schlägt an: Vordruck GK.",
 		)
+
+	def test_e30_2026_of_the_documentation_refuses_the_vordrucke_of_2025(self):
+		"""ERiC 45.2.6.0 brings E30-2026.xsd, which orders the Zuwendungen of Anlage Z otherwise than E30-2025.xsd.
+		Steuerbote writes KSt 2026 provisionally in the Vordrucke of 2025 (steuerbote/kst/years.py), so the simulation
+		with that documentation refuses the Muster IT GmbH until the year is built (docs/roadmap.md)."""
+		data = kst_xml.to_nutzdaten(2026, muster_it_gmbh(), VORSATZ)
+		result = Simulation(eric_schema.documentation()).run(Operation.VALIDATE, data, HEADER)
+		errors = [message for message in result.messages if message.severity == ERROR]
+		self.assertEqual({message.code for message in errors}, {"SIM-005"})
+		self.assertIn("E30-2026.xsd", errors[0].text)
+		self.assertIn("Zuwendungen", errors[0].text)
 
 	def test_a_change_names_the_rules_it_breaks(self):
 		self.assertEqual(failing(*without("ZVE")), {"8900744": "ZVE", "8900548": "E8004904"})
