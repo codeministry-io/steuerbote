@@ -352,49 +352,70 @@ def find_cases(
 
 	``postings`` names per account the vouchers that post on it in the period, None for lines without a voucher.
 	"""
-	found: dict[tuple[Case, str | None], IstCase] = {}
-
-	def name(
-		case: Case, voucher: str | None, party: str = "", facts=(), amount: Decimal | None = None
-	) -> None:
-		known = found.get((case, voucher))
-		facts = tuple(facts)
-		if known is not None:
-			facts = tuple(sorted({*known.facts, *facts}))
-		found[(case, voucher)] = IstCase(case, voucher, party, facts, amount)
-
+	found = _Cases()
 	for receipt in receipts.receipts:
-		_receipt_cases(receipt, name)
+		_receipt_cases(receipt, found)
 	for note in receipts.credit_notes:
 		if note.received_before:
-			name(Case.CREDIT_AFTER_PAYMENT, note.credit_note, note.party, (note.invoice,))
+			found.name(Case.CREDIT_AFTER_PAYMENT, note.credit_note, note.party, (note.invoice,))
 	for account, vouchers in postings.items():
 		case = receipts.case_accounts.get(account) or _kennzahl_case(mapping, account)
 		if case is not None:
 			for voucher in vouchers:
-				name(case, voucher, facts=(account,))
-	return tuple(sorted(found.values(), key=lambda case: case.case))
+				found.name(case, voucher, facts=(account,))
+	return found.in_order()
 
 
-def _receipt_cases(receipt: Receipt, name) -> None:
+class _Cases:
+	"""The cases found so far, each voucher once per case with the facts of all its findings."""
+
+	__slots__ = ("_found",)
+
+	def __init__(self) -> None:
+		self._found: dict[tuple[Case, str | None], IstCase] = {}
+
+	def name(
+		self,
+		case: Case,
+		voucher: str | None,
+		party: str = "",
+		facts: tuple[str, ...] = (),
+		amount: Decimal | None = None,
+		adds: bool = False,
+	) -> None:
+		"""Name a case; ``adds`` sums the amounts of one voucher, as of the invoices of one payment, where they are
+		not the same amount of the voucher found again."""
+		known = self._found.get((case, voucher))
+		if known is not None:
+			facts = tuple(sorted({*known.facts, *facts}))
+			if adds and known.amount is not None and amount is not None:
+				amount = to_cents(known.amount + amount)
+		self._found[(case, voucher)] = IstCase(case, voucher, party, facts, amount)
+
+	def in_order(self) -> tuple[IstCase, ...]:
+		return tuple(sorted(self._found.values(), key=lambda found: found.case))
+
+
+def _receipt_cases(receipt: Receipt, found: _Cases) -> None:
 	payment, party = receipt.payment, receipt.party
 	if receipt.unallocated:
-		name(Case.ADVANCE, payment, party, amount=receipt.unallocated)
+		found.name(Case.ADVANCE, payment, party, amount=receipt.unallocated)
 	if receipt.currency:
-		name(Case.FOREIGN_CURRENCY, payment, party, (receipt.currency,))
+		found.name(Case.FOREIGN_CURRENCY, payment, party, (receipt.currency,))
 	if receipt.deductions:
-		name(Case.DISCOUNT, payment, party, amount=receipt.deductions)
+		found.name(Case.DISCOUNT, payment, party, amount=receipt.deductions)
 	if not receipt.invoice:
 		return
 	invoice = (receipt.invoice,)
 	if receipt.to_customer and receipt.invoice_is_return:
-		name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
+		found.name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
 	if receipt.invoice_taxation is Taxation.SOLL:
-		name(Case.INVOICE_UNDER_SOLL, payment, party, invoice)
+		found.name(Case.INVOICE_UNDER_SOLL, payment, party, invoice)
 	if receipt.invoice_before_start:
-		name(Case.INVOICE_BEFORE_START, payment, party, invoice)
+		found.name(Case.INVOICE_BEFORE_START, payment, party, invoice)
 	if receipt.outstanding is not None and receipt.allocated > receipt.outstanding:
-		name(Case.OVERPAYMENT, payment, party, invoice, to_cents(receipt.allocated - receipt.outstanding))
+		above = to_cents(receipt.allocated - receipt.outstanding)
+		found.name(Case.OVERPAYMENT, payment, party, invoice, above, adds=True)
 
 
 def _kennzahl_case(mapping: Mapping, account: str) -> Case | None:
