@@ -658,3 +658,12 @@ class IstCaseTest(TestCase):
 			case_receipt(outstanding=10.0)
 		with self.assertRaises(TypeError):
 			CreditNote("Sales Invoice:RE-1-R", "RE-1", "Kunde A", 10.0)
+
+
+class OverpaymentOfTwoInvoicesTest(TestCase):
+	def test_one_payment_above_the_rest_of_two_invoices_names_the_sum(self):
+		second = replace(case_receipt(outstanding=d("1180.00")), invoice="RE-2")
+		self.assertEqual(
+			cases_of((case_receipt(outstanding=d("1000.00")), second)),
+			[(11, "Payment Entry:PE-1", "Kunde A", ("RE-1", "RE-2"), d("200.00"))],
+		)
