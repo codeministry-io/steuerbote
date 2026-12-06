@@ -9,6 +9,12 @@ beside the previous period of the same rhythm and the same period one year earli
 computes the same way from the ledger, with the mapping on the form of their year. Otherwise the module only
 reads the data and looks up posting dates, account names, the parties of invoices and which vouchers are
 cancelled.
+
+Bei Ist-Versteuerung, for a year the VAT Return Settings tax so (taxation_for), the report reads what Berechnen reads
+too, the payments received of the period (vat_return.payments_received), and shows behind Kz 81 and 86 the vouchers
+that move their tax to the due accounts, a Payment Entry with its customer and the invoice it pays in the column Paid
+Invoice. As the return, it shows a year only with a mapping of the taxation of that year
+(vat_return.require_mapping_of_the_taxation), and compares only with a period of the same taxation.
 """
 
 from collections.abc import Iterable
@@ -26,7 +32,9 @@ from steuerbote.setup.start import before_start
 from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	mapping_for,
+	payments_received,
 	released,
+	require_mapping_of_the_taxation,
 	settings_for,
 	statutory_tax_of,
 )
@@ -51,6 +59,8 @@ PARTY_FIELDS = MappingProxyType(
 		"Purchase Invoice": ("supplier", "supplier_name"),
 	}
 )
+# Bei Ist the party of a Payment Entry that moves the tax of the invoices it pays.
+PAYMENT_PARTY_FIELDS = MappingProxyType({"Payment Entry": ("party", "party_name")})
 
 
 def execute(filters: dict | None = None) -> tuple:
@@ -66,14 +76,16 @@ def execute(filters: dict | None = None) -> tuple:
 		return get_columns(), [], reason
 	settings = settings_for(company)
 	mapping = mapping_for(company, period.year)
+	require_mapping_of_the_taxation(settings, mapping.taxation, period.year)
+	ist = mapping.taxation is ustva.Taxation.IST
 	ledger = VatLedger.for_period(company, period)
 	lines = ledger.lines(period)
 	result, released_hints = released(
-		company, _calculate(lines, mapping, period, settings), lines, mapping, period
+		company, _calculate(lines, mapping, period, settings, ledger), lines, mapping, period
 	)
 	previous, previous_note = _compared(ledger, period.previous(), mapping, settings)
 	previous_year, previous_year_note = _compared(ledger, comparison.year_before(period), mapping, settings)
-	by_kennzahl = contributions(lines, mapping, load_vouchers(company, lines, mapping))
+	by_kennzahl = contributions(lines, mapping, load_vouchers(company, lines, mapping), result.receipts)
 	numbers = {account for items in by_kennzahl.values() for item in items for account in item.accounts}
 	vouchers = [item.voucher for items in by_kennzahl.values() for item in items]
 	rows = report_rows(
@@ -82,12 +94,13 @@ def execute(filters: dict | None = None) -> tuple:
 		by_kennzahl,
 		posting_dates=ledger.posting_dates(period),
 		account_names=account_names(company, numbers),
-		parties=_parties(vouchers),
+		parties=_parties(vouchers, ist),
 		print_label=_("Print"),
 		cancelled_label=_("Cancelled voucher"),
 		currency=frappe.get_cached_value("Company", company, "default_currency"),
 		cancelled=_cancelled(vouchers),
 		shown=comparison.compared_kennzahlen(previous, previous_year),
+		paid_invoices=ist,
 	)
 	rows = comparison.compared_rows(rows, previous, previous_year)
 	if cint(filters.get(ONLY_DEVIATIONS)):
@@ -99,13 +112,20 @@ def execute(filters: dict | None = None) -> tuple:
 	]
 	blocked = comparison.blocked_notes(result.unmapped, account_labels(company, result.unmapped))
 	notes += [comparison.note_row(text) for text in (*blocked, *(hint.text for hint in released_hints))]
-	return get_columns(), notes + rows
+	return get_columns(paid_invoices=ist), notes + rows
 
 
-def get_columns() -> list[dict[str, Any]]:
+def get_columns(paid_invoices: bool = False) -> list[dict[str, Any]]:
 	"""The amounts come right after the Kennzahl, so that a narrow window shows them without scrolling; the vouchers
-	behind a Kennzahl follow."""
+	behind a Kennzahl follow. Bei Ist the invoice a payment pays stands beside its party (``paid_invoices``)."""
 	money = {"fieldtype": "Currency", "options": "currency", "width": 130}
+	paid_invoice = {
+		"fieldname": "paid_invoice",
+		"label": _("Paid Invoice"),
+		"fieldtype": "Link",
+		"options": "Sales Invoice",
+		"width": 170,
+	}
 	return [
 		{"fieldname": "kennzahl", "label": _("Kennzahl"), "fieldtype": "Data", "width": 100},
 		{"fieldname": "line", "label": _("Form Line"), "fieldtype": "Int", "width": 90},
@@ -132,6 +152,7 @@ def get_columns() -> list[dict[str, Any]]:
 		},
 		{"fieldname": "print_link", "label": _("Print"), "fieldtype": "Data", "width": 90},
 		{"fieldname": "party", "label": _("Party"), "fieldtype": "Data", "width": 180},
+		*([paid_invoice] if paid_invoices else []),
 		{
 			"fieldname": "account",
 			"label": _("Account"),
@@ -181,10 +202,15 @@ def _rhythm_note(settings: Document, period: ustva.Period) -> str | None:
 
 
 def _calculate(
-	lines: list[ustva.LedgerLine], mapping: ustva.Mapping, period: ustva.Period, settings: Document
+	lines: list[ustva.LedgerLine],
+	mapping: ustva.Mapping,
+	period: ustva.Period,
+	settings: Document,
+	ledger: VatLedger,
 ) -> ustva.UstvaResult:
 	"""What "Berechnen" computes for the period, Kz 39 included in the last period of the year, with the tax of the
-	bases at a statutory rate as the settings choose it, so lines 37, 45 and 48 are those of the return."""
+	bases at a statutory rate as the settings choose it and, bei Ist, the payments received in the period, so lines
+	37, 45 and 48 are those of the return."""
 	try:
 		return ustva.calculate(
 			lines,
@@ -196,6 +222,7 @@ def _calculate(
 			),
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
+			receipts=payments_received(settings, mapping, period, ledger),
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
@@ -205,7 +232,7 @@ def _compared(
 	ledger: VatLedger, period: ustva.Period, mapping: ustva.Mapping, settings: Document
 ) -> tuple[ustva.UstvaResult | None, str | None]:
 	"""What a period to compare with reported, computed from its ledger with the company's mapping on the form
-	of its own year, or why the report cannot compare with it."""
+	of its own year, or why the report cannot compare with it, such as a year taxed otherwise than the mapping."""
 	books_start = prior_filings.books_start(ledger.company)
 	if before_start(period.start, books_start):
 		return None, _(
@@ -221,7 +248,11 @@ def _compared(
 		return None, _(
 			"No comparison with {0}: the VAT Return Mapping does not fit the form of {1} ({2})."
 		).format(period.label, period.year, str(error))
-	return _calculate(ledger.lines(period), year_mapping, period, settings), None
+	if settings.taxation_for(period.year) is not mapping.taxation:
+		return None, _(
+			"No comparison with {0}: the VAT Return Mapping is for the taxation {1}, but the VAT Return Settings tax {2} as {3}."
+		).format(period.label, mapping.taxation.value, period.year, settings.taxation_for(period.year).value)
+	return _calculate(ledger.lines(period), year_mapping, period, settings, ledger), None
 
 
 def _thresholds(settings: Document) -> comparison.Thresholds:
@@ -231,11 +262,13 @@ def _thresholds(settings: Document) -> comparison.Thresholds:
 	)
 
 
-def _parties(vouchers: Iterable[str | None]) -> dict[str, str]:
-	"""The customer or supplier of each invoice among the vouchers, by voucher key, one query per type."""
+def _parties(vouchers: Iterable[str | None], payments: bool = False) -> dict[str, str]:
+	"""The customer or supplier of each invoice among the vouchers, by voucher key, one query per type; with
+	``payments``, bei Ist, also the party of each Payment Entry."""
+	fields = {**PARTY_FIELDS, **(PAYMENT_PARTY_FIELDS if payments else {})}
 	parties = {}
-	for voucher_type, names in vouchers_by_type(vouchers, PARTY_FIELDS).items():
-		party, party_name = PARTY_FIELDS[voucher_type]
+	for voucher_type, names in vouchers_by_type(vouchers, fields).items():
+		party, party_name = fields[voucher_type]
 		invoices = frappe.get_all(
 			voucher_type, filters={"name": ["in", names]}, fields=["name", party, party_name]
 		)
