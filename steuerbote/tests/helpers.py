@@ -604,6 +604,8 @@ def post_ist_payment_entry(
 	allocations: Iterable[tuple[str, Amount]],
 	moves: Iterable[tuple[str, str, str, Amount]] = (),
 	unallocated: Amount = 0,
+	payment_type: str = "Receive",
+	deductions: Iterable[tuple[str, Amount]] = (),
 	**fields,
 ) -> str:
 	"""A submitted Payment Entry of a customer bei Ist that pays the Sales Invoices per (invoice, amount allocated) and
@@ -611,7 +613,8 @@ def post_ist_payment_entry(
 	Actual and not included in the paid amount, Deduct on the account not yet due and Add on the due one, each naming
 	the invoice in its description. Its GL Entries are the receipt on the bank and the rows of the move, each with a
 	counter row on the bank that cancel out, as ERPNext 16 posts them; its Payment Ledger Entries take the amounts off
-	the invoices. ``fields`` go to the Payment Entry, such as the currency of its accounts."""
+	the invoices. ``payment_type`` Pay makes it a payment to the customer, ``deductions`` gives it a row per (account,
+	amount) of its table of deductions, and ``fields`` go to the Payment Entry, such as the currency of its accounts."""
 	allocations = [(invoice, Decimal(str(amount))) for invoice, amount in allocations]
 	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
 	unallocated = Decimal(str(unallocated))
@@ -623,7 +626,7 @@ def post_ist_payment_entry(
 		name=name,
 		company=company,
 		posting_date=posting_date,
-		payment_type="Receive",
+		payment_type=payment_type,
 		party_type="Customer",
 		party=customer,
 		party_name=customer,
@@ -659,6 +662,18 @@ def post_ist_payment_entry(
 		post_receivable(
 			company, "Payment Entry", name, posting_date, receivable, customer, name, -unallocated
 		)
+	for index, (account, amount) in enumerate(deductions, start=1):
+		insert_record(
+			"Payment Entry Deduction",
+			name=f"{name}-deduction-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="deductions",
+			idx=index,
+			docstatus=1,
+			account=account,
+			amount=amount,
+		)
 	rows = [(bank, paid, 0), (receivable, 0, paid)]
 	index = 0
 	for invoice, not_due, due, amount in moves:
@@ -687,6 +702,43 @@ def post_ist_payment_entry(
 			(bank, amount, 0),
 		]
 	post_ledger(company, "Payment Entry", name, posting_date, rows)
+	return name
+
+
+def cancel_ist_payment(name: str, cancelled_on: str) -> None:
+	"""Cancel a Payment Entry bei Ist on a day with „Unveränderliches Hauptbuch aktivieren“, as cancel_voucher does,
+	and delink its Payment Ledger Entries, as ERPNext 16 does on cancelling."""
+	cancel_voucher("Payment Entry", name, immutable_on=cancelled_on, at=f"{cancelled_on} 10:00:00")
+	frappe.db.set_value(
+		"Payment Ledger Entry", {"voucher_type": "Payment Entry", "voucher_no": name}, "delinked", 1
+	)
+
+
+def unreconcile_payment(company: str, name: str, payment: str, invoices: Iterable[str]) -> str:
+	"""A submitted Unreconcile Payment that undoes the allocation of the Payment Entry to the invoices, as ERPNext 16
+	leaves it: the references and the Payment Ledger Entries against the invoices are gone, the amount is not
+	allocated, and the rows of the move stand."""
+	insert_record(
+		"Unreconcile Payment",
+		name=name,
+		company=company,
+		voucher_type="Payment Entry",
+		voucher_no=payment,
+		docstatus=1,
+	)
+	for index, invoice in enumerate(invoices, start=1):
+		insert_record(
+			"Unreconcile Payment Entries",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Unreconcile Payment",
+			parentfield="allocations",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Invoice",
+			reference_name=invoice,
+			unlinked=1,
+		)
 	return name
 
 
