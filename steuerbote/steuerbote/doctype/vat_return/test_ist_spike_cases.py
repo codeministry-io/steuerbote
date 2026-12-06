@@ -97,7 +97,7 @@ class TestIstSpikeCases(IntegrationTestCase):
 
 	def assert_case(self, number: int, voucher_type: str, voucher_no: str, month: int = 6) -> None:
 		doc = self.calculated(month)
-		self.assertIn((f"Fall {number}", voucher_type, voucher_no), self.cases(doc), doc.hints)
+		self.assertEqual(self.cases(doc).count((f"Fall {number}", voucher_type, voucher_no)), 1, doc.hints)
 		self.assertEqual({row.severity for row in doc.hints if row.code == IST_CASE}, {"Fehler"})
 		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 

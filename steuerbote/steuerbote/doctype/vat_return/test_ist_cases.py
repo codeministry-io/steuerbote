@@ -91,14 +91,16 @@ class TestIstCases(IntegrationTestCase):
 		return doc
 
 	def assert_case(self, number: int, voucher_type: str, voucher_no: str, month: int = 6) -> None:
-		"""Berechnen of the month names the case with the voucher as an error, and the return is not ready."""
+		"""Berechnen of the month names the case with the voucher once, as an error, and the return is not ready."""
 		doc = self.calculated(month)
 		named = [
 			(row.voucher_type, row.voucher_no)
 			for row in doc.hints
 			if row.code == IST_CASE and row.text.startswith(f"Fall {number},")
 		]
-		self.assertIn((voucher_type, voucher_no), named, [(row.code, row.text) for row in doc.hints])
+		self.assertEqual(
+			named.count((voucher_type, voucher_no)), 1, [(row.code, row.text) for row in doc.hints]
+		)
 		self.assertEqual({row.severity for row in doc.hints if row.code == IST_CASE}, {"Fehler"})
 		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 
