@@ -20,6 +20,7 @@ from steuerbote.ustva import (
 	TaxCheck,
 	Voucher,
 	calculate,
+	derive_bases,
 )
 from steuerbote.ustva.defaults import SKR03, SKR04, default_mapping
 from steuerbote.ustva.mapping import Taxation
@@ -670,7 +671,7 @@ def ist_payment(
 	lines, transfers, receipts = [], [], []
 	for invoice, not_due, due, tax in moves:
 		rate = Decimal("19") if not_due == "1766" else Decimal("7")
-		gross = d(tax) * (100 + rate) / rate
+		gross = (d(tax) * (100 + rate) / rate).quantize(Decimal("0.01"))
 		lines += [
 			line("1200", debit=str(gross), voucher=voucher),
 			line("1400", credit=str(gross), voucher=voucher),
@@ -823,6 +824,49 @@ class IstContributionsTest(TestCase):
 				total = sum((item.amount for item in found.get(number, ())), ZERO)
 				value = result.values.get(number)
 				self.assertEqual(total, value.amount if value else ZERO)
+
+	def test_a_base_derived_from_an_account_not_yet_due_stands_not_behind_kz_81(self):
+		"""An invoice whose base stands on an account without a rule gets a base derived from its tax by a Verprobung
+		that derives one; bei Ist Kz 81 takes nothing of it (calculation.py)."""
+		deriving = Mapping(
+			"SKR03",
+			(
+				AccountRule("8400", "81", Side.CREDIT),
+				AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+			),
+			(TaxCheck("Umsatzsteuer nicht fällig 19 %", ("8400",), ("1766",), derived_base="81"),),
+			taxation=Taxation.IST,
+		)
+		lines, transfers, receipts = ist_payment("ZE-10", [("RE-13", "1766", "1776", "19.00")])
+		lines += [
+			line("1400", debit="1190", voucher="Journal Entry:JE-8"),
+			line("1590", credit="1000", voucher="Journal Entry:JE-8"),
+			line("1766", credit="190", voucher="Journal Entry:JE-8"),
+		]
+		self.assertTrue(derive_bases(lines, deriving))
+		result, found = ist_contributions(lines, Receipts(tuple(receipts), tuple(transfers)), deriving)
+		self.assertEqual(
+			[(item.voucher, item.amount) for item in found["81"]], [("Payment Entry:ZE-10", d("100.00"))]
+		)
+		self.assertEqual(result.values["81"].amount, d("100.00"))
+
+	def test_a_payment_that_moves_no_tax_of_its_invoice_stands_not_behind_kz_81(self):
+		lines, transfers, receipts = ist_payment("ZE-8", [("RE-11", "1766", "1776", "19.00")])
+		unmoved = Receipt(
+			"Payment Entry:ZE-9",
+			IST_DAY,
+			"RE-12",
+			d("119.00"),
+			{"1766": d("19.00")},
+			{},
+			True,
+			party="Kunde Ist",
+		)
+		result, found = ist_contributions(lines, Receipts((*receipts, unmoved), tuple(transfers)))
+		self.assertIn("Payment Entry:ZE-9", [check.payment for check in result.receipts])
+		self.assertEqual(
+			[(item.voucher, item.invoice) for item in found["81"]], [("Payment Entry:ZE-8", "RE-11")]
+		)
 
 	def test_under_soll_no_invoice_is_named(self):
 		found = contributions(verified_month(), SKR03)
