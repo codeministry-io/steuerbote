@@ -100,6 +100,7 @@ from decimal import Decimal
 from enum import StrEnum
 from itertools import combinations
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from steuerbote.ustva.kennzahlen import (
 	BALANCE_KENNZAHL,
@@ -111,7 +112,7 @@ from steuerbote.ustva.kennzahlen import (
 	Kennzahl,
 	Kind,
 )
-from steuerbote.ustva.mapping import Mapping, Side, TaxCheck, WatchLevel, is_account_number
+from steuerbote.ustva.mapping import Mapping, Side, Taxation, TaxCheck, WatchLevel, is_account_number
 from steuerbote.ustva.residence import Classification, Finding, Placement, Problem, Residence, Voucher, place
 from steuerbote.ustva.rounding import (
 	CENT,
@@ -124,6 +125,9 @@ from steuerbote.ustva.rounding import (
 	to_cents,
 	to_full_euros,
 )
+
+if TYPE_CHECKING:
+	from steuerbote.ustva.receipts import ReceiptCheck, Receipts
 
 # Leaves room for books that round a document's tax differently, half to even or per item.
 TOLERANCE_PER_VOUCHER = CENT
@@ -312,6 +316,7 @@ class UstvaResult:
 	sondervorauszahlung: Decimal
 	hinted: tuple[AccountBalance, ...] = ()
 	findings: tuple[Finding, ...] = ()
+	receipts: tuple[ReceiptCheck, ...] = ()
 
 	@property
 	def remaining_tax(self) -> Decimal:
@@ -358,6 +363,7 @@ def calculate(
 	vouchers: ReadOnlyMapping[str, Voucher] | None = None,
 	statutory_tax: StatutoryTax = DEFAULT_STATUTORY_TAX,
 	taxes: ReadOnlyMapping[str, Decimal] | None = None,
+	receipts: Receipts | None = None,
 ) -> UstvaResult:
 	"""Aggregate the ledger into Kennzahlen, derive the taxes the form derives, and balance Kennzahl 83.
 
@@ -379,7 +385,15 @@ def calculate(
 	``statutory_tax`` decides the tax of the bases at a statutory rate, see the module. ``taxes`` gives that tax as
 	booked for Kennzahlen of the extra values, as a return keeps it with its amounts as filed; it adds to what the
 	ledger books, and a Kennzahl without a booked or given tax takes the tax of its base.
+
+	``receipts`` are the payments received of the period with the rows of their tables of taxes. Bei Ist they are
+	needed, and their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts); under Soll
+	there are none to give.
 	"""
+	if mapping.taxation is Taxation.IST and receipts is None:
+		raise ValueError("bei Ist calculate needs the payments received of the period")
+	if mapping.taxation is not Taxation.IST and receipts is not None:
+		raise ValueError("the payments received are only for Ist")
 	tolerance = _require_tolerance(tolerance)
 	statutory_tax = StatutoryTax(statutory_tax)
 	catalogue = mapping.catalogue
@@ -415,12 +429,19 @@ def calculate(
 	balance = to_cents(output_tax - input_tax + other_tax - sondervorauszahlung)
 	values[BALANCE_KENNZAHL] = KennzahlValue(BALANCE_KENNZAHL, balance, balance)
 
+	checks = tuple(
+		_check(check, mapping, ledger, tolerance, derived.get(check.label, ())) for check in mapping.checks
+	)
+	receipt_rows: tuple[ReceiptCheck, ...] = ()
+	if receipts is not None:
+		# receipts.py builds on the results of this module, so it is imported where it is needed.
+		from steuerbote.ustva.receipts import check_receipts
+
+		receipt_checks, receipt_rows = check_receipts(receipts, mapping)
+		checks += receipt_checks
 	return UstvaResult(
 		values=MappingProxyType(values),
-		checks=tuple(
-			_check(check, mapping, ledger, tolerance, derived.get(check.label, ()))
-			for check in mapping.checks
-		),
+		checks=checks,
 		unmapped=tuple(sorted(a for a in mapping.watched_at(WatchLevel.BLOCKING) if ledger.has_balance(a))),
 		output_tax=to_cents(output_tax),
 		input_tax=to_cents(input_tax),
@@ -432,6 +453,7 @@ def calculate(
 			if ledger.has_balance(a)
 		),
 		findings=() if vouchers is None else _findings(ledger, mapping, derived, vouchers),
+		receipts=receipt_rows,
 	)
 
 
