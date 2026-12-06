@@ -44,6 +44,7 @@ from steuerbote.ustva.calculation import AccountBalance, DerivedBase, KennzahlVa
 from steuerbote.ustva.kennzahlen import Kennzahl
 from steuerbote.ustva.mapping import DERIVED_TURNOVER_KENNZAHLEN, AccountRule, Mapping, is_account_number
 from steuerbote.ustva.period import Period, day_label
+from steuerbote.ustva.receipts import Case, IstCase
 from steuerbote.ustva.residence import Finding, Problem, Residence, Source
 from steuerbote.ustva.rounding import CENT, EURO, HUNDRED, ZERO, tax_from_base, to_cents
 from steuerbote.vatid.exemption import consequence
@@ -91,6 +92,7 @@ class Code(StrEnum):
 	INPUT_TAX_ABOVE_13B_TAX = "VORSTEUER-UEBER-STEUER-13B"
 	TAX_WITHOUT_BASE = "STEUER-OHNE-GRUNDLAGE"
 	BASE_WITHOUT_TAX = "GRUNDLAGE-OHNE-STEUER"
+	IST_CASE = "IST-FALL-OFFEN"
 
 
 # A turnover that loses its exemption without a valid USt-IdNr. of the customer and an override that hides a change of
@@ -131,6 +133,7 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.INPUT_TAX_ABOVE_13B_TAX: Severity.ERROR,
 		Code.TAX_WITHOUT_BASE: Severity.ERROR,
 		Code.BASE_WITHOUT_TAX: Severity.WARNING,
+		Code.IST_CASE: Severity.ERROR,
 	}
 )
 # The order of the hints of a return: errors, then warnings, then hints.
@@ -621,6 +624,69 @@ def residence_hints(findings: Iterable[Finding]) -> list[Hint]:
 	return found
 
 
+IST_CASE_NAMES: MappingProxyType[Case, str] = MappingProxyType(
+	{
+		Case.ADVANCE: "Anzahlung vor der Rechnung",
+		Case.FOREIGN_CURRENCY: "fremde Währung",
+		Case.OTHER_RATE: "anderer Steuersatz",
+		Case.ACCOUNT_WITHOUT_PAIR: "Umsatzsteuer ohne Umbuchung",
+		Case.TURNOVER_WITHOUT_DUE_TAX: "Umsatz ohne nicht fällige Steuer",
+		Case.INVOICE_UNDER_SOLL: "Rechnung aus einem Jahr mit Soll",
+		Case.INVOICE_BEFORE_START: "Rechnung vor dem Start",
+		Case.CLEARING_ACCOUNT: "Verrechnungskonto Ist-Versteuerung",
+		Case.DISCOUNT: "Skonto oder Erlösschmälerung",
+		Case.BAD_DEBT: "Forderungsausfall",
+		Case.OVERPAYMENT: "Überzahlung",
+		Case.CREDIT_AFTER_PAYMENT: "Gutschrift nach Zahlung oder Erstattung",
+	}
+)
+IST_CASE_HOLDS = "Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
+
+
+def ist_case_hints(cases: Iterable[IstCase], figures: Figures) -> list[Hint]:
+	"""An error per case bei Ist (receipts.find_cases), in the order given: the case by number and name, what shows it
+	and that the return holds until its treatment is settled with a source."""
+	found: list[Hint] = []
+	for case in cases:
+		voucher_type, _, voucher_no = (case.voucher or "").partition(":")
+		text = f"Fall {case.case.value}, {IST_CASE_NAMES[case.case]}: {_ist_case_text(case, figures)} {IST_CASE_HOLDS}"
+		found.append(Hint(Code.IST_CASE, text, voucher_type, voucher_no, case.party))
+	return found
+
+
+def _ist_case_text(case: IstCase, figures: Figures) -> str:
+	facts = " und ".join(case.facts)
+	amount = None if case.amount is None else figures.money(case.amount)
+	posts = f"Der Beleg bucht auf Konto {facts}"
+	match case.case:
+		case Case.ADVANCE:
+			return f"Der Zahlungsbeleg nennt keine Rechnung oder lässt {amount} ohne Zuordnung."
+		case Case.FOREIGN_CURRENCY:
+			return f"Zahlung oder Rechnung lauten auf {facts}."
+		case Case.OTHER_RATE:
+			return f"{posts}, einen Umsatz zu einem anderen Steuersatz als 19 oder 7 % (Kz 35, 36)."
+		case Case.ACCOUNT_WITHOUT_PAIR:
+			return f"{posts}, dessen Steuer keine Umbuchung auf ein fälliges Konto trägt."
+		case Case.TURNOVER_WITHOUT_DUE_TAX:
+			return f"{posts}, einen Umsatz in Kz 87, 76, 77, 43, 48, 60 oder 45."
+		case Case.INVOICE_UNDER_SOLL:
+			return f"Die Zahlung gilt Rechnung {facts} aus einem Jahr, das nach vereinbarten Entgelten versteuert wird."
+		case Case.INVOICE_BEFORE_START:
+			return (
+				f"Die Zahlung gilt Rechnung {facts}, die vor „Bücher in ERPNext ab“ datiert oder eine "
+				"Eröffnungsrechnung ist."
+			)
+		case Case.DISCOUNT if amount is not None:
+			return f"Der Zahlungsbeleg zieht {amount} ab."
+		case Case.OVERPAYMENT:
+			return f"Der Zahlungsbeleg ordnet Rechnung {facts} zusammen {amount} mehr zu, als offen war."
+		case Case.CREDIT_AFTER_PAYMENT if (case.voucher or "").startswith("Payment Entry:"):
+			return f"Der Zahlungsbeleg erstattet dem Kunden die Gutschrift {facts}."
+		case Case.CREDIT_AFTER_PAYMENT:
+			return f"Die Gutschrift gilt Rechnung {facts}, auf die schon gezahlt ist."
+	return f"{posts}."
+
+
 def _residence_text(finding: Finding) -> str:
 	kz, other, supplier, facts = finding.kennzahl, finding.alternative, finding.supplier, finding.facts
 	went = f"Steuerbote meldet die Bemessungsgrundlage in Kz {kz}"
@@ -928,6 +994,7 @@ def hints(
 	derived: Iterable[DerivedBase] = (),
 	findings: Iterable[Finding] = (),
 	unmapped: Iterable[str] = (),
+	ist_cases: Iterable[IstCase] = (),
 ) -> tuple[Hint, ...]:
 	"""Every hint of a return: the errors first, then the warnings, then the hints; each kind in the order it is found.
 
@@ -935,7 +1002,8 @@ def hints(
 	watched at the hint level (``watched``, named after ``names``), then what to do with the accounts without a rate
 	that hold the return (``unmapped``, UstvaResult.unmapped), then the bases taken from the tax of their
 	voucher (``derived``, calculation.derive_bases), then the findings on the suppliers of sections C and D
-	(``findings``, UstvaResult.findings), then the comparison.
+	(``findings``, UstvaResult.findings), then the cases bei Ist (``ist_cases``, UstvaResult.ist_cases), then the
+	comparison.
 	"""
 	derived = tuple(derived)
 	found = [
@@ -945,6 +1013,7 @@ def hints(
 		*rate_account_hints(unmapped, mapping.chart, names),
 		*derived_base_hints(derived, figures),
 		*residence_hints(findings),
+		*ist_case_hints(ist_cases, figures),
 		*comparison_hints(comparison, figures),
 	]
 	return tuple(sorted(found, key=_rank))
