@@ -1,0 +1,107 @@
+{
+ "actions": [],
+ "creation": "2026-12-06 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "payment",
+  "invoice",
+  "rate",
+  "expected_transfer",
+  "booked_transfer",
+  "derived_base",
+  "received_base",
+  "difference"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "payment",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Payment",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "invoice",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "rate",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Tax Rate (%)",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "description": "The tax the payment moves from the account not yet due to the due one at this rate: the tax share of the amount allocated, or the rest of the tax of the invoice not yet due for the payment that settles it. Empty where there is none to compare.",
+   "fieldname": "expected_transfer",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Expected Move",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "description": "The tax the Payment Entry adds to the due account for this invoice at this rate.",
+   "fieldname": "booked_transfer",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Booked Move",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "description": "The booked move divided by the rate: the base the return files.",
+   "fieldname": "derived_base",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Base from the Move",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "description": "The amount allocated to the invoice less the moves of the payment for it, on the first row of the payment and invoice.",
+   "fieldname": "received_base",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Entgelt Received",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "description": "The bases from the moves of the payment and invoice less the Entgelt received, in cents, on the first row of the payment and invoice.",
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Difference",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-06 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Steuerbote",
+ "name": "VAT Return Receipt",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
