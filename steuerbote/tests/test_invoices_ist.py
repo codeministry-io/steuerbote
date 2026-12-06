@@ -13,7 +13,7 @@ from decimal import Decimal
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from steuerbote.invoices import RECEIPT_FIELDS, load_receipts
+from steuerbote.invoices import RECEIPT_FIELDS, load_receipts, not_due_balances, open_sales_invoices
 from steuerbote.tests.helpers import (
 	make_customer,
 	make_ist_company,
@@ -21,7 +21,7 @@ from steuerbote.tests.helpers import (
 	post_ist_sales_invoice,
 )
 from steuerbote.ustva.mapping import Taxation
-from steuerbote.ustva.receipts import CreditNote, Receipt, TransferLine
+from steuerbote.ustva.receipts import CreditNote, OpenInvoice, Receipt, TransferLine
 
 COMPANY = "Steuerbote Test Ist-Zahlungen GmbH"
 ABBR = "STIZ"
@@ -56,7 +56,8 @@ class LoadReceiptsTest(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		accounts = make_ist_company(COMPANY, ABBR)
-		make_customer(CUSTOMER, "Germany")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
 
 		def invoice(name: str, day: str, *items, **fields):
 			post_ist_sales_invoice(COMPANY, accounts, name, CUSTOMER, day, items, **fields)
@@ -193,3 +194,70 @@ class LoadReceiptsTest(IntegrationTestCase):
 				with self.subTest(doctype=doctype, fieldname=fieldname):
 					self.assertTrue(meta.has_field(fieldname))
 		self.assertNotIn("category", RECEIPT_FIELDS["Advance Taxes and Charges"])
+
+
+OPEN_ITEMS = "Steuerbote Test Ist-Offene-Posten GmbH"
+
+
+class OpenSalesInvoicesTest(IntegrationTestCase):
+	"""The Sales Invoices with tax not yet due open on a day, and the balance of the accounts not yet due on it: the tax
+	stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr. 1080673)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		accounts = make_ist_company(OPEN_ITEMS, "STIO")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
+
+		def invoice(name: str, day: str, *items, **fields):
+			post_ist_sales_invoice(OPEN_ITEMS, accounts, name, CUSTOMER, day, items, **fields)
+
+		def payment(name: str, day: str, invoice: str, amount: str, moved: str):
+			post_ist_payment_entry(
+				OPEN_ITEMS,
+				accounts,
+				name,
+				CUSTOMER,
+				day,
+				[(invoice, amount)],
+				[(invoice, "1766", "1776", moved)],
+			)
+
+		invoice("RE-OP-1", "2027-01-10", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-1", "2027-01-20", "RE-OP-1", "595.00", "95.00")
+		invoice("RE-OP-2", "2027-01-15", ("8400", "1000.00", "1766", "190.00"))
+		invoice(
+			"GS-OP-1",
+			"2027-01-25",
+			("8400", "-100.00", "1766", "-19.00"),
+			is_return=1,
+			return_against="RE-OP-2",
+		)
+		invoice("RE-OP-3", "2027-01-16", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-3", "2027-01-28", "RE-OP-3", "1190.00", "190.00")
+		invoice("RE-OP-4", "2027-01-17", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-4", "2027-01-29", "RE-OP-4", "1190.00", "180.00")
+		invoice("RE-OP-5", "2027-02-03", ("8400", "1000.00", "1766", "190.00"))
+
+	def test_the_open_invoices_at_the_end_of_the_month(self):
+		found = {item.invoice: item for item in open_sales_invoices(OPEN_ITEMS, date(2027, 1, 31), NOT_DUE)}
+		self.assertEqual(sorted(found), ["RE-OP-1", "RE-OP-2", "RE-OP-4"])
+		self.assertEqual(
+			found["RE-OP-1"], OpenInvoice("RE-OP-1", {"1766": d("190.00")}, {"1766": d("95.00")}, False)
+		)
+		self.assertEqual(found["RE-OP-2"], OpenInvoice("RE-OP-2", {"1766": d("171.00")}, {}, False))
+		self.assertEqual(
+			found["RE-OP-4"], OpenInvoice("RE-OP-4", {"1766": d("190.00")}, {"1766": d("180.00")}, True)
+		)
+
+	def test_an_invoice_is_open_on_a_day_before_its_payment_and_its_credit_note(self):
+		found = {item.invoice: item for item in open_sales_invoices(OPEN_ITEMS, date(2027, 1, 19), NOT_DUE)}
+		self.assertEqual(sorted(found), ["RE-OP-1", "RE-OP-2", "RE-OP-3", "RE-OP-4"])
+		self.assertEqual(found["RE-OP-1"], OpenInvoice("RE-OP-1", {"1766": d("190.00")}, {}, False))
+		self.assertEqual(dict(found["RE-OP-2"].invoice_tax), {"1766": d("190.00")})
+
+	def test_the_balance_of_the_accounts_not_yet_due_is_credit_less_debit(self):
+		self.assertEqual(
+			not_due_balances(OPEN_ITEMS, date(2027, 1, 31), NOT_DUE), {"1766": d("276.00"), "1761": d("0.00")}
+		)
