@@ -8,6 +8,7 @@
  "field_order": [
   "company",
   "chart",
+  "taxation",
   "defaults_version",
   "defaults_rows",
   "rules",
@@ -35,6 +36,16 @@
    "label": "Standard Chart of Accounts",
    "options": "SKR03\nSKR04\nEigener Kontenrahmen",
    "reqd": 1
+  },
+  {
+   "default": "Soll",
+   "depends_on": "eval:doc.taxation == \"Ist\"",
+   "description": "The Besteuerung the rows are for. Vorgaben laden and Vorgaben aktualisieren take it from the VAT Return Settings for the year of the latest form; a mapping of a chart of its own takes it when it is saved.",
+   "fieldname": "taxation",
+   "fieldtype": "Select",
+   "label": "Taxation",
+   "options": "Soll\nIst",
+   "read_only": 1
   },
   {
    "description": "The defaults Vorgaben laden or Vorgaben aktualisieren took over last: the chart, the edition of the DATEV chart and the revision of the defaults of Steuerbote.",
@@ -88,7 +99,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-25 18:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Mapping",

@@ -287,6 +287,14 @@ class VATReturnSettings(Document):
 		]
 
 
+def taxation_of(company: str | None, year: int) -> Taxation:
+	"""The Besteuerung of a calendar year of a company, as VAT Return Settings.taxation_for gives it. A company without
+	settings has nothing that could name Ist, so each of its years is Soll, the taxation new settings start with."""
+	if not company or not frappe.db.exists("VAT Return Settings", company):
+		return Taxation.SOLL
+	return frappe.get_doc("VAT Return Settings", company).taxation_for(year)
+
+
 def filed_periods(company: str) -> list[str]:
 	"""The periods of the company with a filed VAT Return, in the order of the periods."""
 	if not company:
