@@ -21,7 +21,7 @@ from steuerbote.elster import (
 from steuerbote.setup import start
 from steuerbote.steuerbote.doctype.vat_return import bridge, transmission_adapter
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
-from steuerbote.ustva import Rhythm
+from steuerbote.ustva import Rhythm, Taxation
 from steuerbote.zm.rhythm import Rule as ZmRule
 
 
@@ -244,6 +244,16 @@ class VATReturnSettings(Document):
 		"""Whether the Dauerfristverlängerung moves the deadlines of the year by one month."""
 		with settings_errors():
 			return rules.has_dauerfrist(self.get_prepayments(), year)
+
+	def taxation_for(self, year: int) -> Taxation:
+		"""The Besteuerung of a calendar year: Soll taxes the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG), Ist the
+		vereinnahmten (§ 20 UStG). The permission to tax the vereinnahmten Entgelte always covers a whole calendar
+		year (UStAE 20.1 Abs. 1 Satz 4), so the year decides.
+
+		The one reader of the Besteuerung: every place that needs it passes the year of its period. The settings
+		offer only Soll, the taxation of every year.
+		"""
+		return Taxation(self.taxation_type)
 
 	def sondervorauszahlung(self, year: int) -> Decimal:
 		"""The Sondervorauszahlung of the year, deducted in Kz 39 of its last Voranmeldung."""
