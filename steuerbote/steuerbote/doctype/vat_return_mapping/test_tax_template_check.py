@@ -5,7 +5,9 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import fmt_money
 
+from steuerbote.steuerbote import setup
 from steuerbote.tax_templates import template_accounts
+from steuerbote.tests import helpers
 from steuerbote.tests.helpers import (
 	insert_record,
 	make_account,
@@ -14,6 +16,7 @@ from steuerbote.tests.helpers import (
 	make_settings,
 	post_journal_entry,
 )
+from steuerbote.ustva import LATEST_YEAR
 
 # The companies, their accounts and templates are made by the tests themselves.
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
@@ -301,3 +304,105 @@ class TestAcquisitionWithoutBaseAccount(IntegrationTestCase):
 			{"61": 38, "89": 200},
 		)
 		self.assertEqual([row.code for row in doc.hints if row.severity == "Fehler"], [])
+
+
+IST_COMPANY = "Steuerbote Test Ist-Steuervorlagen GmbH"
+IST_ABBR = "STIT"
+ON_DUE_ACCOUNT = "STEUERVORLAGE-FAELLIGES-KONTO"
+
+
+class TestIstTaxTemplateCheck(IntegrationTestCase):
+	"""Bei Ist-Versteuerung (a year made Ist by helpers.ist_year) an invoice books its tax on the account not yet due
+	until the payment (DATEV Dok.-Nr. 1080673), so Berechnen and Steuerbote einrichten name a template of sales taxes
+	that books the tax of a domestic turnover on the due account, with the account not yet due of the defaults; under
+	Soll they name none."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		a = cls.account = helpers.make_ist_company(IST_COMPANY, IST_ABBR)
+		# With 1576, 1776 and 8400 Steuerbote einrichten finds the chart SKR03 from the accounts.
+		a["1576"] = frappe.db.get_value(
+			"Account", {"company": IST_COMPANY, "account_number": "1576"}
+		) or make_account(IST_COMPANY, "1576", "Abziehbare Vorsteuer 19 %", "Asset")
+		sales = "Sales Taxes and Charges Template"
+		cls.on_due = make_template(IST_COMPANY, IST_ABBR, sales, "Inland 19 %", [a["1776"]])
+		cls.not_due = make_template(IST_COMPANY, IST_ABBR, sales, "Inland 7 %", [a["1761"]])
+		make_template(IST_COMPANY, IST_ABBR, "Purchase Taxes and Charges Template", "Einkauf", [a["1771"]])
+		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
+			make_settings(IST_COMPANY, [(2026, "monthly", 1)])
+		if not frappe.db.exists("VAT Return Mapping", IST_COMPANY):
+			make_mapping(IST_COMPANY)
+		helpers.ensure_fiscal_year(IST_COMPANY, "2026-01-01")
+		frappe.cache.delete_value("fiscal_years")
+
+	def setUp(self):
+		frappe.db.savepoint("ist_tax_template_test")
+		self.addCleanup(frappe.db.rollback, save_point="ist_tax_template_test")
+
+	def calculated(self, period: int):
+		doc = frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": IST_COMPANY,
+				"year": 2026,
+				"rhythm": "monthly",
+				"period_index": period,
+			}
+		).insert()
+		doc.calculate()
+		doc.reload()
+		return doc
+
+	def ist_mapping(self) -> None:
+		mapping = frappe.get_doc("VAT Return Mapping", IST_COMPANY)
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.load_defaults()
+			mapping.save()
+
+	def mapping_notes(self) -> list[str]:
+		"""The notes of Steuerbote einrichten on the mapping it makes."""
+		frappe.delete_doc("VAT Return Mapping", IST_COMPANY)
+		done = setup.set_up(IST_COMPANY)
+		(step,) = (step for step in done["steps"] if step["key"] == "vat_return_mapping")
+		return [note["text"] for note in step["notes"]]
+
+	def test_bei_ist_berechnen_warns_of_the_template_of_sales_taxes_on_the_due_account(self):
+		self.ist_mapping()
+		with helpers.ist_year(IST_COMPANY, 2026):
+			doc = self.calculated(9)
+		self.assertEqual(doc.taxation, "Ist")
+		self.assertEqual(
+			[(row.code, row.severity, row.text) for row in doc.hints if row.code == ON_DUE_ACCOUNT],
+			[
+				(
+					ON_DUE_ACCOUNT,
+					"Warnung",
+					f"Die Steuervorlage „{self.on_due}“ bucht die Umsatzsteuer eines Inlandsumsatzes (Kz 81) auf das "
+					"fällige Konto 1776 Umsatzsteuer 19 %. Bei Ist-Versteuerung gehört die Steuer einer "
+					"Ausgangsrechnung bis zur Zahlung auf das nicht fällige Konto, und erst die Zahlung bucht sie um: "
+					"Stellen Sie die Vorlage auf das Konto 1766 der Vorgaben um.",
+				)
+			],
+		)
+
+	def test_under_soll_berechnen_names_no_template_on_a_due_account(self):
+		doc = self.calculated(9)
+		self.assertEqual(doc.taxation, "Soll")
+		self.assertNotIn(ON_DUE_ACCOUNT, [row.code for row in doc.hints])
+
+	def test_bei_ist_steuerbote_einrichten_names_the_template_on_the_due_account(self):
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			notes = self.mapping_notes()
+		self.assertEqual(frappe.db.get_value("VAT Return Mapping", IST_COMPANY, "taxation"), "Ist")
+		self.assertIn(
+			"Bei Ist-Versteuerung Check Tax Templates finds templates of sales taxes that book the tax of a domestic "
+			f"turnover on the due account: 1776 → 1766 ({self.on_due}). Point each template to the account not yet "
+			"due, so that its tax is due only with the payment.",
+			notes,
+		)
+
+	def test_under_soll_steuerbote_einrichten_names_no_template_on_a_due_account(self):
+		notes = self.mapping_notes()
+		self.assertEqual(frappe.db.get_value("VAT Return Mapping", IST_COMPANY, "taxation"), "Soll")
+		self.assertFalse([note for note in notes if "due account" in note], notes)
