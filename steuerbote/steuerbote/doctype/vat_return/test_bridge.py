@@ -18,6 +18,7 @@ from steuerbote.ustva import (
 	registers,
 )
 from steuerbote.ustva.defaults import SKR03
+from steuerbote.ustva.receipts import ReceiptCheck, Transfer
 from steuerbote.ustva.tests.test_plausibility import FIGURES
 from steuerbote.vatid.result import Outcome
 
@@ -1458,3 +1459,104 @@ class StatutoryTaxTest(TestCase):
 		self.assertEqual(setting["options"].split("\n"), [value.value for value in StatutoryTax])
 		self.assertEqual(setting["default"], DEFAULT_STATUTORY_TAX.value)
 		self.assertTrue(setting["reqd"])
+
+
+class ReceiptRowsTest(TestCase):
+	"""Bei Ist the table Zahlungen: a row per payment, invoice and rate with the move expected and booked and the base
+	from the move (rounding.base_from_tax); the Entgelt received and the difference of a payment and invoice stand on
+	its first row, since the amount allocated to an invoice has no share per rate."""
+
+	def test_a_payment_of_an_invoice_at_one_rate_is_one_row(self):
+		check = ReceiptCheck(
+			"Payment Entry:ZE-1",
+			"RE-1",
+			(Transfer(Decimal("19"), "1766", Decimal("95.00"), Decimal("95.00")),),
+			Decimal("500.00"),
+			Decimal("500.00"),
+		)
+		self.assertEqual(
+			bridge.receipt_rows([check]),
+			[
+				{
+					"payment": "ZE-1",
+					"invoice": "RE-1",
+					"rate": Decimal("19"),
+					"expected_transfer": Decimal("95.00"),
+					"booked_transfer": Decimal("95.00"),
+					"derived_base": Decimal("500.00"),
+					"received_base": Decimal("500.00"),
+					"difference": Decimal("0.00"),
+				}
+			],
+		)
+
+	def test_the_rates_of_an_invoice_share_the_entgelt_received_on_their_first_row(self):
+		"""100 euros at 19 % and 100 euros at 7 %, paid in full with 226 euros, the move at 7 % one cent too high."""
+		check = ReceiptCheck(
+			"Payment Entry:ZE-2",
+			"RE-2",
+			(
+				Transfer(Decimal("19"), "1766", Decimal("19.00"), Decimal("19.00")),
+				Transfer(Decimal("7"), "1761", Decimal("7.00"), Decimal("7.01")),
+			),
+			Decimal("200.14"),
+			Decimal("199.99"),
+		)
+		rows = bridge.receipt_rows([check])
+		self.assertEqual(
+			[
+				(
+					row["rate"],
+					row["expected_transfer"],
+					row["booked_transfer"],
+					row["derived_base"],
+					row["received_base"],
+					row["difference"],
+				)
+				for row in rows
+			],
+			[
+				(
+					Decimal("19"),
+					Decimal("19.00"),
+					Decimal("19.00"),
+					Decimal("100.00"),
+					Decimal("199.99"),
+					Decimal("0.15"),
+				),
+				(Decimal("7"), Decimal("7.00"), Decimal("7.01"), Decimal("100.14"), None, None),
+			],
+		)
+		self.assertEqual({(row["payment"], row["invoice"]) for row in rows}, {("ZE-2", "RE-2")})
+
+	def test_a_move_without_an_expectation_and_a_payment_without_a_move(self):
+		"""A move with nothing to compare keeps the expectation empty; a payment of an invoice without tax not yet due
+		is one row without rate, whose Entgelt received is the amount allocated."""
+		unexpected = ReceiptCheck(
+			"Payment Entry:ZE-3",
+			"RE-3",
+			(Transfer(Decimal("19"), "1766", None, Decimal("10.00")),),
+			Decimal("52.63"),
+			Decimal("40.00"),
+		)
+		without = ReceiptCheck("Payment Entry:ZE-4", "RE-4", (), Decimal("0.00"), Decimal("50.00"))
+		self.assertEqual(
+			[
+				(
+					row["payment"],
+					row["rate"],
+					row["expected_transfer"],
+					row["booked_transfer"],
+					row["derived_base"],
+				)
+				for row in bridge.receipt_rows([unexpected, without])
+			],
+			[
+				("ZE-3", Decimal("19"), None, Decimal("10.00"), Decimal("52.63")),
+				("ZE-4", None, None, Decimal("0.00"), Decimal("0.00")),
+			],
+		)
+		self.assertEqual(
+			[(row["received_base"], row["difference"]) for row in bridge.receipt_rows([without])],
+			[(Decimal("50.00"), Decimal("-50.00"))],
+		)
