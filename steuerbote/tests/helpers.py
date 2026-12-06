@@ -497,6 +497,199 @@ def post_customer_journal_entry(
 	return name
 
 
+# Bei Ist-Versteuerung an invoice books its tax on an account of output tax not yet due, and each payment moves the tax
+# it receives to the due account (DATEV Dok.-Nr. 1080673); the pairs of SKR03 after DATEV Dok.-Nr. 1034841.
+IST_ACCOUNTS = {
+	"1200": ("Bank", "Asset", {"account_type": "Bank"}),
+	"1400": ("Forderungen aus Lieferungen und Leistungen", "Asset", {"account_type": "Receivable"}),
+	"1761": ("Umsatzsteuer nicht fällig 7 %", "Liability", {"account_type": "Tax"}),
+	"1766": ("Umsatzsteuer nicht fällig 19 %", "Liability", {"account_type": "Tax"}),
+	"1771": ("Umsatzsteuer 7 %", "Liability", {"account_type": "Tax"}),
+	"1776": ("Umsatzsteuer 19 %", "Liability", {"account_type": "Tax"}),
+	"8300": ("Erlöse 7 % USt", "Income", {}),
+	"8400": ("Erlöse 19 % USt", "Income", {}),
+}
+
+
+def make_ist_company(name: str, abbr: str) -> dict[str, str]:
+	"""An invented company of SKR03 with the accounts of output tax not yet due and due, marked as Tax, a bank and a
+	receivable account; returns the account of each number."""
+	make_company(name, abbr)
+	return {
+		number: frappe.db.get_value("Account", {"company": name, "account_number": number})
+		or make_account(name, number, label, root_type, **fields)
+		for number, (label, root_type, fields) in IST_ACCOUNTS.items()
+	}
+
+
+def post_receivable(
+	company: str,
+	voucher_type: str,
+	voucher_no: str,
+	posting_date: str,
+	account: str,
+	customer: str,
+	against: str,
+	amount: Amount,
+) -> None:
+	"""A Payment Ledger Entry, as ERPNext keeps the open amount of a Sales Invoice: the invoice itself adds its total
+	against itself, a credit note or payment takes its amount off the invoice it is against (a negative amount)."""
+	insert_record(
+		"Payment Ledger Entry",
+		company=company,
+		posting_date=posting_date,
+		account_type="Receivable",
+		account=account,
+		party_type="Customer",
+		party=customer,
+		voucher_type=voucher_type,
+		voucher_no=voucher_no,
+		against_voucher_type=voucher_type if against == voucher_no else "Sales Invoice",
+		against_voucher_no=against,
+		amount=amount,
+		amount_in_account_currency=amount,
+		account_currency=frappe.db.get_value("Company", company, "default_currency"),
+		delinked=0,
+		docstatus=1,
+	)
+
+
+def post_ist_sales_invoice(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	items: Iterable[tuple[str, Amount, str, Amount]],
+	**fields,
+) -> str:
+	"""A submitted Sales Invoice bei Ist with one item per (revenue number, net amount, number of the account not yet
+	due, tax), its tax rows on the accounts not yet due, its GL Entries and its open amount; a credit note gives
+	negative amounts and ``is_return`` with ``return_against``, and takes its total off that invoice."""
+	items = [(revenue, Decimal(str(net)), not_due, Decimal(str(tax))) for revenue, net, not_due, tax in items]
+	total = sum((net + tax for _revenue, net, _not_due, tax in items), Decimal("0"))
+	taxes: dict[str, Decimal] = {}
+	for _revenue, _net, not_due, tax in items:
+		taxes[not_due] = taxes.get(not_due, Decimal("0")) + tax
+	receivable = accounts["1400"]
+	rows = [(receivable, max(total, 0), max(-total, 0))]
+	rows += [(accounts[revenue], max(-net, 0), max(net, 0)) for revenue, net, _not_due, _tax in items]
+	rows += [(accounts[not_due], max(-tax, 0), max(tax, 0)) for not_due, tax in taxes.items()]
+	post_sales_invoice(
+		company,
+		name,
+		customer,
+		posting_date,
+		rows,
+		items=[(accounts[revenue], net) for revenue, net, _not_due, _tax in items],
+		taxes=[(accounts[not_due], tax) for not_due, tax in taxes.items()],
+		currency=frappe.db.get_value("Company", company, "default_currency"),
+		grand_total=total,
+		base_grand_total=total,
+		outstanding_amount=total,
+		debit_to=receivable,
+		**fields,
+	)
+	against = fields.get("return_against") or name
+	post_receivable(company, "Sales Invoice", name, posting_date, receivable, customer, against, total)
+	return name
+
+
+def post_ist_payment_entry(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	allocations: Iterable[tuple[str, Amount]],
+	moves: Iterable[tuple[str, str, str, Amount]] = (),
+	unallocated: Amount = 0,
+	**fields,
+) -> str:
+	"""A submitted Payment Entry of a customer bei Ist that pays the Sales Invoices per (invoice, amount allocated) and
+	moves their tax per (invoice, number not yet due, due number, amount): two rows of its table of taxes, charge type
+	Actual and not included in the paid amount, Deduct on the account not yet due and Add on the due one, each naming
+	the invoice in its description. Its GL Entries are the receipt on the bank and the rows of the move, each with a
+	counter row on the bank that cancel out, as ERPNext 16 posts them; its Payment Ledger Entries take the amounts off
+	the invoices. ``fields`` go to the Payment Entry, such as the currency of its accounts."""
+	allocations = [(invoice, Decimal(str(amount))) for invoice, amount in allocations]
+	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
+	unallocated = Decimal(str(unallocated))
+	paid = sum((amount for _invoice, amount in allocations), unallocated)
+	bank, receivable = accounts["1200"], accounts["1400"]
+	currency = frappe.db.get_value("Company", company, "default_currency")
+	insert_record(
+		"Payment Entry",
+		name=name,
+		company=company,
+		posting_date=posting_date,
+		payment_type="Receive",
+		party_type="Customer",
+		party=customer,
+		party_name=customer,
+		paid_from=receivable,
+		paid_to=bank,
+		paid_from_account_currency=fields.pop("paid_from_account_currency", currency),
+		paid_to_account_currency=fields.pop("paid_to_account_currency", currency),
+		paid_amount=paid,
+		received_amount=paid,
+		base_paid_amount=paid,
+		base_received_amount=paid,
+		total_allocated_amount=paid - unallocated,
+		base_total_allocated_amount=paid - unallocated,
+		unallocated_amount=unallocated,
+		docstatus=1,
+		**fields,
+	)
+	for index, (invoice, amount) in enumerate(allocations, start=1):
+		insert_record(
+			"Payment Entry Reference",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="references",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Invoice",
+			reference_name=invoice,
+			allocated_amount=amount,
+		)
+		post_receivable(company, "Payment Entry", name, posting_date, receivable, customer, invoice, -amount)
+	if unallocated:
+		post_receivable(
+			company, "Payment Entry", name, posting_date, receivable, customer, name, -unallocated
+		)
+	rows = [(bank, paid, 0), (receivable, 0, paid)]
+	index = 0
+	for invoice, not_due, due, amount in moves:
+		for account, add_deduct in ((not_due, "Deduct"), (due, "Add")):
+			index += 1
+			insert_record(
+				"Advance Taxes and Charges",
+				name=f"{name}-tax-{index}",
+				parent=name,
+				parenttype="Payment Entry",
+				parentfield="taxes",
+				idx=index,
+				docstatus=1,
+				charge_type="Actual",
+				account_head=accounts[account],
+				add_deduct_tax=add_deduct,
+				included_in_paid_amount=0,
+				tax_amount=amount,
+				base_tax_amount=amount,
+				description=f"Umbuchung {invoice}",
+			)
+		rows += [
+			(accounts[not_due], amount, 0),
+			(bank, 0, amount),
+			(accounts[due], 0, amount),
+			(bank, amount, 0),
+		]
+	post_ledger(company, "Payment Entry", name, posting_date, rows)
+	return name
+
+
 def acknowledge_errors(doc: Document, reason: str) -> Document:
 	"""Acknowledge every error of the findings of an annual document that may be, for the reason, as a company files it
 	nonetheless (steuerbote/jahresmeldung/acknowledgements.py); returns the document reloaded."""
