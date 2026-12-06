@@ -31,7 +31,8 @@ from steuerbote.ustva import (
 	registers,
 )
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL, SONDERVORAUSZAHLUNG_KENNZAHL
-from steuerbote.ustva.rounding import ZERO, to_cents
+from steuerbote.ustva.receipts import ReceiptCheck
+from steuerbote.ustva.rounding import ZERO, base_from_tax, to_cents
 from steuerbote.ustva.years import YEARS
 from steuerbote.vatid.result import Outcome
 
@@ -421,6 +422,36 @@ def check_rows(result: UstvaResult) -> list[dict[str, Any]]:
 		}
 		for check in result.checks
 	]
+
+
+def receipt_rows(receipts: Iterable[ReceiptCheck]) -> list[dict[str, Any]]:
+	"""Bei Ist-Versteuerung the rows of the table Zahlungen: one per payment, invoice and rate with the move of the tax
+	from the account not yet due to the due one, as expected (None where there is none to compare) and as booked, and
+	the base from the booked move (rounding.base_from_tax, as calculation.py derives Kz 81 and 86 from it). The Entgelt
+	received, the amount allocated less the moves, and its difference to the bases from the moves belong to the payment
+	and invoice, since the amount allocated has no share per rate: they stand on its first row. A payment of an invoice
+	without tax not yet due is one row without rate."""
+	rows = []
+	for check in receipts:
+		_voucher_type, payment = split_voucher(check.payment)
+		transfers = check.transfers or (None,)
+		for index, transfer in enumerate(transfers):
+			first = index == 0
+			rows.append(
+				{
+					"payment": payment,
+					"invoice": check.invoice,
+					"rate": None if transfer is None else transfer.rate,
+					"expected_transfer": None if transfer is None else transfer.expected,
+					"booked_transfer": ZERO if transfer is None else transfer.booked,
+					"derived_base": ZERO
+					if transfer is None
+					else base_from_tax(transfer.booked, transfer.rate),
+					"received_base": check.received_base if first else None,
+					"difference": check.difference if first else None,
+				}
+			)
+	return rows
 
 
 def split_voucher(voucher: str | None) -> tuple[str, str]:

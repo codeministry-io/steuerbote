@@ -83,7 +83,7 @@
   },
   {
    "columns": 1,
-   "description": "The bases from the moves of the payment and invoice less the Entgelt received, in cents, on the first row of the payment and invoice.",
+   "description": "The bases from the moves of the payment and invoice less the Entgelt received, to the cent, on the first row of the payment and invoice.",
    "fieldname": "difference",
    "fieldtype": "Currency",
    "in_list_view": 1,
