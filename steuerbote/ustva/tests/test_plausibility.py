@@ -1048,6 +1048,7 @@ class HintsTest(TestCase):
 				Code.INPUT_TAX_ABOVE_ACQUISITION_TAX,
 				Code.INPUT_TAX_ABOVE_13B_TAX,
 				Code.TAX_WITHOUT_BASE,
+				Code.IST_CASE,
 			},
 		)
 		self.assertTrue(holds([Hint(Code.NO_CATALOGUE, "a"), Hint(Code.VAT_ID_INVALID, "b")]))
@@ -1090,6 +1091,7 @@ class HintsTest(TestCase):
 				"VORSTEUER-UEBER-STEUER-13B",
 				"STEUER-OHNE-GRUNDLAGE",
 				"GRUNDLAGE-OHNE-STEUER",
+				"IST-FALL-OFFEN",
 			],
 		)
 		self.assertEqual([severity.value for severity in Severity], ["Hinweis", "Warnung", "Fehler"])
@@ -1460,3 +1462,107 @@ class ConsistencyHintsTest(TestCase):
 			codes(found),
 			[Code.BASE_WITHOUT_TAX, Code.TAX_WITHOUT_BASE, Code.INPUT_TAX_ABOVE_ACQUISITION_TAX],
 		)
+
+
+def ist_case(number: int, voucher: str | None, party: str = "", facts=(), amount: str | None = None):
+	from steuerbote.ustva.receipts import Case, IstCase
+
+	return IstCase(Case(number), voucher, party, tuple(facts), None if amount is None else Decimal(amount))
+
+
+class IstCaseHintsTest(TestCase):
+	"""Bei Ist each case that waits for its treatment with a source is an error that names the case, its number and
+	its voucher, and holds the return."""
+
+	HOLDS = " Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
+
+	def hint(self, case):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		(found,) = ist_case_hints([case], FIGURES)
+		return found
+
+	def test_a_case_is_an_error_with_its_voucher_and_party(self):
+		hint = self.hint(ist_case(1, "Payment Entry:PE-2", "Kunde A", amount="500.00"))
+		self.assertEqual(
+			(hint.code, hint.severity, hint.voucher_type, hint.voucher_no, hint.party),
+			(Code.IST_CASE, Severity.ERROR, "Payment Entry", "PE-2", "Kunde A"),
+		)
+		self.assertEqual(Code.IST_CASE.value, "IST-FALL-OFFEN")
+		self.assertTrue(holds([hint]))
+
+	def test_each_case_says_its_number_name_and_facts(self):
+		cases = {
+			ist_case(1, "Payment Entry:PE-2", amount="500.00"): (
+				"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt 500,00 € ohne "
+				"Zuordnung."
+			),
+			ist_case(2, "Payment Entry:PE-1", facts=("USD",)): (
+				"Fall 2, fremde Währung: Zahlung oder Rechnung lauten auf USD."
+			),
+			ist_case(3, "Sales Invoice:RE-5", facts=("8290",)): (
+				"Fall 3, anderer Steuersatz: Der Beleg bucht auf Konto 8290, einen Umsatz zu einem anderen Steuersatz "
+				"als 19 oder 7 % (Kz 35, 36)."
+			),
+			ist_case(4, "Sales Invoice:RE-6", facts=("1762",)): (
+				"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine Umbuchung "
+				"auf ein fälliges Konto trägt."
+			),
+			ist_case(5, "Sales Invoice:RE-8", facts=("8120", "8125")): (
+				"Fall 5, Umsatz ohne nicht fällige Steuer: Der Beleg bucht auf Konto 8120 und 8125, einen Umsatz in "
+				"Kz 87, 76, 77, 43, 48, 60 oder 45."
+			),
+			ist_case(6, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 6, Rechnung aus einem Jahr mit Soll: Die Zahlung gilt Rechnung RE-1 aus einem Jahr, das nach "
+				"vereinbarten Entgelten versteuert wird."
+			),
+			ist_case(7, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 7, Rechnung vor dem Start: Die Zahlung gilt Rechnung RE-1, die vor „Bücher in ERPNext ab“ "
+				"datiert oder eine Eröffnungsrechnung ist."
+			),
+			ist_case(8, "Journal Entry:JV-1", facts=("1390",)): (
+				"Fall 8, Verrechnungskonto Ist-Versteuerung: Der Beleg bucht auf Konto 1390."
+			),
+			ist_case(9, "Payment Entry:PE-1", amount="23.80"): (
+				"Fall 9, Skonto oder Erlösschmälerung: Der Zahlungsbeleg zieht 23,80 € ab."
+			),
+			ist_case(9, "Journal Entry:JV-2", facts=("8736",)): (
+				"Fall 9, Skonto oder Erlösschmälerung: Der Beleg bucht auf Konto 8736."
+			),
+			ist_case(10, "Journal Entry:JV-3", facts=("2400",)): (
+				"Fall 10, Forderungsausfall: Der Beleg bucht auf Konto 2400."
+			),
+			ist_case(11, "Payment Entry:PE-1", facts=("RE-1", "RE-2"), amount="200.00"): (
+				"Fall 11, Überzahlung: Der Zahlungsbeleg ordnet Rechnung RE-1 und RE-2 zusammen 200,00 € mehr zu, als "
+				"offen war."
+			),
+			ist_case(12, "Sales Invoice:RE-1-R", facts=("RE-1",)): (
+				"Fall 12, Gutschrift nach Zahlung oder Erstattung: Die Gutschrift gilt Rechnung RE-1, auf die schon "
+				"gezahlt ist."
+			),
+			ist_case(12, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 12, Gutschrift nach Zahlung oder Erstattung: Der Zahlungsbeleg erstattet dem Kunden die "
+				"Gutschrift RE-1."
+			),
+		}
+		for case, text in cases.items():
+			with self.subTest(case=case):
+				self.assertEqual(self.hint(case).text, text + self.HOLDS)
+
+	def test_a_line_without_a_voucher_names_none(self):
+		hint = self.hint(ist_case(5, None, facts=("8120",)))
+		self.assertEqual((hint.voucher_type, hint.voucher_no), ("", ""))
+
+	def test_the_return_hints_name_the_cases_among_the_errors(self):
+		comparison = compare(
+			{"81": d("1000")},
+			EarlierPeriod(Period.month(2026, 10), {"81": d("1000")}),
+			EarlierPeriod(Period.month(2025, 11), None),
+			KENNZAHLEN,
+			report_rule,
+		)
+		case = ist_case(2, "Payment Entry:PE-1", facts=("USD",))
+		without = codes(hints(comparison, [], {"81": d("1000")}, SKR03, FIGURES))
+		found = codes(hints(comparison, [], {"81": d("1000")}, SKR03, FIGURES, ist_cases=[case]))
+		self.assertNotIn(Code.IST_CASE, without)
+		self.assertEqual(found, [Code.IST_CASE, *without])
