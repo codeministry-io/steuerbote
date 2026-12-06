@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from unittest import TestCase
 
+from steuerbote.ustva import StatutoryTax, Taxation, TaxCheck, calculate
 from steuerbote.ustva.assignment import (
 	DEFAULT_BASIS,
 	DEFAULT_TREATMENT,
@@ -649,3 +650,248 @@ class BeforeTheBooksTest(TestCase):
 				)
 				self.assertTrue(placement.late)
 				self.assertEqual((placement.tax_period, placement.period), (june, reported))
+
+
+NOVEMBER = Period.month(2026, 11)
+DECEMBER = Period.month(2026, 12)
+JANUARY = Period.month(2027, 1)
+IST_PERIODS = (NOVEMBER, DECEMBER, JANUARY)
+# Kz 49 has no account in the SKR03 defaults; 8136 stands for one a company maps to it.
+IST_MAPPING = Mapping(
+	"SKR03",
+	(
+		AccountRule("8400", "81", Side.CREDIT),
+		AccountRule("8910", "81", Side.CREDIT),
+		AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+		AccountRule("8125", "41", Side.CREDIT),
+		AccountRule("8130", "42", Side.CREDIT),
+		AccountRule("8336", "21", Side.CREDIT),
+		AccountRule("8135", "44", Side.CREDIT),
+		AccountRule("8136", "49", Side.CREDIT),
+		AccountRule("3425", "89", Side.DEBIT),
+		AccountRule("3123", "46", Side.DEBIT, Decimal("19")),
+		AccountRule("1574", "61", Side.DEBIT),
+		AccountRule("1577", "67", Side.DEBIT),
+	),
+	(
+		TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",)),
+		TaxCheck("Umsatzsteuer aus innergemeinschaftlichem Erwerb 19 %", ("3425",), ("1774",)),
+		TaxCheck("Umsatzsteuer nach § 13b UStG 19 %", ("3123",), ("1787",)),
+	),
+	year=2026,
+	taxation=Taxation.IST,
+)
+
+
+def ist_voucher(
+	voucher: str,
+	posting: date,
+	*postings: tuple[str, str, str],
+	service: date | None = None,
+	booked: datetime | None = None,
+) -> list[Booking]:
+	return [
+		Booking(
+			account,
+			voucher,
+			posting,
+			booked or datetime.combine(posting, datetime.min.time()),
+			Decimal(debit),
+			Decimal(credit),
+			service_date=service,
+		)
+		for account, debit, credit in postings
+	]
+
+
+def ist_bookings() -> list[Booking]:
+	"""An invoice of 1,000.00 plus 19 % for a service of 18 November, paid on 8 January with the move of its tax from
+	1766 to 1776 in the Payment Entry; a second payment cancelled in its own month; a Wertabgabe, an
+	innergemeinschaftlicher Erwerb and a service under § 13b UStG in November; the tax-free supplies of Kz 41, 42, 21,
+	44 and 49 invoiced on 2 December for supplies of 25 November, the one of Kz 41 paid in January."""
+	supplied, invoiced = date(2026, 11, 25), date(2026, 12, 2)
+	cancelled = [
+		Booking(
+			b.account_number,
+			b.voucher,
+			b.posting_date,
+			datetime(2027, 1, 20),
+			b.credit,
+			b.debit,
+			cancellation=True,
+		)
+		for b in ist_voucher(
+			"Payment Entry:PE-2",
+			date(2027, 1, 12),
+			("1200", "595.00", "0"),
+			("1400", "0", "595.00"),
+			("1766", "95.00", "0"),
+			("1776", "0", "95.00"),
+		)
+	]
+	return [
+		*ist_voucher(
+			"Sales Invoice:RE-1",
+			date(2026, 11, 20),
+			("1400", "1190.00", "0"),
+			("8400", "0", "1000.00"),
+			("1766", "0", "190.00"),
+			service=date(2026, 11, 18),
+		),
+		*ist_voucher(
+			"Payment Entry:PE-1",
+			date(2027, 1, 8),
+			("1200", "1190.00", "0"),
+			("1400", "0", "1190.00"),
+			("1766", "190.00", "0"),
+			("1776", "0", "190.00"),
+		),
+		*ist_voucher(
+			"Payment Entry:PE-2",
+			date(2027, 1, 12),
+			("1200", "595.00", "0"),
+			("1400", "0", "595.00"),
+			("1766", "95.00", "0"),
+			("1776", "0", "95.00"),
+		),
+		*cancelled,
+		*ist_voucher(
+			"Journal Entry:WA-1",
+			date(2026, 11, 30),
+			("1880", "119.00", "0"),
+			("8910", "0", "100.00"),
+			("1776", "0", "19.00"),
+		),
+		*ist_voucher(
+			"Purchase Invoice:IE-1",
+			date(2026, 11, 10),
+			("3425", "1000.00", "0"),
+			("1574", "190.00", "0"),
+			("1774", "0", "190.00"),
+			("1600", "0", "1000.00"),
+		),
+		*ist_voucher(
+			"Purchase Invoice:RC-1",
+			date(2026, 11, 12),
+			("3123", "1000.00", "0"),
+			("1577", "190.00", "0"),
+			("1787", "0", "190.00"),
+			("1600", "0", "1000.00"),
+		),
+		*ist_voucher(
+			"Sales Invoice:EU-41",
+			invoiced,
+			("1400", "500.00", "0"),
+			("8125", "0", "500.00"),
+			service=supplied,
+		),
+		*ist_voucher(
+			"Sales Invoice:EU-42",
+			invoiced,
+			("1400", "300.00", "0"),
+			("8130", "0", "300.00"),
+			service=supplied,
+		),
+		*ist_voucher(
+			"Sales Invoice:EU-21",
+			invoiced,
+			("1400", "400.00", "0"),
+			("8336", "0", "400.00"),
+			service=supplied,
+		),
+		*ist_voucher(
+			"Sales Invoice:EU-44",
+			invoiced,
+			("1400", "20000.00", "0"),
+			("8135", "0", "20000.00"),
+			service=supplied,
+		),
+		*ist_voucher(
+			"Sales Invoice:EU-49",
+			invoiced,
+			("1400", "15000.00", "0"),
+			("8136", "0", "15000.00"),
+			service=supplied,
+		),
+		*ist_voucher(
+			"Payment Entry:PE-3", date(2027, 1, 9), ("1200", "500.00", "0"), ("1400", "0", "500.00")
+		),
+	]
+
+
+class IstAssignmentTest(TestCase):
+	"""Bei Ist the move of the tax from the account not yet due to the due one counts in the period of the posting date
+	of the Payment Entry that carries it, whatever the date of the supply and the basis (§ 13 Absatz 1 Nummer 1
+	Buchstabe b UStG; UStAE 13.6 Absatz 1 Satz 3): a payment names no supply, so it counts on its posting date. The
+	Wertabgabe, the innergemeinschaftlicher Erwerb, the tax of § 13b UStG and the Vorsteuer keep the period they have
+	under Soll (§ 13 Absatz 1 Nummer 2 and 6, § 13b Absatz 1 and 2 UStG; UStAE 13.6 Absatz 2, 15.2 Absatz 2), and so do
+	Kz 41, 42, 21, 44 and 49, which § 18b Satz 1 to 3 UStG ties to the invoice and the supply, not to the payment."""
+
+	def assignment(self, basis: PeriodBasis) -> Assignment:
+		return Assignment(
+			basis, DEFAULT_TREATMENT, IST_PERIODS, invoice_date_accounts=invoice_date_accounts(IST_MAPPING)
+		)
+
+	def vouchers(self, basis: PeriodBasis, period: Period) -> list[str]:
+		lines = self.assignment(basis).lines(ist_bookings(), period)
+		return list(dict.fromkeys(line.voucher for line in lines))
+
+	def reported(self, basis: PeriodBasis, period: Period) -> dict[str, Decimal]:
+		lines = self.assignment(basis).lines(ist_bookings(), period)
+		result = calculate(lines, IST_MAPPING.for_year(period.year), statutory_tax=StatutoryTax.FROM_BASE)
+		return {number: value.reported for number, value in result.values.items()}
+
+	def test_the_payment_counts_in_its_own_period_under_both_bases(self):
+		for basis in PeriodBasis:
+			with self.subTest(basis=basis):
+				self.assertEqual(self.vouchers(basis, JANUARY), ["Payment Entry:PE-1", "Payment Entry:PE-3"])
+				self.assertEqual(self.reported(basis, JANUARY)["81"], Decimal("1000"))
+
+	def test_the_invoice_counts_in_the_period_of_its_supply_and_reports_no_turnover_there(self):
+		for basis in PeriodBasis:
+			with self.subTest(basis=basis):
+				self.assertIn("Sales Invoice:RE-1", self.vouchers(basis, NOVEMBER))
+				self.assertEqual(self.reported(basis, NOVEMBER)["81"], Decimal("100"))
+
+	def test_a_payment_cancelled_in_its_period_before_its_filing_leaves_no_line(self):
+		for basis in PeriodBasis:
+			with self.subTest(basis=basis):
+				self.assertNotIn("Payment Entry:PE-2", self.vouchers(basis, JANUARY))
+
+	def test_wertabgabe_erwerb_and_13b_keep_the_period_they_have_under_soll(self):
+		for basis in PeriodBasis:
+			with self.subTest(basis=basis):
+				november = self.vouchers(basis, NOVEMBER)
+				for voucher in ("Journal Entry:WA-1", "Purchase Invoice:IE-1", "Purchase Invoice:RC-1"):
+					self.assertIn(voucher, november)
+				reported = self.reported(basis, NOVEMBER)
+				self.assertEqual(reported["89"], Decimal("1000"))
+				self.assertEqual(reported["46"], Decimal("1000"))
+				self.assertEqual(reported["47"], Decimal("190.00"))
+				self.assertEqual(reported["61"], Decimal("190.00"))
+				self.assertEqual(reported["67"], Decimal("190.00"))
+
+	def test_the_supplies_of_section_18b_keep_their_periods_and_their_payment_moves_nothing(self):
+		"""Kz 41, 42 and 21 go by the invoice date under every basis, Kz 44 and 49 by the supply under SERVICE_DATE, as
+		under Soll; the payment of the supply of Kz 41 in January reports nothing."""
+		on_invoice = ["Sales Invoice:EU-41", "Sales Invoice:EU-42", "Sales Invoice:EU-21"]
+		on_supply = ["Sales Invoice:EU-44", "Sales Invoice:EU-49"]
+		self.assertEqual(self.vouchers(PeriodBasis.SERVICE_DATE, DECEMBER), on_invoice)
+		self.assertTrue(set(on_supply) <= set(self.vouchers(PeriodBasis.SERVICE_DATE, NOVEMBER)))
+		self.assertEqual(self.vouchers(PeriodBasis.POSTING_DATE, DECEMBER), on_invoice + on_supply)
+		for basis in PeriodBasis:
+			with self.subTest(basis=basis):
+				january = self.reported(basis, JANUARY)
+				self.assertEqual(set(january) & {"41", "42", "21", "44", "49"}, set())
+
+	def test_the_tax_free_supplies_are_reported_with_their_amounts(self):
+		self.assertEqual(
+			{k: v for k, v in self.reported(PeriodBasis.POSTING_DATE, DECEMBER).items() if k != "83"},
+			{
+				"41": Decimal("500"),
+				"42": Decimal("300"),
+				"21": Decimal("400"),
+				"44": Decimal("20000"),
+				"49": Decimal("15000"),
+			},
+		)
