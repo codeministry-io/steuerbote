@@ -86,8 +86,10 @@ output tax not yet due, and the payment moves the tax of the amount received to 
 1080673). The form asks for the base without the tax (Anleitung USt 1 E 2026 to lines 13 to 16), so the base of Kz 81
 and 86 is the balance of their due accounts in the period (the rules with ``base_from_tax``) divided by the rate of the
 Kennzahl, to cents through rounding.base_from_tax. The other rules of these Kennzahlen, the revenue accounts, and the
-bases derived for them only take part in the Verprobung, against the account not yet due, and feed no Kennzahl: they
-show the invoice, not the payment. As booked (StatutoryTax.AS_BOOKED) the tax of Kz 81 and 86 is the balance of their
+bases derived for them only take part in the Verprobung, against the account not yet due at the rate of their
+Kennzahl (§ 12 Absatz 1 and 2 UStG) with the tolerance per voucher as under Soll, and feed no Kennzahl: they show the
+invoice, not the payment. An invoice that books the tax of such a turnover on the due account at once is a deviation
+of that Verprobung, and the Payment Entries that move the tax are left to the check per payment (receipts.py). As booked (StatutoryTax.AS_BOOKED) the tax of Kz 81 and 86 is the balance of their
 due accounts, per voucher; from the base in full euros it is computed as for every base at a statutory rate. Every
 other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of § 13b UStG among them, is computed as
 under Soll.
