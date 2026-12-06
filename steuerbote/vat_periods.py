@@ -109,6 +109,8 @@ class VatLedger:
 		)
 		self.periods = tuple(periods)
 		self.filed = frozenset(filing.period for filing in filed)
+		self.years = years
+		self.first_filed = {filing.period: filing.first.date() for filing in filed}
 		self.outside = outside_periods(outside)
 		self.bookings = load_bookings(company, start, end, self.basis is PeriodBasis.SERVICE_DATE)
 		self.placements = [self.assignment.place(booking) for booking in self.bookings]
@@ -122,6 +124,20 @@ class VatLedger:
 	@classmethod
 	def for_year(cls, company: str, year: int) -> VatLedger:
 		return cls(company, date(year, 1, 1), date(year, 12, 31))
+
+	def period_of(self, day: date) -> tuple[Period, date | None]:
+		"""The Voranmeldungszeitraum of ``day`` and the day it was first filed, None while it is not filed, as the
+		reader of the payments received bei Ist-Versteuerung needs them for a cancelled payment
+		(invoices.load_receipts). A day of a year outside the time of the ledger reads the periods of its year anew. A
+		day of a year without periods in the settings takes its calendar month, which no return files: its
+		cancellation, made in a period of the settings and so in another year, never counts as one within the period
+		of the payment."""
+		if day.year not in self.years:
+			return VatLedger(self.company, day, day).period_of(day)
+		period = next((period for period in self.periods if period.contains(day)), None)
+		if period is None:
+			return Period(day.year, Rhythm.MONTHLY, day.month), None
+		return period, self.first_filed.get(period)
 
 	def lines(self, period: Period) -> list[LedgerLine]:
 		"""The ledger lines ``period`` reports, as Assignment.lines gives them, from the placements made once."""

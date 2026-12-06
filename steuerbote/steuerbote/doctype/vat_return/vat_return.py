@@ -87,10 +87,12 @@ from steuerbote.ustva import carried, input_tax, obligations, plausibility, regi
 from steuerbote.ustva.assignment import changes
 from steuerbote.ustva.defaults import (
 	DEFAULTS,
+	IST_CASE_ACCOUNTS,
 	TIMING_ACCOUNTS,
 	deliberately_without_kennzahl,
 	purchase_rates,
 )
+from steuerbote.ustva.receipts import Receipts, transfer_pairs
 from steuerbote.vat_periods import VatLedger, filed_amounts
 from steuerbote.vatid import Details, UrllibFetch
 from steuerbote.zm import rhythm as zm_rhythm
@@ -326,13 +328,15 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		mapping = mapping_for(self.company, year)
 		ledger = VatLedger.for_period(self.company, period)
 		lines = ledger.lines(period)
+		self.taxation = settings.taxation_for(year).value
 		result, release_hints = released(
-			self.company, _calculated(lines, mapping, period, settings), lines, mapping, period
+			self.company, _calculated(lines, mapping, period, settings, ledger), lines, mapping, period
 		)
 		self.statutory_tax = statutory_tax_of(settings).value
 		self.set("kennzahlen", bridge.kennzahl_rows(result, catalogue, overrides))
 		self.set("checks", bridge.check_rows(result))
 		self.set("deviations", bridge.deviation_rows(result, asset_sale_notes(result)))
+		self.set("receipts", bridge.receipt_rows(result.receipts))
 		self.set(
 			"unmapped", bridge.unmapped_rows(result, lines, account_names(self.company, result.unmapped))
 		)
@@ -989,11 +993,16 @@ def statutory_tax_of(settings: Document) -> ustva.StatutoryTax:
 
 
 def _calculated(
-	lines: list[ustva.LedgerLine], mapping: ustva.Mapping, period: ustva.Period, settings: Document
+	lines: list[ustva.LedgerLine],
+	mapping: ustva.Mapping,
+	period: ustva.Period,
+	settings: Document,
+	ledger: VatLedger,
 ) -> ustva.UstvaResult:
 	"""The core's result for a period, with Kz 39 in the last period of a year with Dauerfristverlängerung, with
-	the suppliers of the vouchers of sections C and D (steuerbote.suppliers) and the tax of the bases at a statutory
-	rate as the settings choose it."""
+	the suppliers of the vouchers of sections C and D (steuerbote.suppliers), the tax of the bases at a statutory
+	rate as the settings choose it and, for a year the settings tax bei Ist (taxation_for), the payments received in
+	the period (payments_received)."""
 	try:
 		return ustva.calculate(
 			lines,
@@ -1006,9 +1015,43 @@ def _calculated(
 			tolerance=bridge.to_amount(settings.tolerance),
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
+			receipts=payments_received(settings, mapping, period, ledger),
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
+
+
+def payments_received(
+	settings: Document, mapping: ustva.Mapping, period: ustva.Period, ledger: VatLedger
+) -> Receipts | None:
+	"""Bei Ist-Versteuerung the payments received in the period with the rows of their tables of taxes, and at its end
+	the Sales Invoices with tax not yet due and the balance of each account not yet due (steuerbote.invoices), with
+	the accounts whose postings are a case of the chart (defaults.IST_CASE_ACCOUNTS); None for a year taxed bei Soll,
+	which reads none.
+
+	The tax of an invoice stays on „Umsatzsteuer nicht fällig“ until its payment (DATEV Dok.-Nr. 1080673), so the
+	accounts not yet due are those whose tax the mapping moves to a due account (receipts.transfer_pairs). A
+	cancelled payment takes its period and the day that period was first filed from the ledger
+	(VatLedger.period_of)."""
+	if settings.taxation_for(period.year) is not ustva.Taxation.IST:
+		return None
+	company = settings.company
+	not_due = sorted({pair.not_due for pair in transfer_pairs(mapping)})
+	read = invoices.load_receipts(
+		company,
+		period.start,
+		period.end,
+		not_due,
+		settings.taxation_for,
+		ledger.period_of,
+		prior_filings.books_start(company),
+	)
+	return replace(
+		read,
+		open_invoices=invoices.open_sales_invoices(company, period.end, not_due),
+		not_due_balances=invoices.not_due_balances(company, period.end, not_due),
+		case_accounts=IST_CASE_ACCOUNTS.get(mapping.chart, {}),
+	)
 
 
 def released(
@@ -1078,7 +1121,9 @@ def _earlier_period(
 		return plausibility.EarlierPeriod(period, None, plausibility.Code.NO_CATALOGUE)
 	except ustva.MappingError:
 		return plausibility.EarlierPeriod(period, None, plausibility.Code.MAPPING_UNFIT)
-	result = _calculated(ledger.lines(period), mapping_of_the_year, period, settings)
+	if settings.taxation_for(period.year) is not mapping.taxation:
+		return plausibility.EarlierPeriod(period, None, plausibility.Code.MAPPING_UNFIT)
+	result = _calculated(ledger.lines(period), mapping_of_the_year, period, settings, ledger)
 	return plausibility.EarlierPeriod(
 		period, {number: value.reported for number, value in result.values.items()}
 	)
@@ -1108,7 +1153,9 @@ def _change_rows(
 		mapping_of_the_year = mapping.for_year(period.year)
 	except ustva.UnknownYearError, ustva.MappingError:
 		return []
-	now = _calculated(ledger.lines(period), mapping_of_the_year, period, settings)
+	if settings.taxation_for(period.year) is not mapping.taxation:
+		return []
+	now = _calculated(ledger.lines(period), mapping_of_the_year, period, settings, ledger)
 	found = changes(filed, {number: value.amount for number, value in now.values.items()})
 	currency = frappe.get_cached_value("Company", ledger.company, "default_currency")
 	return late.change_rows(period, found, SiteFigures(currency).money)
@@ -1171,6 +1218,7 @@ def build_hints(
 		derived=result.derived,
 		findings=result.findings,
 		unmapped=result.unmapped,
+		ist_cases=result.ist_cases,
 	)
 	vat_ids = period_vat_ids(doc.company, period, mapping)
 	return plausibility.merged(
