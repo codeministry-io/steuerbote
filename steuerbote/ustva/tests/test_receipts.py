@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from unittest import TestCase
@@ -456,3 +457,204 @@ class OpenItemsTest(TestCase):
 		result = calculate([], MAPPING, receipts=receipts, tolerance=d("0.05"))
 		self.assertFalse(next(check for check in result.checks if check.label == self.LABEL).passed)
 		self.assertFalse(result.ready)
+
+
+CASES = Mapping(
+	"SKR03",
+	(
+		*MAPPING.rules,
+		AccountRule("8290", "35", Side.CREDIT, tax_rate=d("10.7")),
+		AccountRule("8120", "43", Side.CREDIT),
+		AccountRule("8125", "43", Side.CREDIT),
+	),
+	MAPPING.checks,
+	taxation=Taxation.IST,
+)
+
+
+def case_receipt(**facts) -> Receipt:
+	"""A full payment of RE-1 by a customer, with the facts of a case."""
+	return replace(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}), party="Kunde A", **facts)
+
+
+def advance(payment: str = "PE-2", amount: str = "500.00") -> Receipt:
+	"""A payment of a customer that names no invoice."""
+	return Receipt(
+		payment=f"Payment Entry:{payment}",
+		posting_date=DAY,
+		invoice="",
+		allocated=d("0.00"),
+		invoice_tax={},
+		transferred_before={},
+		settles=False,
+		party="Kunde A",
+		unallocated=d(amount),
+	)
+
+
+def cases_of(receipts: tuple[Receipt, ...] = (), lines=(), **given) -> list[tuple]:
+	"""The cases bei Ist calculate() names: number, voucher, party, facts and amount."""
+	result = calculate(list(lines), CASES, receipts=Receipts(receipts, **given))
+	return [(case.case.value, case.voucher, case.party, case.facts, case.amount) for case in result.ist_cases]
+
+
+def posting(account: str, voucher: str | None, amount: str = "100.00") -> LedgerLine:
+	return LedgerLine(account, d("0"), d(amount), voucher)
+
+
+class IstCaseTest(TestCase):
+	"""Bei Ist every case of the closed list whose treatment no Steuerberatung has settled with a source is named with
+	its number and voucher, and holds the return; none is computed silently."""
+
+	def test_a_full_payment_of_an_invoice_in_euro_is_no_case(self):
+		self.assertEqual(cases_of((receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),)), [])
+
+	def test_1_a_payment_that_names_no_invoice(self):
+		self.assertEqual(cases_of((advance(),)), [(1, "Payment Entry:PE-2", "Kunde A", (), d("500.00"))])
+
+	def test_1_a_payment_with_an_amount_not_allocated_is_named_once(self):
+		second = replace(case_receipt(unallocated=d("10.00")), invoice="RE-2")
+		self.assertEqual(
+			cases_of((case_receipt(unallocated=d("10.00")), second)),
+			[(1, "Payment Entry:PE-1", "Kunde A", (), d("10.00"))],
+		)
+
+	def test_2_a_payment_or_invoice_in_a_foreign_currency(self):
+		self.assertEqual(
+			cases_of((case_receipt(currency="USD"),)), [(2, "Payment Entry:PE-1", "Kunde A", ("USD",), None)]
+		)
+
+	def test_3_a_turnover_at_another_rate(self):
+		self.assertEqual(
+			cases_of(lines=[posting("8290", "Sales Invoice:RE-5")]),
+			[(3, "Sales Invoice:RE-5", "", ("8290",), None)],
+		)
+
+	def test_4_a_posting_on_an_account_without_a_pair(self):
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual(
+			cases_of(
+				lines=[posting("1762", "Sales Invoice:RE-6", "19.00")],
+				case_accounts={"1762": Case.ACCOUNT_WITHOUT_PAIR},
+			),
+			[(4, "Sales Invoice:RE-6", "", ("1762",), None)],
+		)
+
+	def test_5_a_turnover_without_a_due_tax_account(self):
+		self.assertEqual(
+			cases_of(lines=[posting("8120", "Sales Invoice:RE-7")]),
+			[(5, "Sales Invoice:RE-7", "", ("8120",), None)],
+		)
+
+	def test_6_a_payment_of_an_invoice_of_a_year_under_soll(self):
+		self.assertEqual(
+			cases_of((case_receipt(invoice_taxation=Taxation.SOLL),)),
+			[(6, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)],
+		)
+
+	def test_7_a_payment_of_an_invoice_before_the_start_or_an_opening_invoice(self):
+		self.assertEqual(
+			cases_of((case_receipt(invoice_before_start=True),)),
+			[(7, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)],
+		)
+
+	def test_8_a_posting_on_the_clearing_account(self):
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual(
+			cases_of(
+				lines=[posting("1390", "Journal Entry:JV-1")], case_accounts={"1390": Case.CLEARING_ACCOUNT}
+			),
+			[(8, "Journal Entry:JV-1", "", ("1390",), None)],
+		)
+
+	def test_9_a_deduction_in_the_payment(self):
+		self.assertEqual(
+			cases_of((case_receipt(deductions=d("23.80")),)),
+			[(9, "Payment Entry:PE-1", "Kunde A", (), d("23.80"))],
+		)
+
+	def test_9_a_posting_on_an_account_of_cash_discounts(self):
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual(
+			cases_of(lines=[posting("8736", "Journal Entry:JV-2")], case_accounts={"8736": Case.DISCOUNT}),
+			[(9, "Journal Entry:JV-2", "", ("8736",), None)],
+		)
+
+	def test_10_a_posting_on_an_account_of_bad_debts(self):
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual(
+			cases_of(lines=[posting("2400", "Journal Entry:JV-3")], case_accounts={"2400": Case.BAD_DEBT}),
+			[(10, "Journal Entry:JV-3", "", ("2400",), None)],
+		)
+
+	def test_11_an_amount_allocated_above_the_rest_of_the_invoice(self):
+		self.assertEqual(
+			cases_of((case_receipt(outstanding=d("1000.00")),)),
+			[(11, "Payment Entry:PE-1", "Kunde A", ("RE-1",), d("190.00"))],
+		)
+
+	def test_11_an_amount_allocated_up_to_the_rest_is_no_case(self):
+		self.assertEqual(cases_of((case_receipt(outstanding=d("1190.00")),)), [])
+
+	def test_12_a_refund_to_a_customer(self):
+		self.assertEqual(
+			cases_of((case_receipt(to_customer=True, invoice_is_return=True),)),
+			[(12, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)],
+		)
+
+	def test_12_a_credit_note_on_an_invoice_already_paid(self):
+		from steuerbote.ustva.receipts import CreditNote
+
+		paid = CreditNote("Sales Invoice:RE-1-R", "RE-1", "Kunde A", d("1190.00"))
+		unpaid = CreditNote("Sales Invoice:RE-2-R", "RE-2", "Kunde B", d("0.00"))
+		self.assertEqual(
+			cases_of(credit_notes=(paid, unpaid)), [(12, "Sales Invoice:RE-1-R", "Kunde A", ("RE-1",), None)]
+		)
+
+	def test_a_voucher_is_named_once_per_case_with_all_its_accounts(self):
+		lines = [
+			posting("8125", "Sales Invoice:RE-8"),
+			posting("8120", "Sales Invoice:RE-8"),
+			posting("8120", None),
+		]
+		self.assertEqual(
+			cases_of(lines=lines),
+			[(5, "Sales Invoice:RE-8", "", ("8120", "8125"), None), (5, None, "", ("8120",), None)],
+		)
+
+	def test_the_cases_come_in_the_order_of_their_numbers(self):
+		found = cases_of(
+			(case_receipt(outstanding=d("1000.00"), currency="USD"),),
+			lines=[posting("8120", "Sales Invoice:RE-7")],
+		)
+		self.assertEqual([case[0] for case in found], [2, 5, 11])
+
+	def test_a_case_holds_the_return(self):
+		result = calculate([], CASES, receipts=Receipts((advance(),)))
+		self.assertFalse(result.ready)
+		self.assertTrue(calculate([], CASES, receipts=Receipts()).ready)
+
+	def test_under_soll_there_are_no_cases(self):
+		soll = Mapping("SKR03", (AccountRule("8120", "43", Side.CREDIT),))
+		self.assertEqual(calculate([posting("8120", "Sales Invoice:RE-7")], soll).ist_cases, ())
+
+	def test_a_payment_that_names_no_invoice_and_a_refund_are_no_rows_of_the_payments(self):
+		refund = case_receipt(to_customer=True, invoice_is_return=True)
+		_checks, rows = check_receipts(Receipts((advance(), refund)), CASES)
+		self.assertEqual(rows, ())
+
+	def test_the_facts_of_a_case_take_decimals_only(self):
+		from steuerbote.ustva.receipts import CreditNote
+
+		with self.assertRaises(TypeError):
+			case_receipt(unallocated=10.0)
+		with self.assertRaises(TypeError):
+			case_receipt(deductions=10.0)
+		with self.assertRaises(TypeError):
+			case_receipt(outstanding=10.0)
+		with self.assertRaises(TypeError):
+			CreditNote("Sales Invoice:RE-1-R", "RE-1", "Kunde A", 10.0)
