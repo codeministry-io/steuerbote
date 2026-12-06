@@ -271,3 +271,14 @@ class PairsOfOtherChecksTest(TestCase):
 			taxation=Taxation.IST,
 		)
 		self.assertEqual([pair.not_due for pair in transfer_pairs(mapping)], ["1766", "1761"])
+
+
+class DeductRowTest(TestCase):
+	def test_a_deduct_row_that_misses_the_move_is_a_deviation_too(self):
+		"""The Add row moves the right tax to the due account, but the Deduct row takes less from the account not yet due."""
+		lines = (pair("PE-1", "RE-1", "180.00")[0], pair("PE-1", "RE-1", "190.00")[1])
+		checks, _rows = checked((receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
+			[("Payment Entry:PE-1", d("190.00"), d("180.00"))],
+		)
