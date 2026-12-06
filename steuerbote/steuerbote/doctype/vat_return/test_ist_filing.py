@@ -1,9 +1,9 @@
 """A VAT Return of a month bei Ist-Versteuerung (a year made Ist by helpers.ist_year) goes the way of one under Soll,
 because the form USt 1 A asks nothing about the taxation (catalogue in steuerbote/ustva/kennzahlen.py): the file for
 the import into Mein ELSTER follows the schema of its year, Prüfen, Testsenden and Senden go through ERiC (Datenart
-UStVA) with FakeEric of steuerbote/tests/transmitting.py, a corrected return carries Kz 10, and the print format
-Umsatzsteuer-Voranmeldung shows the Kennzahlen of the return. The company, its customer and every amount are
-invented."""
+UStVA) with FakeEric of steuerbote/tests/transmitting.py, Prüfen with ERiC gives the preview of the return, a corrected
+return carries Kz 10, and the print format Umsatzsteuer-Voranmeldung shows the Kennzahlen of the return. The company,
+its customer and every amount are invented."""
 
 from decimal import Decimal
 from pathlib import Path
@@ -15,7 +15,7 @@ from lxml import etree
 from steuerbote.elster.tests import eric_schema
 from steuerbote.steuerbote.doctype.vat_return.test_statutory_tax import PRINT_FORMAT, cells
 from steuerbote.tests import helpers
-from steuerbote.tests.transmitting import FakeEric, Transmitting
+from steuerbote.tests.transmitting import PROTOCOL, FakeEric, Transmitting
 from steuerbote.ustva import LATEST_YEAR
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
@@ -164,3 +164,20 @@ class TestIstFiling(Transmitting, IntegrationTestCase):
 		)
 		printed = cells(frappe.get_print("VAT Return", doc.name, print_format=PRINT_FORMAT, no_letterhead=1))
 		self.assertIn("13 | Steuerpflichtige Umsätze zum Steuersatz von 19 % | 81 | 500 | | 95,00 |", printed)
+
+	def test_pruefen_with_eric_gives_the_preview_of_the_return(self):
+		self.use_runtime()
+		self.paid(7)
+		doc = self.ready(7)
+		checked, _, _ = self.transmitted(doc, "validate", FakeEric())
+		self.assertEqual(
+			(checked.operation, checked.status, checked.outcome, checked.simulated),
+			("validate", "Erfolgreich", "valid", 0),
+		)
+		self.assertEqual(self.attachment(checked, "protocol_pdf").get_content(), PROTOCOL)
+		self.assertEqual(
+			kennzahlen(self.attachment(checked, "xml").get_content()),
+			{"Kz09": "12345", "Kz81": "500", "Kz83": "95.00"},
+		)
+		doc.reload()
+		self.assertEqual((doc.docstatus, doc.status), (0, "Bereit"))
