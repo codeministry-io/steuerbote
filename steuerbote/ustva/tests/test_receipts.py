@@ -1,0 +1,229 @@
+from datetime import date
+from decimal import Decimal
+from unittest import TestCase
+
+from steuerbote.ustva.mapping import AccountRule, Mapping, Side, Taxation, TaxCheck
+from steuerbote.ustva.receipts import (
+	Receipt,
+	ReceiptCheck,
+	Receipts,
+	Transfer,
+	TransferLine,
+	check_receipts,
+	transfer_pairs,
+)
+
+
+def d(value: str) -> Decimal:
+	return Decimal(value)
+
+
+MAPPING = Mapping(
+	"SKR03",
+	(
+		AccountRule("8400", "81", Side.CREDIT),
+		AccountRule("8300", "86", Side.CREDIT),
+		AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+		AccountRule("1771", "86", Side.CREDIT, base_from_tax=True),
+	),
+	(
+		TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",)),
+		TaxCheck("Umsatzsteuer 7 %", ("8300",), ("1761",)),
+	),
+	taxation=Taxation.IST,
+)
+DAY = date(2027, 1, 8)
+
+
+def receipt(
+	payment: str,
+	invoice: str,
+	allocated: str,
+	tax: dict[str, str],
+	before: dict[str, str] | None = None,
+	settles: bool = True,
+) -> Receipt:
+	return Receipt(
+		payment=f"Payment Entry:{payment}",
+		posting_date=DAY,
+		invoice=invoice,
+		allocated=d(allocated),
+		invoice_tax={account: d(amount) for account, amount in tax.items()},
+		transferred_before={account: d(amount) for account, amount in (before or {}).items()},
+		settles=settles,
+	)
+
+
+def pair(
+	payment: str, invoice: str, amount: str, not_due: str = "1766", due: str = "1776"
+) -> tuple[TransferLine, ...]:
+	"""The move of the tax of one invoice and rate in the table of taxes of a Payment Entry: Deduct on the account not
+	yet due, Add on the due one, with the name of the invoice in the description."""
+	return (
+		TransferLine(
+			f"Payment Entry:{payment}", not_due, "Actual", False, "Deduct", d(amount), f"Umbuchung {invoice}"
+		),
+		TransferLine(
+			f"Payment Entry:{payment}", due, "Actual", False, "Add", d(amount), f"Umbuchung {invoice}"
+		),
+	)
+
+
+def checked(receipts: tuple[Receipt, ...], transfers: tuple[TransferLine, ...]):
+	return check_receipts(Receipts(receipts, transfers), MAPPING)
+
+
+class TransferPairsTest(TestCase):
+	def test_pairs_the_account_not_yet_due_with_the_due_one_and_the_rate(self):
+		pairs = transfer_pairs(MAPPING)
+		self.assertEqual(
+			[(p.not_due, p.due, p.rate, p.kennzahl) for p in pairs],
+			[
+				("1766", ("1776",), d("19"), "81"),
+				("1761", ("1771",), d("7"), "86"),
+			],
+		)
+
+	def test_a_soll_mapping_has_none(self):
+		soll = Mapping(
+			"SKR03",
+			(AccountRule("8400", "81", Side.CREDIT),),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",)),),
+		)
+		self.assertEqual(transfer_pairs(soll), ())
+
+
+class TransferCheckTest(TestCase):
+	"""Je Zahlung, Rechnung und Satz the move of the tax is checked on the cent, without tolerance and without rounding
+	(DATEV Dok.-Nr. 1080673, § 13 Absatz 1 Nummer 1 Buchstabe b UStG)."""
+
+	def test_a_full_payment_moves_the_whole_tax(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "190.00")
+		)
+		self.assertEqual([check.label for check in checks], ["Umbuchung 19 %", "Umbuchung 7 %"])
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(checks[0].computed_tax, d("190.00"))
+		self.assertEqual(checks[0].booked_tax, d("190.00"))
+		self.assertEqual(checks[0].tolerance, d("0"))
+		self.assertEqual(checks[0].base_accounts, ("1766",))
+		self.assertEqual(checks[0].tax_accounts, ("1776",))
+		self.assertEqual(
+			rows,
+			(
+				ReceiptCheck(
+					"Payment Entry:PE-1",
+					"RE-1",
+					(Transfer(d("19"), "1766", d("190.00"), d("190.00")),),
+					derived_base=d("1000.00"),
+					received_base=d("1000.00"),
+				),
+			),
+		)
+		self.assertEqual(rows[0].difference, d("0.00"))
+
+	def test_a_part_payment_moves_the_tax_share_of_its_amount(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "595.00", {"1766": "190.00"}, settles=False),),
+			pair("PE-1", "RE-1", "95.00"),
+		)
+		self.assertTrue(checks[0].passed)
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("95.00"), d("95.00")),))
+		self.assertEqual((rows[0].derived_base, rows[0].received_base), (d("500.00"), d("500.00")))
+
+	def test_the_payment_that_settles_moves_the_rest_so_the_moves_add_up_to_the_tax(self):
+		"""999.99 plus 190.00 tax: 595.00 move 95.00, the rest of 594.99 moves the other 95.00, not its share of 94.998."""
+		first = receipt("PE-1", "RE-1", "595.00", {"1766": "190.00"}, settles=False)
+		rest = receipt("PE-2", "RE-1", "594.99", {"1766": "190.00"}, {"1766": "95.00"})
+		checks, rows = checked(
+			(first, rest), (*pair("PE-1", "RE-1", "95.00"), *pair("PE-2", "RE-1", "95.00"))
+		)
+		self.assertTrue(checks[0].passed)
+		self.assertEqual(rows[1].transfers, (Transfer(d("19"), "1766", d("95.00"), d("95.00")),))
+		self.assertEqual((rows[1].derived_base, rows[1].received_base), (d("500.00"), d("499.99")))
+		self.assertEqual(rows[1].difference, d("0.01"))
+
+	def test_a_move_a_cent_off_is_a_deviation_naming_the_payment(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "189.99")
+		)
+		self.assertFalse(checks[0].passed)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
+			[("Payment Entry:PE-1", d("190.00"), d("189.99"))],
+		)
+		self.assertEqual(rows[0].transfers[0].difference, d("-0.01"))
+
+	def test_a_missing_move_is_a_deviation(self):
+		checks, rows = checked((receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), ())
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
+			[("Payment Entry:PE-1", d("190.00"), d("0.00"))],
+		)
+		self.assertEqual((rows[0].derived_base, rows[0].received_base), (d("0.00"), d("1190.00")))
+
+	def test_the_two_rows_of_a_move_must_agree(self):
+		lines = (pair("PE-1", "RE-1", "190.00")[0], pair("PE-1", "RE-1", "180.00")[1])
+		checks, _rows = checked((receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
+			[("Payment Entry:PE-1", d("190.00"), d("180.00"))],
+		)
+
+	def test_one_payment_on_two_invoices_finds_each_move_by_the_name_in_its_description(self):
+		receipts = (
+			receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),
+			receipt("PE-1", "RE-2", "107.00", {"1761": "7.00"}),
+		)
+		transfers = (*pair("PE-1", "RE-1", "190.00"), *pair("PE-1", "RE-2", "7.00", "1761", "1771"))
+		checks, rows = checked(receipts, transfers)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(
+			[(row.invoice, row.transfers[0].booked) for row in rows],
+			[("RE-1", d("190.00")), ("RE-2", d("7.00"))],
+		)
+		self.assertEqual(checks[1].computed_tax, d("7.00"))
+
+	def test_a_name_is_matched_as_a_whole_word_only(self):
+		"""RE-1 is not RE-1-1: a move whose description names another invoice moves nothing for RE-1."""
+		lines = tuple(
+			TransferLine(
+				line.payment,
+				line.account,
+				line.charge_type,
+				False,
+				line.add_deduct,
+				line.amount,
+				"Umbuchung RE-1-1",
+			)
+			for line in pair("PE-1", "RE-1", "190.00")
+		)
+		checks, _rows = checked((receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), lines)
+		self.assertEqual([dev.booked_tax for dev in checks[0].deviations], [d("0.00")])
+
+	def test_the_check_has_no_tolerance_whatever_the_tolerance_per_voucher(self):
+		checks, _rows = checked(
+			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "190.01")
+		)
+		self.assertEqual(checks[0].tolerance, d("0"))
+		self.assertEqual(len(checks[0].deviations), 1)
+
+	def test_without_receipts_every_check_passes_empty(self):
+		checks, rows = checked((), ())
+		self.assertEqual(rows, ())
+		self.assertEqual(
+			[(check.computed_tax, check.booked_tax, check.postings) for check in checks],
+			[(d("0.00"), d("0.00"), 0)] * 2,
+		)
+
+
+class ValuesTest(TestCase):
+	def test_a_receipt_takes_decimals_only(self):
+		with self.assertRaises(TypeError):
+			Receipt("Payment Entry:PE-1", DAY, "RE-1", 1190.0, {"1766": d("190.00")}, {}, True)  # type: ignore[arg-type]
+		with self.assertRaises(TypeError):
+			TransferLine("Payment Entry:PE-1", "1766", "Actual", False, "Deduct", 190.0, "RE-1")  # type: ignore[arg-type]
+
+	def test_a_transfer_line_adds_or_deducts(self):
+		with self.assertRaisesRegex(ValueError, "Add or Deduct"):
+			TransferLine("Payment Entry:PE-1", "1766", "Actual", False, "Plus", d("190.00"), "RE-1")
