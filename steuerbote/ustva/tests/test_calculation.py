@@ -1745,3 +1745,12 @@ class IstInvoiceCheckTest(TestCase):
 		self.assertEqual(
 			(check.computed_tax, check.booked_tax, check.postings), (d("190.00"), d("190.00"), 1)
 		)
+
+	def test_a_journal_entry_that_moves_the_tax_stays_a_voucher_of_the_check(self):
+		check, _result = self.check(
+			[*invoice("SINV-1", "1000.00", "190.00"), *payment("Journal Entry:JV-1", "595.00", "95.00")]
+		)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("Journal Entry:JV-1", d("0.00"), d("-95.00"))],
+		)
