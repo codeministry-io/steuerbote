@@ -35,6 +35,29 @@ account not yet due, and an open one moved beyond its tax, is a Deviation naming
 explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
 gegen offene Posten“ and the same for 7 %.
 
+Some cases need a treatment that no source read for this module settles. Until a Steuerberatung names it with its
+source, each of them is named with its number, its voucher and its facts (find_cases), and holds the return, so that
+none is computed silently. The list is closed:
+
+1. a payment before the invoice: a Payment Entry of a customer that names no invoice or leaves an amount not allocated;
+2. a payment or an invoice in a currency other than the company's;
+3. a turnover at a rate other than 19 and 7 %, Kz 35 and 36 (USt 1 A 2026 line 16);
+4. a posting on an account of output tax that no move pairs with a due account: SKR03 1760, 1762 and 1764, SKR04 3810,
+   3812 and 3814 (given by the caller with their case, ``Receipts.case_accounts``);
+5. a turnover in Kz 87, 76, 77, 43, 48, 60 or 45 (USt 1 A 2026 lines 15, 17, 18, 22, 23, 34 and 36), which no account
+   of output tax not yet due carries;
+6. a payment of an invoice of a year under Soll;
+7. a payment of an invoice dated before „Bücher in ERPNext ab“ or of an opening invoice;
+8. a posting on the clearing account of the change to the Ist-Versteuerung, SKR03 1390, SKR04 1490;
+9. a cash discount or another reduction of the revenue: a deduction in the Payment Entry or a posting on such an
+   account;
+10. a bad debt: a posting on an account of bad debts;
+11. an overpayment: an amount allocated above the rest of the invoice;
+12. a credit note on an invoice already paid, or a refund to a customer.
+
+The tax falls due with the consideration received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG); what is received in
+these cases, and in which period, is the open question.
+
 This module is pure Python and never imports Frappe.
 """
 
@@ -43,10 +66,11 @@ from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import IntEnum
 from types import MappingProxyType
 
 from steuerbote.ustva.calculation import CheckResult, Deviation, require_cents
-from steuerbote.ustva.mapping import Mapping
+from steuerbote.ustva.mapping import Mapping, Taxation
 from steuerbote.ustva.rounding import (
 	CENT,
 	ZERO,
@@ -59,6 +83,35 @@ from steuerbote.ustva.rounding import (
 ACTUAL = "Actual"
 ADD = "Add"
 DEDUCT = "Deduct"
+
+
+class Case(IntEnum):
+	"""A case bei Ist that holds the return until its treatment is settled with a source, by its number (see the
+	module)."""
+
+	ADVANCE = 1
+	FOREIGN_CURRENCY = 2
+	OTHER_RATE = 3
+	ACCOUNT_WITHOUT_PAIR = 4
+	TURNOVER_WITHOUT_DUE_TAX = 5
+	INVOICE_UNDER_SOLL = 6
+	INVOICE_BEFORE_START = 7
+	CLEARING_ACCOUNT = 8
+	DISCOUNT = 9
+	BAD_DEBT = 10
+	OVERPAYMENT = 11
+	CREDIT_AFTER_PAYMENT = 12
+
+
+# The Kennzahlen whose accounts make a case of every posting: other rates (Kz 35, 36) and the turnover without output
+# tax not yet due (USt 1 A 2026 lines 15 to 18, 22, 23, 34 and 36).
+CASE_KENNZAHLEN: ReadOnlyMapping[str, Case] = MappingProxyType(
+	{
+		"35": Case.OTHER_RATE,
+		"36": Case.OTHER_RATE,
+		**dict.fromkeys(("87", "76", "77", "43", "48", "60", "45"), Case.TURNOVER_WITHOUT_DUE_TAX),
+	}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +141,13 @@ class TransferLine:
 class Receipt:
 	"""A payment received on one invoice: the amount allocated to it in company currency, the tax of the invoice per
 	account not yet due after its credit notes, the tax moved by earlier payments per such account, and whether this
-	payment settles the invoice."""
+	payment settles the invoice. A payment that names no invoice has an empty ``invoice``.
+
+	The facts of the cases (see the module): the customer, the currency of the payment or the invoice when it is not
+	the company's, the amount of the payment not allocated, the deductions of the payment, the rest of the invoice
+	before this payment where known, the taxation of the year of the invoice, whether the invoice is dated before the
+	start of the books or is an opening invoice, whether the payment goes to the customer and whether the invoice it
+	names is a credit note."""
 
 	payment: str
 	posting_date: date
@@ -97,11 +156,54 @@ class Receipt:
 	invoice_tax: ReadOnlyMapping[str, Decimal]
 	transferred_before: ReadOnlyMapping[str, Decimal]
 	settles: bool
+	party: str = ""
+	currency: str = ""
+	unallocated: Decimal = ZERO
+	deductions: Decimal = ZERO
+	outstanding: Decimal | None = None
+	invoice_taxation: Taxation = Taxation.IST
+	invoice_before_start: bool = False
+	to_customer: bool = False
+	invoice_is_return: bool = False
 
 	def __post_init__(self) -> None:
 		require_cents(self.allocated)
+		require_cents(self.unallocated)
+		require_cents(self.deductions)
+		if self.outstanding is not None:
+			require_cents(self.outstanding)
 		for name in ("invoice_tax", "transferred_before"):
 			object.__setattr__(self, name, _amounts(getattr(self, name)))
+
+	@property
+	def received(self) -> bool:
+		"""Whether the payment is received on an invoice, rather than naming none or going to the customer."""
+		return bool(self.invoice) and not self.to_customer
+
+
+@dataclass(frozen=True, slots=True)
+class CreditNote:
+	"""A credit note of the period on an invoice, and the amount received on that invoice before it."""
+
+	credit_note: str
+	invoice: str
+	party: str
+	received_before: Decimal
+
+	def __post_init__(self) -> None:
+		require_cents(self.received_before)
+
+
+@dataclass(frozen=True, slots=True)
+class IstCase:
+	"""A case bei Ist (see the module): its voucher as the ledger keys it, None for lines without one, the party, and
+	the facts that show it, such as accounts, a currency or an invoice, with the amount where one tells it."""
+
+	case: Case
+	voucher: str | None
+	party: str = ""
+	facts: tuple[str, ...] = ()
+	amount: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,12 +234,16 @@ class Receipts:
 	transfers: tuple[TransferLine, ...] = ()
 	open_invoices: tuple[OpenInvoice, ...] = ()
 	not_due_balances: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
+	credit_notes: tuple[CreditNote, ...] = ()
+	case_accounts: ReadOnlyMapping[str, Case] = field(default_factory=dict)
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "receipts", tuple(self.receipts))
 		object.__setattr__(self, "transfers", tuple(self.transfers))
 		object.__setattr__(self, "open_invoices", tuple(self.open_invoices))
 		object.__setattr__(self, "not_due_balances", _amounts(self.not_due_balances))
+		object.__setattr__(self, "credit_notes", tuple(self.credit_notes))
+		object.__setattr__(self, "case_accounts", MappingProxyType(dict(self.case_accounts)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +316,8 @@ def check_receipts(
 		pair.rate: [] for pair in pairs
 	}
 	for receipt in receipts.receipts:
+		if not receipt.received:
+			continue
 		own = lines.get((receipt.payment, receipt.invoice), [])
 		transfers: list[Transfer] = []
 		for pair in pairs:
@@ -235,6 +343,65 @@ def check_receipts(
 		)
 	moves = tuple(_check(rate, entries, pairs) for rate, entries in found.items())
 	return moves + tuple(_open_items(rate, receipts, pairs) for rate in found), tuple(rows)
+
+
+def find_cases(
+	receipts: Receipts, mapping: Mapping, postings: ReadOnlyMapping[str, Iterable[str | None]]
+) -> tuple[IstCase, ...]:
+	"""The cases of the period in the order of their numbers, each voucher once per case, see the module.
+
+	``postings`` names per account the vouchers that post on it in the period, None for lines without a voucher.
+	"""
+	found: dict[tuple[Case, str | None], IstCase] = {}
+
+	def name(
+		case: Case, voucher: str | None, party: str = "", facts=(), amount: Decimal | None = None
+	) -> None:
+		known = found.get((case, voucher))
+		facts = tuple(facts)
+		if known is not None:
+			facts = tuple(sorted({*known.facts, *facts}))
+		found[(case, voucher)] = IstCase(case, voucher, party, facts, amount)
+
+	for receipt in receipts.receipts:
+		_receipt_cases(receipt, name)
+	for note in receipts.credit_notes:
+		if note.received_before:
+			name(Case.CREDIT_AFTER_PAYMENT, note.credit_note, note.party, (note.invoice,))
+	for account, vouchers in postings.items():
+		case = receipts.case_accounts.get(account) or _kennzahl_case(mapping, account)
+		if case is not None:
+			for voucher in vouchers:
+				name(case, voucher, facts=(account,))
+	return tuple(sorted(found.values(), key=lambda case: case.case))
+
+
+def _receipt_cases(receipt: Receipt, name) -> None:
+	payment, party = receipt.payment, receipt.party
+	if receipt.unallocated:
+		name(Case.ADVANCE, payment, party, amount=receipt.unallocated)
+	if receipt.currency:
+		name(Case.FOREIGN_CURRENCY, payment, party, (receipt.currency,))
+	if receipt.deductions:
+		name(Case.DISCOUNT, payment, party, amount=receipt.deductions)
+	if not receipt.invoice:
+		return
+	invoice = (receipt.invoice,)
+	if receipt.to_customer and receipt.invoice_is_return:
+		name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
+	if receipt.invoice_taxation is Taxation.SOLL:
+		name(Case.INVOICE_UNDER_SOLL, payment, party, invoice)
+	if receipt.invoice_before_start:
+		name(Case.INVOICE_BEFORE_START, payment, party, invoice)
+	if receipt.outstanding is not None and receipt.allocated > receipt.outstanding:
+		name(Case.OVERPAYMENT, payment, party, invoice, to_cents(receipt.allocated - receipt.outstanding))
+
+
+def _kennzahl_case(mapping: Mapping, account: str) -> Case | None:
+	rule = mapping.rule_for(account)
+	if rule is None:
+		return None
+	return CASE_KENNZAHLEN.get(rule.kennzahl) or CASE_KENNZAHLEN.get(rule.also_kennzahl or "")
 
 
 def _open_items(rate: Decimal, receipts: Receipts, pairs: tuple[TransferPair, ...]) -> CheckResult:

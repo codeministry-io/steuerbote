@@ -127,7 +127,7 @@ from steuerbote.ustva.rounding import (
 )
 
 if TYPE_CHECKING:
-	from steuerbote.ustva.receipts import ReceiptCheck, Receipts, TransferPair
+	from steuerbote.ustva.receipts import IstCase, ReceiptCheck, Receipts, TransferPair
 
 # Vouchers are keyed "<voucher type>:<name>", as the caller reads the ledger; bei Ist a payment received moves the tax.
 PAYMENT_ENTRY = "Payment Entry:"
@@ -307,7 +307,9 @@ class UstvaResult:
 
 	``unmapped`` names the accounts watched at the blocking level that have a balance, ``hinted`` the
 	debits and credits of those watched at the hint level that have one, both by account number. ``findings`` names
-	the vouchers of sections C and D a person should look at, see the module.
+	the vouchers of sections C and D a person should look at, see the module. Bei Ist ``receipts`` are the moves of the
+	tax per payment and invoice, and ``ist_cases`` the cases that hold the return until their treatment is settled with
+	a source (receipts.find_cases).
 	"""
 
 	values: ReadOnlyMapping[str, KennzahlValue]
@@ -320,6 +322,7 @@ class UstvaResult:
 	hinted: tuple[AccountBalance, ...] = ()
 	findings: tuple[Finding, ...] = ()
 	receipts: tuple[ReceiptCheck, ...] = ()
+	ist_cases: tuple[IstCase, ...] = ()
 
 	@property
 	def remaining_tax(self) -> Decimal:
@@ -350,8 +353,9 @@ class UstvaResult:
 
 	@property
 	def ready(self) -> bool:
-		"""Every Verprobung passes and no account watched at the blocking level has a balance."""
-		return not self.unmapped and all(check.passed for check in self.checks)
+		"""Every Verprobung passes, no account watched at the blocking level has a balance and no case bei Ist is
+		open."""
+		return not self.unmapped and not self.ist_cases and all(check.passed for check in self.checks)
 
 	def reported(self, kennzahl: str) -> Decimal:
 		value = self.values.get(kennzahl)
@@ -390,8 +394,8 @@ def calculate(
 	ledger books, and a Kennzahl without a booked or given tax takes the tax of its base.
 
 	``receipts`` are the payments received of the period with the rows of their tables of taxes. Bei Ist they are
-	needed, and their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts); under Soll
-	there are none to give.
+	needed, their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts), and the cases
+	that wait for a source are named (receipts.find_cases); under Soll there are none to give.
 	"""
 	if mapping.taxation is Taxation.IST and receipts is None:
 		raise ValueError("bei Ist calculate needs the payments received of the period")
@@ -434,13 +438,15 @@ def calculate(
 
 	receipt_checks: tuple[CheckResult, ...] = ()
 	receipt_rows: tuple[ReceiptCheck, ...] = ()
+	ist_cases: tuple[IstCase, ...] = ()
 	moving: frozenset[str] = frozenset()
 	if receipts is not None:
 		# receipts.py builds on the results of this module, so it is imported where it is needed.
-		from steuerbote.ustva.receipts import check_receipts, transfer_pairs
+		from steuerbote.ustva.receipts import check_receipts, find_cases, transfer_pairs
 
 		receipt_checks, receipt_rows = check_receipts(receipts, mapping)
 		moving = _moving_payments(ledger, transfer_pairs(mapping))
+		ist_cases = find_cases(receipts, mapping, ledger.postings())
 	checks = tuple(
 		_check(check, mapping, ledger, tolerance, derived.get(check.label, ()), moving)
 		for check in mapping.checks
@@ -461,6 +467,7 @@ def calculate(
 		),
 		findings=() if vouchers is None else _findings(ledger, mapping, derived, vouchers),
 		receipts=receipt_rows,
+		ist_cases=ist_cases,
 	)
 
 
@@ -538,6 +545,13 @@ class _Ledger:
 
 	def first_line(self, voucher: str | None) -> int:
 		return self._first_line[voucher]
+
+	def postings(self) -> dict[str, tuple[str | None, ...]]:
+		"""Per account the vouchers with an amount on it."""
+		return {
+			account: tuple(voucher for voucher, total in vouchers.items() if total.debit or total.credit)
+			for account, vouchers in self._by_account.items()
+		}
 
 
 def derive_bases(
