@@ -77,6 +77,12 @@ Trial bookings of the move in ERPNext 16 showed more cases outside the first sco
     until the payment; one whose revenue goes to Kz 41, 44, 49, 42 or 21 only is none, their time does not follow the
     payment (§ 18b Satz 1 to 3 UStG).
 
+The defaults bei Ist add one more (defaults.IST_CASE_ACCOUNTS):
+
+25. a posting on an account of the unentgeltliche Wertabgaben or the benefits in kind (§ 3 Absatz 1b and 9a UStG): their
+    tax falls due with the supply (§ 13 Absatz 1 Nummer 2 UStG), and no source read for these defaults says how it is
+    booked bei Ist, on the account not yet due or on the due one.
+
 The tax falls due with the consideration received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG); what is received in
 these cases, and in which period, is the open question.
 
@@ -136,6 +142,7 @@ class Case(IntEnum):
 	ROW_OUTSIDE_FORM = 22
 	ROUNDING_ADJUSTMENT = 23
 	INVOICE_WITHOUT_TAXES = 24
+	WITHDRAWAL = 25
 
 
 # The Kennzahlen whose accounts make a case of every posting: other rates (Kz 35, 36) and the turnover without output

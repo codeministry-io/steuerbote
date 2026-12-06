@@ -666,6 +666,7 @@ IST_CASE_NAMES: MappingProxyType[Case, str] = MappingProxyType(
 		Case.ROW_OUTSIDE_FORM: "Zeile außerhalb der Form",
 		Case.ROUNDING_ADJUSTMENT: "Rundungsausgleich der Rechnung",
 		Case.INVOICE_WITHOUT_TAXES: "Rechnung ohne Steuerzeilen",
+		Case.WITHDRAWAL: "unentgeltliche Wertabgabe",
 	}
 )
 IST_CASE_HOLDS = "Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
@@ -756,6 +757,12 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 			return (
 				f"Die Rechnung bucht auf Konto {facts} ohne Steuerzeilen, obwohl ihre Steuer bis zur Zahlung auf einem "
 				"nicht fälligen Konto steht."
+			)
+		case Case.WITHDRAWAL:
+			return (
+				f"{posts}, eine unentgeltliche Wertabgabe oder einen Sachbezug (§ 3 Abs. 1b und 9a UStG), deren Steuer "
+				"mit der Leistung entsteht (§ 13 Abs. 1 Nr. 2 UStG); wie sie bei Ist gebucht wird, auf dem nicht "
+				"fälligen oder dem fälligen Konto, nennt keine gelesene Quelle."
 			)
 	return f"{posts}."
 

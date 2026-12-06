@@ -40,7 +40,16 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import NamedTuple
 
-from steuerbote.ustva.mapping import AccountRule, Mapping, Side, TaxCheck, WatchedAccount, WatchLevel
+from steuerbote.ustva.mapping import (
+	AccountRule,
+	Mapping,
+	Side,
+	Taxation,
+	TaxCheck,
+	WatchedAccount,
+	WatchLevel,
+)
+from steuerbote.ustva.receipts import CASE_KENNZAHLEN, Case
 
 RATE_19 = Decimal("19")
 RATE_7 = Decimal("7")
@@ -1428,10 +1437,11 @@ _DELIBERATELY_WITHOUT_KENNZAHL = MappingProxyType(
 )
 
 
-def default_mapping(chart: str, year: int) -> Mapping:
-	"""The default mapping of a chart, validated against the form of the period's year."""
+def default_mapping(chart: str, year: int, taxation: Taxation = Taxation.SOLL) -> Mapping:
+	"""The default mapping of a chart for a taxation, validated against the form of the period's year."""
+	defaults = IST_DEFAULTS if Taxation(taxation) is Taxation.IST else DEFAULTS
 	try:
-		mapping = DEFAULTS[chart]
+		mapping = defaults[chart]
 	except KeyError:
 		raise KeyError(
 			f"no default mapping for chart {chart!r}; known charts: {', '.join(DEFAULTS)}"
@@ -1439,10 +1449,13 @@ def default_mapping(chart: str, year: int) -> Mapping:
 	return mapping.for_year(year)
 
 
-def defaults_version(chart: str) -> str:
-	"""The version of the defaults of a chart: the chart, the DATEV edition and the revision, such as SKR03 2026.1."""
+def defaults_version(chart: str, taxation: Taxation = Taxation.SOLL) -> str:
+	"""The version of the defaults of a chart: the chart, the DATEV edition and the revision, such as SKR03 2026.1, and
+	bei Ist the word Ist and the revision of those defaults, such as SKR03 Ist 2026.1."""
 	if chart not in DEFAULTS:
 		raise KeyError(f"no default mapping for chart {chart!r}; known charts: {', '.join(DEFAULTS)}")
+	if Taxation(taxation) is Taxation.IST:
+		return f"{chart} Ist {DATEV_EDITION}.{IST_REVISION}"
 	return f"{chart} {DATEV_EDITION}.{REVISION}"
 
 
@@ -1458,6 +1471,7 @@ _RATE_ROLES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
 )
 _KENNZAHL_OF_ROLE = {role: kennzahl for role, kennzahl, _side, _rate in _RULES}
 _ACCOUNTS_OF_CHART = {"SKR03": SKR03_ACCOUNTS, "SKR04": SKR04_ACCOUNTS}
+_RANGES_OF_CHART = {"SKR03": SKR03_RANGES, "SKR04": SKR04_RANGES}
 
 
 class RateAccount(NamedTuple):
@@ -1493,3 +1507,174 @@ def deliberately_without_kennzahl(chart: str) -> frozenset[str]:
 	by a rule or as a watched account.
 	"""
 	return _DELIBERATELY_WITHOUT_KENNZAHL.get(chart, frozenset())
+
+
+# Bei Ist-Versteuerung (§ 20 UStG) the tax of a supply falls due in the period in which the consideration is received
+# (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG). DATEV books it so: "Bei der Rechnungsausgangsbuchung (Umsatzerlös) wird die
+# Umsatzsteuer von steuerpflichtigen inländischen Umsätzen errechnet und automatisch auf Umsatzsteuer nicht fällig
+# gebucht. Bei der Zahlungseingangsbuchung (Geldfluss) erfolgt automatisch eine abgeleitete Umbuchung von „Umsatzsteuer
+# nicht fällig“ auf „Umsatzsteuer fällig“." (DATEV Dok.-Nr. 1080673, "Besondere Regeln und Vereinfachungen für die
+# Buchung der Ist-Versteuerung", 26 September 2026), from 1766 and 1761 to 1776 and 1771, in SKR04 from 3816 and 3811 to
+# 3806 and 3801 (DATEV Dok.-Nr. 1034841, "Umstellung von Soll-Versteuerung auf Ist-Versteuerung in den
+# DATEV-Rechnungswesen-Programmen", 4 June 2026). The numbers and names are those of the Standardkontenrahmen SKR 03 and
+# SKR 04 "Gültig für 2026" the module docstring cites: SKR 03 1760 "Umsatzsteuer nicht fällig", 1761 "Umsatzsteuer nicht
+# fällig 7 %", 1762 and 1764 "Umsatzsteuer nicht fällig aus im Inland steuerpflichtigen EU-Lieferungen" (7 and 19 %),
+# 1766 "Umsatzsteuer nicht fällig 19 %", 1771 "Umsatzsteuer 7 %", 1776 "Umsatzsteuer 19 %" and 1390 "Verrechnungskonto
+# Ist-Versteuerung"; SKR 04 3810, 3811, 3812, 3814, 3816, 3801, 3806 and 1490 of the same names.
+#
+# The defaults bei Ist are those of Soll, role for role, and change only what the time of the tax changes:
+#
+# - Kz 81 and 86 take their base from the due accounts 1776 and 1771 (3806, 3801), whose credit in the period is the
+#   tax moved there with the payments received (AccountRule.base_from_tax). The revenue accounts keep their rules and
+#   only check the invoices (calculation.py).
+# - The Verprobungen of the output tax at 19 and 7 % check the revenue accounts against the accounts not yet due,
+#   1766 and 1761 (3816, 3811), on which an invoice books its tax.
+# - What the books cannot move with a payment, or what no source read for these defaults settles bei Ist, is a case
+#   that holds the return until a Steuerberatung names its treatment with a source (receipts.py): every posting on an
+#   account of IST_CASE_ACCOUNTS names its case.
+#
+# The accounts not yet due of the domestically taxable EU deliveries, 1762 and 1764 (3812, 3814), have no due account
+# to move to in the DATEV documents read, and the unentgeltliche Wertabgaben and the benefits in kind (§ 3 Absatz 1b and
+# 9a UStG, whose tax falls due with the supply, § 13 Absatz 1 Nummer 2 UStG) have no booking bei Ist in them. Their
+# Verprobungen are therefore left out and their accounts are cases, rather than a check that would assume an answer.
+# The clearing account of the change to the Ist-Versteuerung serves "zur Erfassung von Vorgängen im Zusammenhang mit der
+# Umstellung von der Soll- auf die Ist-Versteuerung" (DATEV Dok.-Nr. 5360294, 1 June 2026) and is watched as a case.
+_IST_NOT_DUE: MappingProxyType[str, MappingProxyType[str, str]] = MappingProxyType(
+	{
+		"SKR03": MappingProxyType({"Umsatzsteuer 19 %": "1766", "Umsatzsteuer 7 %": "1761"}),
+		"SKR04": MappingProxyType({"Umsatzsteuer 19 %": "3816", "Umsatzsteuer 7 %": "3811"}),
+	}
+)
+_IST_LABELS = MappingProxyType(
+	{
+		"Umsatzsteuer 19 %": "Umsatzsteuer nicht fällig 19 %",
+		"Umsatzsteuer 7 %": "Umsatzsteuer nicht fällig 7 %",
+	}
+)
+_IST_FROM_TAX = (("output_tax_19", "81"), ("output_tax_7", "86"))
+_IST_WITHOUT_PAIR = MappingProxyType({"SKR03": ("1760", "1762", "1764"), "SKR04": ("3810", "3812", "3814")})
+_IST_CLEARING = MappingProxyType({"SKR03": "1390", "SKR04": "1490"})
+_IST_EU_DOMESTIC_CHECKS = (
+	"Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen 19 %",
+	"Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen 7 %",
+)
+_IST_WITHDRAWALS = tuple(
+	role
+	for role, _kennzahl, _side, _rate in _RULES
+	if role.startswith(
+		("benefit_in_kind_", "withdrawal_goods_", "private_use_", "free_service_", "free_gift_")
+	)
+)
+_IST_DISCOUNTS = tuple(
+	role
+	for role, _kennzahl, _side, _rate in _RULES
+	if role.startswith(("revenue_reduction_", "bonus_", "rebate_", "cash_discount_"))
+	and "acquisition" not in role
+)
+_IST_BAD_DEBTS = tuple(role for role, _kennzahl, _side, _rate in _RULES if role.startswith("bad_debt_"))
+_IST_ADVANCES = tuple(
+	role for role, _kennzahl, _side, _rate in _RULES if role.startswith("prepayment_received_")
+)
+_IST_EU_DOMESTIC = tuple(
+	role for label, bases, taxes in _CHECKS if label in _IST_EU_DOMESTIC_CHECKS for role in (*bases, *taxes)
+)
+_IST_DERIVED = MappingProxyType(
+	{_IST_LABELS.get(label, label): kennzahl for label, kennzahl in DERIVED.items()}
+)
+
+
+def _ist_mapping(chart: str, soll: Mapping) -> Mapping:
+	"""The defaults bei Ist of a chart from those of Soll, see above."""
+	accounts, ranges = _ACCOUNTS_OF_CHART[chart], _RANGES_OF_CHART[chart]
+
+	def numbers(roles: Iterable[str]) -> frozenset[str]:
+		return frozenset(
+			with_ranges((number for role in roles if (number := accounts[role]) is not None), ranges)
+		)
+
+	withdrawals = numbers(_IST_WITHDRAWALS)
+	not_due = _IST_NOT_DUE[chart]
+	checks = tuple(
+		TaxCheck(
+			_IST_LABELS.get(check.label, check.label),
+			tuple(account for account in check.base_accounts if account not in withdrawals),
+			(not_due[check.label],) if check.label in not_due else check.tax_accounts,
+			derived_base=_IST_DERIVED.get(_IST_LABELS.get(check.label, check.label)),
+			derived_base_eu=check.derived_base_eu,
+		)
+		for check in soll.checks
+		if check.label not in _IST_EU_DOMESTIC_CHECKS
+	)
+	due = numbers(role for role, _kennzahl in _IST_FROM_TAX)
+	eu_domestic_taxes = numbers(
+		role for label, _bases, taxes in _CHECKS if label in _IST_EU_DOMESTIC_CHECKS for role in taxes
+	)
+	return Mapping(
+		chart=chart,
+		taxation=Taxation.IST,
+		rules=(
+			*soll.rules,
+			*(
+				AccountRule(number, kennzahl, Side.CREDIT, base_from_tax=True)
+				for role, kennzahl in _IST_FROM_TAX
+				for number in sorted(numbers((role,)))
+			),
+		),
+		checks=checks,
+		watched=(
+			*(watched for watched in soll.watched if watched.account_number not in not_due.values()),
+			*(WatchedAccount(number) for number in sorted(eu_domestic_taxes - due)),
+			WatchedAccount(_IST_CLEARING[chart]),
+		),
+	)
+
+
+IST_SKR03 = _ist_mapping("SKR03", SKR03)
+IST_SKR04 = _ist_mapping("SKR04", SKR04)
+IST_DEFAULTS = MappingProxyType({"SKR03": IST_SKR03, "SKR04": IST_SKR04})
+# The revision of the defaults bei Ist within the DATEV edition, counted apart from REVISION: their version, such as
+# SKR03 Ist 2026.1, names exactly one content, and test_defaults.py pins it as it pins the versions of Soll.
+IST_REVISION = 1
+
+
+def _ist_cases(chart: str, mapping: Mapping) -> MappingProxyType[str, Case]:
+	"""The accounts of a chart whose postings are cases bei Ist, see above and receipts.py."""
+	accounts, ranges = _ACCOUNTS_OF_CHART[chart], _RANGES_OF_CHART[chart]
+
+	def numbers(roles: Iterable[str]) -> tuple[str, ...]:
+		return with_ranges((number for role in roles if (number := accounts[role]) is not None), ranges)
+
+	watched = {
+		account: Case.DISCOUNT if roles[0][0].startswith("cash_discount_") else Case.BAD_DEBT
+		for row_chart, account, roles in _RATE_ROLES
+		if row_chart == chart
+	}
+	cases: dict[str, Case] = {}
+	for found, case in (
+		(_IST_WITHOUT_PAIR[chart], Case.ACCOUNT_WITHOUT_PAIR),
+		(numbers(_IST_EU_DOMESTIC), Case.ACCOUNT_WITHOUT_PAIR),
+		(numbers(_IST_ADVANCES), Case.ADVANCE),
+		(numbers(_IST_DISCOUNTS), Case.DISCOUNT),
+		(numbers(_IST_BAD_DEBTS), Case.BAD_DEBT),
+		(tuple(account for account, case in watched.items() if case is Case.DISCOUNT), Case.DISCOUNT),
+		(tuple(account for account, case in watched.items() if case is Case.BAD_DEBT), Case.BAD_DEBT),
+		((_IST_CLEARING[chart],), Case.CLEARING_ACCOUNT),
+		(numbers(_IST_WITHDRAWALS), Case.WITHDRAWAL),
+		(
+			tuple(
+				rule.account_number
+				for rule in mapping.rules
+				if CASE_KENNZAHLEN.get(rule.kennzahl) is Case.TURNOVER_WITHOUT_DUE_TAX
+			),
+			Case.TURNOVER_WITHOUT_DUE_TAX,
+		),
+	):
+		for account in found:
+			cases.setdefault(account, case)
+	return MappingProxyType(cases)
+
+
+IST_CASE_ACCOUNTS: ReadOnlyMapping[str, ReadOnlyMapping[str, Case]] = MappingProxyType(
+	{chart: _ist_cases(chart, mapping) for chart, mapping in IST_DEFAULTS.items()}
+)
+"""By chart, the accounts whose postings are a case bei Ist, with their case (receipts.Receipts.case_accounts)."""
