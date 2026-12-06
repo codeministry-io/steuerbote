@@ -12,6 +12,7 @@ from steuerbote.ustva.rounding import (
 	half_up_euro,
 	require_decimal,
 	tax_from_base,
+	tax_share_of_payment,
 	to_cents,
 	to_full_euros,
 	truncate_cents,
@@ -317,3 +318,43 @@ class ApportionCentsTest(TestCase):
 	def test_rejects_floats(self):
 		with self.assertRaises(TypeError):
 			apportion_cents((0.5,), Decimal("1"))
+
+
+class TaxShareOfPaymentTest(TestCase):
+	"""Bei Ist the tax falls due with the amount received, and the books compute it from the amount paid (DATEV Dok.-Nr.
+	1080673): amount * rate / (100 + rate). How a share without whole cents is rounded no source says yet, so it is not
+	rounded."""
+
+	def test_the_share_of_a_part_payment(self):
+		self.assertEqual(tax_share_of_payment(Decimal("595.00"), Decimal("19")), Decimal("95.00"))
+
+	def test_the_share_of_a_full_payment_at_each_statutory_rate(self):
+		self.assertEqual(tax_share_of_payment(Decimal("1190.00"), Decimal("19")), Decimal("190.00"))
+		self.assertEqual(tax_share_of_payment(Decimal("107.00"), Decimal("7")), Decimal("7.00"))
+
+	def test_is_in_cents(self):
+		self.assertEqual(str(tax_share_of_payment(Decimal("1190"), Decimal("19"))), "190.00")
+
+	def test_a_share_without_whole_cents_is_none(self):
+		for amount, rate in (("100.00", "19"), ("10.00", "7"), ("595.01", "19"), ("0.01", "19")):
+			with self.subTest(amount=amount, rate=rate):
+				self.assertIsNone(tax_share_of_payment(Decimal(amount), Decimal(rate)))
+
+	def test_is_exact_and_not_the_rounding_of_decimal_division(self):
+		"""1,190,000,000.01 at 19 % is 190,000,000.0016...: a division to 28 digits would come close to whole cents."""
+		self.assertIsNone(tax_share_of_payment(Decimal("1190000000.01"), Decimal("19")))
+		self.assertEqual(
+			tax_share_of_payment(Decimal("1190000000.00"), Decimal("19")), Decimal("190000000.00")
+		)
+
+	def test_a_refund_has_a_negative_share(self):
+		self.assertEqual(tax_share_of_payment(Decimal("-595.00"), Decimal("19")), Decimal("-95.00"))
+
+	def test_nothing_received_has_no_tax(self):
+		self.assertEqual(tax_share_of_payment(Decimal("0.00"), Decimal("19")), Decimal("0.00"))
+
+	def test_rejects_floats(self):
+		with self.assertRaises(TypeError):
+			tax_share_of_payment(595.0, Decimal("19"))  # type: ignore[arg-type]
+		with self.assertRaises(TypeError):
+			tax_share_of_payment(Decimal("595.00"), 19.0)  # type: ignore[arg-type]
