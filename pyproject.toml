@@ -101,6 +101,7 @@ testpaths = [
     "steuerbote/tests/test_income_tax_mapping_sync.py",
     "steuerbote/tests/test_mapping_sync.py",
     "steuerbote/tests/test_setup_files.py",
+    "steuerbote/tests/test_setup_ist_files.py",
     "steuerbote/tests/test_start_files.py",
     "steuerbote/tests/test_standard_records.py",
     "steuerbote/tests/test_workflows.py",
