@@ -1701,3 +1701,47 @@ class IstWertabgabeAsBookedTest(TestCase):
 			[(tax.voucher, tax.account, tax.tax) for tax in booked_taxes(lines, ist_mapping())],
 			[("WA-1", "1776", d("19.00"))],
 		)
+
+
+class IstInvoiceCheckTest(TestCase):
+	"""Bei Ist the Verprobung checks each Sales Invoice: the tax on the accounts not yet due against the tax of its
+	revenue at the rate of its Kennzahl (§ 12 Absatz 1 und 2 UStG; booking after DATEV Dok.-Nr. 1080673), with the
+	tolerance per voucher of the settings as under Soll. A Payment Entry that moves the tax is no invoice to check."""
+
+	def check(self, lines: list[LedgerLine], tolerance: str = "0.05"):
+		result = calculate_ist(lines, ist_mapping(), tolerance=d(tolerance))
+		return next(check for check in result.checks if check.label == "Umsatzsteuer 19 %"), result
+
+	def test_an_invoice_booked_on_the_account_not_yet_due_passes(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "190.00"))
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("190.00"), d("190.00")))
+		self.assertTrue(result.ready)
+
+	def test_an_invoice_with_a_wrong_tax_is_a_deviation_naming_it(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "180.00"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("190.00"), d("180.00"))],
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_difference_within_the_tolerance_per_voucher_passes_as_under_soll(self):
+		check, _result = self.check(invoice("SINV-1", "1000.00", "190.04"))
+		self.assertTrue(check.passed)
+
+	def test_an_invoice_that_books_its_tax_on_the_due_account_is_a_deviation_naming_it(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "190.00", not_due="1776"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("190.00"), d("0.00"))],
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_payment_entry_that_moves_the_tax_is_not_checked_as_an_invoice(self):
+		lines = [*invoice("SINV-1", "1000.00", "190.00"), *payment("Payment Entry:PE-1", "595.00", "95.00")]
+		check, _result = self.check(lines)
+		self.assertTrue(check.passed)
+		self.assertEqual(
+			(check.computed_tax, check.booked_tax, check.postings), (d("190.00"), d("190.00"), 1)
+		)
