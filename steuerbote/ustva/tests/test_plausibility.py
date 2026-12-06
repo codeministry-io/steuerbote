@@ -1032,6 +1032,7 @@ class HintsTest(TestCase):
 				Code.ZM_WITHOUT_RHYTHM,
 				Code.ASSET_SALE_TAX_FREE,
 				Code.BASE_WITHOUT_TAX,
+				Code.TAX_TEMPLATE_ON_DUE_ACCOUNT,
 			},
 		)
 
@@ -1092,6 +1093,7 @@ class HintsTest(TestCase):
 				"STEUER-OHNE-GRUNDLAGE",
 				"GRUNDLAGE-OHNE-STEUER",
 				"IST-FALL-OFFEN",
+				"STEUERVORLAGE-FAELLIGES-KONTO",
 			],
 		)
 		self.assertEqual([severity.value for severity in Severity], ["Hinweis", "Warnung", "Fehler"])
