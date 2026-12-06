@@ -11,6 +11,7 @@ from steuerbote.ustva.mapping import (
 	Mapping,
 	MappingError,
 	Side,
+	Taxation,
 	TaxCheck,
 	WatchedAccount,
 	WatchLevel,
@@ -629,3 +630,99 @@ class PlaceTest(TestCase):
 		for account in ("1767", "8401", "84000"):
 			with self.subTest(account=account):
 				self.assertFalse(self.mapping.has_place(account))
+
+
+def due(account: str, kennzahl: str) -> AccountRule:
+	"""A rule of the Ist-Versteuerung: the due output-tax account whose balance makes the base of the Kennzahl."""
+	return AccountRule(account, kennzahl, Side.CREDIT, base_from_tax=True)
+
+
+def ist_mapping(*rules: AccountRule, checks: tuple[TaxCheck, ...] = (), year: int = LATEST_YEAR) -> Mapping:
+	return Mapping("test", rules, checks, year=year, taxation=Taxation.IST)
+
+
+class TaxationTest(TestCase):
+	"""Soll is § 16 Absatz 1 Satz 1 UStG (vereinbarte Entgelte), Ist § 20 UStG (vereinnahmte Entgelte)."""
+
+	def test_has_the_two_values_of_the_settings(self):
+		self.assertEqual([taxation.value for taxation in Taxation], ["Soll", "Ist"])
+
+	def test_a_mapping_is_soll_unless_it_says_otherwise(self):
+		self.assertIs(Mapping("test", (rule("8400", "81"),)).taxation, Taxation.SOLL)
+		self.assertIs(SKR03.taxation, Taxation.SOLL)
+
+	def test_a_mapping_takes_the_value_of_the_enum(self):
+		mapping = Mapping("test", (due("1776", "81"),), taxation="Ist")  # type: ignore[arg-type]
+		self.assertIs(mapping.taxation, Taxation.IST)
+
+	def test_an_unknown_taxation_is_rejected(self):
+		with self.assertRaises(ValueError):
+			Mapping("test", (rule("8400", "81"),), taxation="Istversteuerung")  # type: ignore[arg-type]
+
+	def test_another_year_keeps_the_taxation(self):
+		mapping = ist_mapping(due("1776", "81"), year=2026)
+		self.assertIs(mapping.for_year(2027).taxation, Taxation.IST)
+
+
+class BaseFromTaxTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 is the tax that fell due in the period on the due output-tax account, divided by
+	the rate of the Kennzahl (§ 13 Absatz 1 Nummer 1 Buchstabe b, § 20 UStG; DATEV Dok.-Nr. 1080673)."""
+
+	def test_a_rule_takes_no_base_from_its_tax_unless_it_says_so(self):
+		self.assertFalse(rule("8400", "81").base_from_tax)
+
+	def test_base_from_tax_must_be_a_bool(self):
+		for value in (1, "yes", None):
+			with self.subTest(value=value), self.assertRaisesRegex(MappingError, "base_from_tax"):
+				AccountRule("1776", "81", Side.CREDIT, base_from_tax=value)  # type: ignore[arg-type]
+
+	def test_a_due_account_carries_no_rate_and_no_second_kennzahl(self):
+		with self.assertRaisesRegex(MappingError, "1776: base_from_tax takes the rate of its Kennzahl"):
+			AccountRule("1776", "81", Side.CREDIT, Decimal("19"), base_from_tax=True)
+		with self.assertRaisesRegex(MappingError, "1776: base_from_tax reports to no second Kennzahl"):
+			AccountRule(
+				"1776", "81", Side.CREDIT, also_kennzahl="50", also_side=Side.DEBIT, base_from_tax=True
+			)
+
+	def test_is_refused_bei_soll(self):
+		with self.assertRaisesRegex(MappingError, "account 1776: base_from_tax is only for Ist"):
+			Mapping("test", (due("1776", "81"),))
+
+	def test_is_only_for_kz_81_and_86(self):
+		self.assertEqual(ist_mapping(due("1776", "81"), due("1771", "86")).rule_for("1771").kennzahl, "86")
+		for kennzahl in ("35", "47", "89", "66", "41"):
+			with (
+				self.subTest(kennzahl=kennzahl),
+				self.assertRaisesRegex(
+					MappingError, f"account 1776: Kennzahl {kennzahl} takes no base from a tax account"
+				),
+			):
+				ist_mapping(AccountRule("1776", kennzahl, Side.CREDIT, base_from_tax=True))
+
+	def test_takes_the_rate_of_its_kennzahl(self):
+		mapping = ist_mapping(due("1776", "81"), due("1771", "86"))
+		self.assertEqual(mapping.rate_for(mapping.rule_for("1776")), Decimal("19"))
+		self.assertEqual(mapping.rate_for(mapping.rule_for("1771")), Decimal("7"))
+
+	def test_bei_ist_a_base_at_a_statutory_rate_needs_its_due_account(self):
+		"""Without one, the revenue accounts would report the turnover when the invoice is booked, as under Soll."""
+		with self.assertRaisesRegex(MappingError, "Kennzahl 86 bei Ist: no due tax account gives its base"):
+			ist_mapping(due("1776", "81"), rule("8400", "81"), rule("8300", "86"))
+		mapping = ist_mapping(due("1776", "81"), rule("8400", "81"), due("1771", "86"), rule("8300", "86"))
+		self.assertTrue(mapping.rule_for("1771").base_from_tax)
+
+	def test_the_revenue_accounts_stay_in_the_verprobung_against_the_not_yet_due_account(self):
+		check = TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",))
+		mapping = ist_mapping(due("1776", "81"), rule("8400", "81"), checks=(check,))
+		self.assertEqual(mapping.checks, (check,))
+		self.assertTrue(mapping.has_place("1766"))
+
+	def test_a_due_account_is_not_also_a_tax_account_of_a_verprobung(self):
+		check = TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",))
+		with self.assertRaisesRegex(MappingError, "tax account 1776 is also mapped to Kennzahl 81"):
+			ist_mapping(due("1776", "81"), rule("8400", "81"), checks=(check,))
+
+	def test_holds_for_the_catalogues_of_2026_and_2027(self):
+		for year in (2026, 2027):
+			with self.subTest(year=year):
+				self.assertEqual(ist_mapping(due("1776", "81"), year=year).year, year)
