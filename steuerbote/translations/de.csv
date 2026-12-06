@@ -809,6 +809,7 @@
 "Invalid Steuernummer","Ungültige Steuernummer"
 "Invalid VAT Return Mapping","Kontenzuordnung Umsatzsteuer ungültig"
 "Invoice","Rechnung"
+"Invoice Type","Rechnungsart"
 "Invoices for Goods (Kz 41, 42)","Rechnungen über Lieferungen (Kz 41, 42)"
 "Invoices for Services (Kz 21)","Rechnungen über sonstige Leistungen (Kz 21)"
 "Issuer of the Steuerbescheinigung","Aussteller der Steuerbescheinigung"

@@ -424,22 +424,28 @@ def check_rows(result: UstvaResult) -> list[dict[str, Any]]:
 	]
 
 
+SALES_INVOICE = "Sales Invoice"
+
+
 def receipt_rows(receipts: Iterable[ReceiptCheck]) -> list[dict[str, Any]]:
 	"""Bei Ist-Versteuerung the rows of the table Zahlungen: one per payment, invoice and rate with the move of the tax
 	from the account not yet due to the due one, as expected (None where there is none to compare) and as booked, and
 	the base from the booked move (rounding.base_from_tax, as calculation.py derives Kz 81 and 86 from it). The Entgelt
 	received, the amount allocated less the moves, and its difference to the bases from the moves belong to the payment
 	and invoice, since the amount allocated has no share per rate: they stand on its first row. A payment of an invoice
-	without tax not yet due is one row without rate."""
+	without tax not yet due is one row without rate. A payment is a Payment Entry or a Journal Entry on the invoice and
+	keeps its voucher type; the invoice is a Sales Invoice."""
 	rows = []
 	for check in receipts:
-		_voucher_type, payment = split_voucher(check.payment)
+		payment_type, payment = split_voucher(check.payment)
 		transfers = check.transfers or (None,)
 		for index, transfer in enumerate(transfers):
 			first = index == 0
 			rows.append(
 				{
+					"payment_type": payment_type,
 					"payment": payment,
+					"invoice_type": SALES_INVOICE if check.invoice else None,
 					"invoice": check.invoice,
 					"rate": None if transfer is None else transfer.rate,
 					"expected_transfer": None if transfer is None else transfer.expected,
