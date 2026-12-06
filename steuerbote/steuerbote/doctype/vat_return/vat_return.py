@@ -327,6 +327,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self._take_bases(self._stored_kennzahlen())
 		overrides = _read_rows(bridge.overrides_of, self.kennzahlen, catalogue)
 		mapping = mapping_for(self.company, year)
+		require_mapping_of_the_taxation(settings, mapping.taxation, year)
 		ledger = VatLedger.for_period(self.company, period)
 		lines = ledger.lines(period)
 		self.taxation = settings.taxation_for(year).value
@@ -590,9 +591,25 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 	def _check_fit_for_filing(self) -> None:
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before submitting it."))
+		self._require_mapping_of_the_taxation()
 		if not self.ready and not (self.remarks or "").strip():
 			frappe.throw(self._not_ready())
 		self._require_explained_differences()
+
+	def _require_mapping_of_the_taxation(self) -> None:
+		"""A return calculated before the mapping of its company changed to another taxation than that of its year is
+		neither filed nor made into a file (require_mapping_of_the_taxation)."""
+		if not (
+			frappe.db.exists(MAPPING_DOCTYPE, self.company)
+			and frappe.db.exists(SETTINGS_DOCTYPE, self.company)
+		):
+			return
+		taxation = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
+		require_mapping_of_the_taxation(
+			frappe.get_doc(SETTINGS_DOCTYPE, self.company),
+			ustva.Taxation(taxation or ustva.Taxation.SOLL),
+			cint(self.year),
+		)
 
 	def _not_ready(self) -> str:
 		"""Why a return that is not ready is filed with remarks only: the forms of a provisional year, a period that had
@@ -897,6 +914,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			)
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before making the file for Mein ELSTER."))
+		self._require_mapping_of_the_taxation()
 		self._refuse_sent_return()
 		self._refuse_second_filing()
 		if not self.ready and not (self.remarks or "").strip():
@@ -985,6 +1003,25 @@ def mapping_for(company: str, year: int) -> ustva.Mapping:
 			).format(company)
 		)
 	return frappe.get_doc(MAPPING_DOCTYPE, company).to_mapping(year)
+
+
+def require_mapping_of_the_taxation(settings: Document, taxation: ustva.Taxation, year: int) -> None:
+	"""Refuse a return of ``year`` with a mapping for ``taxation`` when the settings tax the year otherwise.
+
+	A mapping reads the turnover of its own taxation: for Soll from the revenue accounts, the agreed Entgelte (§ 16 Abs.
+	1 Satz 1 UStG), for Ist from the tax the payments move to the due accounts, the Entgelte received (§ 20 UStG, DATEV
+	Dok.-Nr. 1080673). With the other one it would report the turnover of another period, so the return is not
+	calculated, filed or made into a file until the mapping fits. A company has one mapping, so a year of the other
+	taxation, before or after a change of the taxation (VAT Return Settings.taxation_for), is never calculated with
+	it."""
+	of_the_year = settings.taxation_for(year)
+	if taxation is not of_the_year:
+		frappe.throw(
+			_(
+				"The VAT Return Mapping of {0} is for the taxation {1}, but the VAT Return Settings tax {2} as {3}: a return of {2} is calculated and filed only with a mapping for {3}."
+			).format(escape_html(settings.company), taxation.value, year, of_the_year.value),
+			title=_("Invalid VAT Return Mapping"),
+		)
 
 
 def statutory_tax_of(settings: Document) -> ustva.StatutoryTax:
