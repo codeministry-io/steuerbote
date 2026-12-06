@@ -22,26 +22,30 @@ TEMPLATES = (
 	("Purchase Taxes and Charges Template", "Purchase Taxes and Charges", "account_head"),
 	("Item Tax Template", "Item Tax Template Detail", "tax_type"),
 )
+# The templates of sales taxes alone, whose rows give the tax rows of a Sales Invoice.
+SALES_TEMPLATES = TEMPLATES[:1]
 
 
-def template_accounts(company: str) -> list[TemplateAccount]:
+def template_accounts(
+	company: str, templates: tuple[tuple[str, str, str], ...] = TEMPLATES
+) -> list[TemplateAccount]:
 	"""Every account the enabled tax templates of the company name, each with these templates.
 
 	The accounts come by account number, those without number last, each kind of template and its templates in
-	the order of TEMPLATES and their names.
+	the order of ``templates``, all of TEMPLATES unless given, and their names.
 	"""
 	found: dict[str, tuple[str | None, str, list[str]]] = {}
-	for doctype, table, field in TEMPLATES:
+	for doctype, table, field in templates:
 		for row in _rows(company, doctype, table, field):
 			number = (row.account_number or "").strip() or None
-			_number, _name, templates = found.setdefault(
+			_number, _name, names = found.setdefault(
 				row.account, (number, row.account_name or row.account, [])
 			)
-			if row.template not in templates:
-				templates.append(row.template)
+			if row.template not in names:
+				names.append(row.template)
 	return [
-		TemplateAccount(account, number, name, tuple(templates))
-		for account, (number, name, templates) in sorted(
+		TemplateAccount(account, number, name, tuple(names))
+		for account, (number, name, names) in sorted(
 			found.items(), key=lambda item: (item[1][0] is None, item[1][0] or "", item[0])
 		)
 	]

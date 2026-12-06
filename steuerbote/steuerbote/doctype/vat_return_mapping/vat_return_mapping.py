@@ -73,7 +73,7 @@ from steuerbote.mapping_sync import (
 from steuerbote.mappings import diff, taking_over, transfer
 from steuerbote.steuerbote import guards
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import taxation_of
-from steuerbote.tax_templates import template_accounts
+from steuerbote.tax_templates import SALES_TEMPLATES, template_accounts
 from steuerbote.ustjahr.split import Split, SplitError
 from steuerbote.ustjahr.years import LATEST_YEAR as ANNUAL_YEAR
 from steuerbote.ustva import (
@@ -85,8 +85,8 @@ from steuerbote.ustva import (
 	UnknownYearError,
 	WatchLevel,
 )
-from steuerbote.ustva.defaults import defaults_version, deliberately_without_kennzahl
-from steuerbote.ustva.tax_templates import TemplateAccount, without_place
+from steuerbote.ustva.defaults import default_mapping, defaults_version, deliberately_without_kennzahl
+from steuerbote.ustva.tax_templates import DueAccount, TemplateAccount, on_due_accounts, without_place
 
 CHANGES = {
 	diff.Change.ADDED: "Will Be Added",
@@ -618,6 +618,18 @@ class VATReturnMapping(Document):
 			)
 		self.save()
 		return [account.account for account in added]
+
+	def templates_on_due_accounts(self) -> tuple[DueAccount, ...]:
+		"""Bei Ist the accounts of the company's templates of sales taxes that book the tax of a domestic turnover on
+		a due account of Kz 81 or 86, each with the account not yet due of the defaults of the chart; none under Soll
+		(steuerbote.ustva.tax_templates.on_due_accounts)."""
+		if not self.company:
+			frappe.throw(_("Select the company first."))
+		mapping = self.to_mapping(LATEST_YEAR)
+		defaults = (
+			default_mapping(self.chart, LATEST_YEAR, mapping.taxation) if self.chart in DEFAULTS else None
+		)
+		return on_due_accounts(template_accounts(self.company, SALES_TEMPLATES), mapping, defaults)
 
 	def _template_accounts_without_place(self) -> tuple[TemplateAccount, ...]:
 		if not self.company:
