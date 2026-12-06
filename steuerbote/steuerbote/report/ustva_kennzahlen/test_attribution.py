@@ -21,7 +21,9 @@ from steuerbote.ustva import (
 	Voucher,
 	calculate,
 )
-from steuerbote.ustva.defaults import SKR03, SKR04
+from steuerbote.ustva.defaults import SKR03, SKR04, default_mapping
+from steuerbote.ustva.mapping import Taxation
+from steuerbote.ustva.receipts import Receipt, Receipts, TransferLine
 
 ZERO = Decimal("0")
 
@@ -649,3 +651,209 @@ class VouchersByTypeTest(TestCase):
 		self.assertEqual(
 			vouchers_by_type(vouchers), {"Payment Entry": ["PE-1"], "Journal Entry": ["JE-1", "JE-2"]}
 		)
+
+
+# Bei Ist-Versteuerung: the defaults bei Ist of SKR03, an invoice of the month on the account not yet due and payments
+# that move the tax of invoices of other periods to the due account (DATEV Dok.-Nr. 1080673). Names and amounts are
+# invented.
+IST = default_mapping("SKR03", 2026, Taxation.IST)
+IST_DAY = date(2026, 6, 10)
+
+
+def ist_payment(
+	payment: str, moves: list[tuple[str, str, str, str]], unmoved: str = "0"
+) -> tuple[list[LedgerLine], list[TransferLine], list[Receipt]]:
+	"""A Payment Entry that pays invoices and moves their tax per (invoice, account not yet due, due account, tax):
+	its GL Entries, the rows of its table of taxes and a receipt per invoice paid in full. ``unmoved`` is tax moved
+	without an invoice in the description."""
+	voucher = f"Payment Entry:{payment}"
+	lines, transfers, receipts = [], [], []
+	for invoice, not_due, due, tax in moves:
+		rate = Decimal("19") if not_due == "1766" else Decimal("7")
+		gross = d(tax) * (100 + rate) / rate
+		lines += [
+			line("1200", debit=str(gross), voucher=voucher),
+			line("1400", credit=str(gross), voucher=voucher),
+			line(not_due, debit=tax, voucher=voucher),
+			line(due, credit=tax, voucher=voucher),
+		]
+		description = f"Umbuchung {invoice}"
+		transfers += [
+			TransferLine(voucher, not_due, "Actual", False, "Deduct", d(tax), description),
+			TransferLine(voucher, due, "Actual", False, "Add", d(tax), description),
+		]
+		receipts.append(
+			Receipt(voucher, IST_DAY, invoice, gross, {not_due: d(tax)}, {}, True, party="Kunde Ist")
+		)
+	if d(unmoved):
+		lines += [line("1766", debit=unmoved, voucher=voucher), line("1776", credit=unmoved, voucher=voucher)]
+		transfers += [
+			TransferLine(voucher, "1766", "Actual", False, "Deduct", d(unmoved), "Umbuchung"),
+			TransferLine(voucher, "1776", "Actual", False, "Add", d(unmoved), "Umbuchung"),
+		]
+	return lines, transfers, receipts
+
+
+def ist_month() -> tuple[list[LedgerLine], Receipts]:
+	"""An invoice of the month, not yet paid; a payment of an invoice of May; a payment of two invoices of April at 19
+	and 7 %; a Journal Entry on the due account."""
+	lines = [
+		line("1400", debit="1190", voucher="Sales Invoice:RE-6"),
+		line("8400", credit="1000", voucher="Sales Invoice:RE-6"),
+		line("1766", credit="190", voucher="Sales Invoice:RE-6"),
+		line("1200", debit="19", voucher="Journal Entry:JE-6"),
+		line("1776", credit="19", voucher="Journal Entry:JE-6"),
+	]
+	transfers, receipts = [], []
+	for payment, moves in (
+		("ZE-1", [("RE-5", "1766", "1776", "190.00")]),
+		("ZE-2", [("RE-4", "1766", "1776", "38.00"), ("RE-3", "1761", "1771", "14.00")]),
+	):
+		paid_lines, paid_transfers, paid = ist_payment(payment, moves)
+		lines += paid_lines
+		transfers += paid_transfers
+		receipts += paid
+	return lines, Receipts(tuple(receipts), tuple(transfers))
+
+
+def ist_contributions(lines, receipts, mapping=IST):
+	result = calculate(lines, mapping, receipts=receipts)
+	return result, contributions(lines, mapping, receipts=result.receipts)
+
+
+class IstContributionsTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 is the tax the payments move to the due account, divided by the rate
+	(calculation.py): behind them stand the vouchers of the moves, each with the invoice it pays, and they add up to
+	the Kennzahl; the revenue accounts of the invoices give them nothing."""
+
+	def test_behind_kz_81_and_86_stand_the_moves_with_the_invoices_they_pay(self):
+		_result, found = ist_contributions(*ist_month())
+		self.assertEqual(
+			found["81"],
+			[
+				Contribution("81", "Journal Entry:JE-6", ("1776",), d("0"), d("19"), d("100.00")),
+				Contribution(
+					"81", "Payment Entry:ZE-1", ("1776",), d("0"), d("190.00"), d("1000.00"), "RE-5"
+				),
+				Contribution("81", "Payment Entry:ZE-2", ("1776",), d("0"), d("38.00"), d("200.00"), "RE-4"),
+			],
+		)
+		self.assertEqual(
+			found["86"],
+			[Contribution("86", "Payment Entry:ZE-2", ("1771",), d("0"), d("14.00"), d("200.00"), "RE-3")],
+		)
+
+	def test_the_invoice_of_the_month_and_its_revenue_account_give_kz_81_nothing(self):
+		_result, found = ist_contributions(*ist_month())
+		vouchers = {item.voucher for items in found.values() for item in items}
+		self.assertNotIn("Sales Invoice:RE-6", vouchers)
+		self.assertNotIn("8400", {account for item in found["81"] for account in item.accounts})
+
+	def test_the_vouchers_add_up_to_the_kennzahl_of_the_core(self):
+		result, found = ist_contributions(*ist_month())
+		for number in ("81", "86"):
+			with self.subTest(kennzahl=number):
+				self.assertEqual(
+					sum((item.amount for item in found[number]), ZERO), result.values[number].amount
+				)
+
+	def test_a_payment_of_two_invoices_at_one_rate_stands_once_per_invoice(self):
+		lines, transfers, receipts = ist_payment(
+			"ZE-3", [("RE-7", "1766", "1776", "19.00"), ("RE-8", "1766", "1776", "57.00")]
+		)
+		_result, found = ist_contributions(lines, Receipts(tuple(receipts), tuple(transfers)))
+		self.assertEqual(
+			[(item.voucher, item.invoice, item.credit, item.amount) for item in found["81"]],
+			[
+				("Payment Entry:ZE-3", "RE-7", d("19.00"), d("100.00")),
+				("Payment Entry:ZE-3", "RE-8", d("57.00"), d("300.00")),
+			],
+		)
+
+	def test_a_move_without_an_invoice_stands_beside_the_invoices_of_its_payment(self):
+		lines, transfers, receipts = ist_payment("ZE-4", [("RE-9", "1766", "1776", "19.00")], unmoved="38.00")
+		_result, found = ist_contributions(lines, Receipts(tuple(receipts), tuple(transfers)))
+		self.assertEqual(
+			[(item.invoice, item.credit, item.amount) for item in found["81"]],
+			[("RE-9", d("19.00"), d("100.00")), (None, d("38.00"), d("200.00"))],
+		)
+
+	def test_the_cents_of_the_bases_add_up_to_the_base_of_the_kennzahl(self):
+		"""Three moves of 0.10 € give bases of 0.5263… € each, and the Kennzahl the base of 0.30 €, 1.58 €
+		(rounding.base_from_tax); the cent the rounded bases exceed it by stays with the first, as rounding.
+		apportion_cents does for the tax a voucher books."""
+		lines, transfers, receipts = [], [], []
+		for number in (1, 2, 3):
+			paid = ist_payment(f"ZE-1{number}", [(f"RE-1{number}", "1766", "1776", "0.10")])
+			lines += paid[0]
+			transfers += paid[1]
+			receipts += paid[2]
+		result, found = ist_contributions(lines, Receipts(tuple(receipts), tuple(transfers)))
+		self.assertEqual(result.values["81"].amount, d("1.58"))
+		self.assertEqual([item.amount for item in found["81"]], [d("0.52"), d("0.53"), d("0.53")])
+
+	def test_a_reversed_move_takes_its_base_off(self):
+		lines = [
+			line("1766", credit="19.00", voucher="Payment Entry:ZE-5"),
+			line("1776", debit="19.00", voucher="Payment Entry:ZE-5"),
+			line("1766", debit="38.00", voucher="Payment Entry:ZE-6"),
+			line("1776", credit="38.00", voucher="Payment Entry:ZE-6"),
+		]
+		result, found = ist_contributions(lines, Receipts())
+		self.assertEqual(
+			[(item.voucher, item.debit, item.credit, item.amount) for item in found["81"]],
+			[
+				("Payment Entry:ZE-5", d("19.00"), d("0"), d("-100.00")),
+				("Payment Entry:ZE-6", d("0"), d("38.00"), d("200.00")),
+			],
+		)
+		self.assertEqual(result.values["81"].amount, d("100.00"))
+
+	def test_every_other_kennzahl_stands_as_under_soll(self):
+		"""A bad debt at 19 % gives its Kz 50 as under Soll, while its Kz 81 stands only behind the moves."""
+		lines = [*ist_month()[0], line("2406", debit="500", voucher="Journal Entry:JE-7")]
+		result, found = ist_contributions(lines, ist_month()[1])
+		self.assertEqual(
+			found["50"], [Contribution("50", "Journal Entry:JE-7", ("2406",), d("500"), d("0"), d("500"))]
+		)
+		for number in result.values.keys() | found.keys():
+			with self.subTest(kennzahl=number):
+				if number == "83":
+					continue
+				total = sum((item.amount for item in found.get(number, ())), ZERO)
+				value = result.values.get(number)
+				self.assertEqual(total, value.amount if value else ZERO)
+
+	def test_under_soll_no_invoice_is_named(self):
+		found = contributions(verified_month(), SKR03)
+		self.assertEqual({item.invoice for items in found.values() for item in items}, {None})
+
+
+class IstReportRowsTest(TestCase):
+	def test_a_voucher_row_of_a_move_names_the_paid_invoice(self):
+		lines, receipts = ist_month()
+		result, found = ist_contributions(lines, receipts)
+		rows = report_rows(
+			result,
+			IST.catalogue,
+			found,
+			posting_dates={},
+			account_names={"1776": "1776 - Umsatzsteuer 19 % - STB"},
+			parties={"Payment Entry:ZE-1": "Kunde Ist"},
+			print_label="Drucken",
+			cancelled_label="Storniert",
+			currency="EUR",
+			paid_invoices=True,
+		)
+		(row,) = [row for row in rows if row.get("voucher_no") == "ZE-1"]
+		self.assertEqual(
+			(row["kennzahl"], row["party"], row["paid_invoice"], row["account"], row["amount"]),
+			("81", "Kunde Ist", "RE-5", "1776 - Umsatzsteuer 19 % - STB", d("1000.00")),
+		)
+		(journal,) = [row for row in rows if row.get("voucher_no") == "JE-6"]
+		self.assertIsNone(journal["paid_invoice"])
+		self.assertNotIn("paid_invoice", COLUMNS)
+
+	def test_under_soll_the_rows_have_no_paid_invoice(self):
+		rows = rows_of(verified_month())
+		self.assertFalse([row for row in rows if "paid_invoice" in row])
