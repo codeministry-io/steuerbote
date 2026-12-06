@@ -3,6 +3,7 @@
 from decimal import Decimal
 from unittest import TestCase
 
+from steuerbote.ustva import Taxation, default_mapping, tax_templates
 from steuerbote.ustva.calculation import AccountBalance, LedgerLine
 from steuerbote.ustva.defaults import SKR03, deliberately_without_kennzahl
 from steuerbote.ustva.plausibility import Code, Severity
@@ -191,4 +192,103 @@ class HintsTest(TestCase):
 		self.assertEqual(
 			[hint.text.split(" aus ")[0] for hint in found],
 			["Konto Steuer Sonderfall", "Konto 1775 Umsatzsteuer 16 %"],
+		)
+
+
+DueAccount = tax_templates.DueAccount
+on_due_accounts = tax_templates.on_due_accounts
+due_account_hints = tax_templates.due_account_hints
+
+
+class OnDueAccountsTest(TestCase):
+	"""Bei Ist-Versteuerung an invoice books its tax on the account not yet due until the payment (DATEV Dok.-Nr.
+	1080673), so a template of sales taxes that books the tax of a domestic turnover at 19 or 7 % on the due account is
+	named, with the account not yet due of the defaults; under Soll the check stays as it is."""
+
+	def ist(self, chart: str):
+		return default_mapping(chart, 2026, Taxation.IST)
+
+	def test_bei_ist_a_template_on_the_due_account_is_named_with_the_account_not_yet_due_of_the_defaults(
+		self,
+	):
+		for chart, due, kennzahl, not_due in (
+			("SKR03", "1776", "81", "1766"),
+			("SKR03", "1771", "86", "1761"),
+			("SKR04", "3806", "81", "3816"),
+			("SKR04", "3801", "86", "3811"),
+		):
+			with self.subTest(chart=chart, due=due):
+				template = account(due, "Umsatzsteuer", "Inland - STB")
+				self.assertEqual(
+					on_due_accounts((template,), self.ist(chart), self.ist(chart)),
+					(DueAccount(template, kennzahl, not_due),),
+				)
+
+	def test_bei_ist_a_template_on_the_account_not_yet_due_is_right(self):
+		for chart, not_due in (("SKR03", "1766"), ("SKR03", "1761"), ("SKR04", "3816"), ("SKR04", "3811")):
+			with self.subTest(chart=chart, not_due=not_due):
+				template = account(not_due, "Umsatzsteuer nicht fällig", "Inland - STB")
+				self.assertEqual(on_due_accounts((template,), self.ist(chart), self.ist(chart)), ())
+
+	def test_under_soll_no_template_is_named(self):
+		for chart, numbers in (("SKR03", ("1776", "1766", "1771")), ("SKR04", ("3806", "3816", "3801"))):
+			with self.subTest(chart=chart):
+				soll = default_mapping(chart, 2026)
+				templates = tuple(account(number, "Umsatzsteuer", "Inland - STB") for number in numbers)
+				self.assertEqual(on_due_accounts(templates, soll, soll), ())
+
+	def test_other_accounts_and_accounts_without_number_are_no_due_account(self):
+		templates = (OSS, INPUT_TAX_19, WITHOUT_PLACE, WITHOUT_NUMBER)
+		self.assertEqual(on_due_accounts(templates, self.ist("SKR03"), self.ist("SKR03")), ())
+
+	def test_without_defaults_the_account_not_yet_due_comes_from_the_mapping(self):
+		template = account("1776", "Umsatzsteuer 19 %", "Inland 19 % - STB")
+		self.assertEqual(
+			on_due_accounts((template,), self.ist("SKR03")), (DueAccount(template, "81", "1766"),)
+		)
+
+	def test_a_due_account_the_defaults_pair_with_no_account_not_yet_due_names_none(self):
+		template = account("1776", "Umsatzsteuer 19 %", "Inland 19 % - STB")
+		self.assertEqual(
+			on_due_accounts((template,), self.ist("SKR03"), default_mapping("SKR03", 2026)),
+			(DueAccount(template, "81", None),),
+		)
+
+	def test_the_hint_names_the_templates_the_due_account_and_the_account_not_yet_due(self):
+		template = account("1776", "Umsatzsteuer 19 %", "Inland 19 % - STB", "Artikel 19 % - STB")
+		(hint,) = due_account_hints((DueAccount(template, "81", "1766"),))
+		self.assertEqual((hint.code, hint.severity), (Code.TAX_TEMPLATE_ON_DUE_ACCOUNT, Severity.WARNING))
+		self.assertEqual(hint.code.value, "STEUERVORLAGE-FAELLIGES-KONTO")
+		self.assertEqual(
+			hint.text,
+			"Die Steuervorlagen „Inland 19 % - STB“ und „Artikel 19 % - STB“ buchen die Umsatzsteuer eines "
+			"Inlandsumsatzes (Kz 81) auf das fällige Konto 1776 Umsatzsteuer 19 %. Bei Ist-Versteuerung gehört die "
+			"Steuer einer Ausgangsrechnung bis zur Zahlung auf das nicht fällige Konto, und erst die Zahlung bucht "
+			"sie um: Stellen Sie die Vorlage auf das Konto 1766 der Vorgaben um.",
+		)
+
+	def test_the_hint_without_an_account_not_yet_due_points_to_the_mapping(self):
+		template = account("1776", "Umsatzsteuer 19 %", "Inland 19 % - STB")
+		(hint,) = due_account_hints((DueAccount(template, "81", None),))
+		self.assertTrue(
+			hint.text.startswith(
+				"Die Steuervorlage „Inland 19 % - STB“ bucht die Umsatzsteuer eines Inlandsumsatzes (Kz 81) auf das "
+				"fällige Konto 1776 Umsatzsteuer 19 %."
+			)
+		)
+		self.assertTrue(
+			hint.text.endswith(
+				"Stellen Sie die Vorlage auf das nicht fällige Konto um, das die Kontenzuordnung unter "
+				"„Verprobungen“ zu Kz 81 prüft."
+			)
+		)
+
+	def test_one_hint_per_account_in_the_order_given(self):
+		found = (
+			DueAccount(account("1776", "Umsatzsteuer 19 %", "A - STB"), "81", "1766"),
+			DueAccount(account("1771", "Umsatzsteuer 7 %", "B - STB"), "86", "1761"),
+		)
+		self.assertEqual(
+			[hint.text.split(" buch")[0] for hint in due_account_hints(found)],
+			["Die Steuervorlage „A - STB“", "Die Steuervorlage „B - STB“"],
 		)
