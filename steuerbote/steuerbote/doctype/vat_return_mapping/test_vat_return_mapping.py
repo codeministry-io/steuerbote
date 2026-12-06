@@ -3,7 +3,9 @@ from decimal import Decimal
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR, AccountRule, Mapping, Side, TaxCheck, WatchedAccount, WatchLevel
+from steuerbote.ustva.mapping import Taxation
 
 # The tests build their own companies and accounts and need none of ERPNext's test records.
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Account"]
@@ -273,3 +275,145 @@ class IntegrationTestVATReturnMapping(IntegrationTestCase):
 	def test_a_year_without_catalogue_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "no Kennzahlen catalogue for 2019"):
 			self.mapping_with_defaults().to_mapping(2019)
+
+
+IST_COMPANY = "Steuerbote Test Zuordnung Ist GmbH"
+
+
+class IntegrationTestIstMapping(IntegrationTestCase):
+	"""The mapping of a company whose year of the latest form is a year bei Ist (helpers.ist_year): its taxation, read
+	only, comes from VAT Return Settings.taxation_for of that year; Vorgaben laden and Vorgaben aktualisieren take the
+	defaults of that taxation, and the column base_from_tax goes into the core Mapping."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.ist_accounts = helpers.make_ist_company(IST_COMPANY, "STBZI")
+		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
+			helpers.make_settings(IST_COMPANY, [(2026, "monthly", 1)])
+
+	def setUp(self):
+		super().setUp()
+		frappe.delete_doc_if_exists("VAT Return Mapping", IST_COMPANY, force=True)
+
+	def new_mapping(self, chart="SKR03"):
+		return frappe.get_doc({"doctype": "VAT Return Mapping", "company": IST_COMPANY, "chart": chart})
+
+	def test_the_taxation_is_read_only_shown_only_bei_ist_and_soll_by_default(self):
+		field = frappe.get_meta("VAT Return Mapping").get_field("taxation")
+		self.assertEqual(
+			(field.fieldtype, field.options, field.default, field.read_only, field.depends_on),
+			("Select", "Soll\nIst", "Soll", 1, 'eval:doc.taxation == "Ist"'),
+		)
+		column = frappe.get_meta("VAT Return Mapping Rule").get_field("base_from_tax")
+		self.assertEqual(
+			(column.fieldtype, column.default, column.in_list_view, column.depends_on),
+			("Check", "0", 0, 'eval:parent.taxation == "Ist"'),
+		)
+		self.assertEqual(self.new_mapping().insert().taxation, "Soll")
+
+	def test_vorgaben_laden_takes_the_defaults_of_soll_for_a_year_bei_soll(self):
+		mapping = self.new_mapping()
+		mapping.load_defaults()
+		self.assertEqual((mapping.taxation, mapping.defaults_version), ("Soll", "SKR03 2026.4"))
+		self.assertFalse(any(row.base_from_tax for row in mapping.rules))
+		self.assertEqual([row.account_number for row in mapping.watched], ["1761", "1766"])
+
+	def test_vorgaben_laden_takes_the_defaults_of_ist_for_a_year_bei_ist(self):
+		mapping = self.new_mapping()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.load_defaults()
+		mapping.insert()
+		stored = frappe.get_doc("VAT Return Mapping", IST_COMPANY)
+		self.assertEqual((stored.taxation, stored.defaults_version), ("Ist", "SKR03 Ist 2026.1"))
+		self.assertEqual(
+			[(row.account_number, row.kennzahl, row.base_from_tax) for row in stored.rules],
+			[("8400", "81", 0), ("8300", "86", 0), ("1776", "81", 1), ("1771", "86", 1)],
+		)
+		self.assertEqual(
+			[(row.label, row.base_accounts, row.tax_accounts) for row in stored.checks],
+			[
+				("Umsatzsteuer nicht fällig 19 %", "8400", "1766"),
+				("Umsatzsteuer nicht fällig 7 %", "8300", "1761"),
+			],
+		)
+		self.assertEqual(stored.watched, [])
+		core = stored.to_mapping(LATEST_YEAR)
+		self.assertIs(core.taxation, Taxation.IST)
+		self.assertEqual(core.from_tax("81"), (AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),))
+		self.assertEqual(core.from_tax("86"), (AccountRule("1771", "86", Side.CREDIT, base_from_tax=True),))
+
+	def test_vorgaben_laden_reads_the_taxation_of_the_year_of_the_latest_form(self):
+		"""The mapping is checked against the latest form (validate, to_mapping of LATEST_YEAR), so its defaults are
+		those of the taxation of that year."""
+		mapping = self.new_mapping()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR - 1):
+			mapping.load_defaults()
+		self.assertEqual((mapping.taxation, mapping.defaults_version), ("Soll", "SKR03 2026.4"))
+
+	def test_vorgaben_aktualisieren_proposes_the_defaults_of_the_taxation_of_the_year(self):
+		mapping = self.new_mapping()
+		mapping.load_defaults()
+		mapping.insert()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			comparison = mapping.compare_with_defaults()
+			self.assertEqual(
+				(
+					comparison["version"],
+					comparison["taken_over"],
+					comparison["taxation"],
+					comparison["taxation_taken_over"],
+				),
+				("SKR03 Ist 2026.1", "SKR03 2026.4", "Ist", "Soll"),
+			)
+			chosen = [difference["id"] for difference in comparison["differences"]]
+			self.assertIn("account:1776", chosen)
+			self.assertEqual(mapping.update_from_defaults(chosen), len(chosen))
+			stored = frappe.get_doc("VAT Return Mapping", IST_COMPANY)
+			self.assertEqual(stored.compare_with_defaults()["differences"], [])
+		self.assertEqual((stored.taxation, stored.defaults_version), ("Ist", "SKR03 Ist 2026.1"))
+		self.assertEqual(
+			stored.to_mapping(LATEST_YEAR).from_tax("81"),
+			(AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),),
+		)
+		comparison = stored.compare_with_defaults()
+		self.assertEqual(
+			(comparison["version"], comparison["taxation"], comparison["taxation_taken_over"]),
+			("SKR03 2026.4", "Soll", "Ist"),
+		)
+
+	def test_a_mapping_without_rows_waits_for_the_defaults_of_the_taxation_of_the_year(self):
+		mapping = self.new_mapping().insert()
+		mapping.run_method("onload")
+		self.assertEqual(mapping.get_onload("defaults_to_load"), "SKR03 2026.4")
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.run_method("onload")
+			self.assertEqual(mapping.get_onload("defaults_to_load"), "SKR03 Ist 2026.1")
+
+	def test_a_base_from_the_tax_is_refused_in_a_mapping_of_soll(self):
+		mapping = self.new_mapping()
+		mapping.append(
+			"rules",
+			{"account": self.ist_accounts["1776"], "kennzahl": "81", "side": "credit", "base_from_tax": 1},
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "account 1776: base_from_tax is only for Ist"):
+			mapping.insert()
+
+	def test_a_mapping_of_a_chart_of_its_own_takes_the_taxation_of_the_year_on_save(self):
+		"""A chart without defaults gets no taxation from Vorgaben laden; its rows are the user's own, for the
+		taxation of the year of the latest form."""
+		mapping = self.new_mapping("Eigener Kontenrahmen")
+		mapping.append("rules", {"account": self.ist_accounts["8400"], "kennzahl": "81", "side": "credit"})
+		mapping.append(
+			"rules",
+			{"account": self.ist_accounts["1776"], "kennzahl": "81", "side": "credit", "base_from_tax": 1},
+		)
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.insert()
+		self.assertEqual(mapping.taxation, "Ist")
+		self.assertEqual(
+			mapping.to_mapping(LATEST_YEAR).from_tax("81"),
+			(AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),),
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "account 1776: base_from_tax is only for Ist"):
+			mapping.save()

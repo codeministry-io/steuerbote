@@ -41,6 +41,7 @@ from steuerbote.ustva import (
 	Mapping,
 	MappingError,
 	Side,
+	Taxation,
 	TaxCheck,
 	UnknownYearError,
 	WatchedAccount,
@@ -1248,3 +1249,112 @@ class CheckAnnualRowsTest(TestCase):
 		"""Saving checks the rules against the form of the Voranmeldung first, which may know a Kennzahl the latest
 		form of the annual return does not."""
 		self.check([rule_row("8400", "99", annual_field="E3003303")])
+
+
+IST_NUMBERS = {"1761", "1766", "1771", "1776", "8300", "8400"}
+RULE_1776 = {**RULE_8400, "base_from_tax": "1"}
+
+
+class IstRowsTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 comes from the due tax accounts (base_from_tax, steuerbote.ustva.mapping), and
+	the rows give the mapping of the taxation they are for; the rows, items and defaults of Soll read as before."""
+
+	def test_the_rows_give_a_mapping_of_their_taxation_with_the_bases_from_the_tax_accounts(self):
+		mapping = rows_to_mapping(
+			"SKR03",
+			[rule_row("8400", "81"), rule_row("1776", "81", base_from_tax=1)],
+			[],
+			[],
+			LATEST_YEAR,
+			Taxation.IST,
+		)
+		self.assertIs(mapping.taxation, Taxation.IST)
+		self.assertEqual(
+			mapping.rules,
+			(AccountRule("8400", "81", CREDIT), AccountRule("1776", "81", CREDIT, base_from_tax=True)),
+		)
+
+	def test_rows_without_a_taxation_are_soll(self):
+		self.assertIs(mapping_of([rule_row("8400")]).taxation, Taxation.SOLL)
+
+	def test_a_checkbox_set_as_frappe_stores_it_is_a_base_from_the_tax(self):
+		for value, expected in (
+			(1, True),
+			("1", True),
+			(True, True),
+			(0, False),
+			("0", False),
+			("", False),
+			(None, False),
+		):
+			with self.subTest(value=value):
+				(rule,) = items_of_rows([rule_row("1776", base_from_tax=value)], [], []).values()
+				self.assertEqual(rule.get("base_from_tax") == "1", expected)
+
+	def test_a_base_from_the_tax_is_refused_under_soll(self):
+		with self.assertRaisesRegex(MappingError, "account 1776: base_from_tax is only for Ist"):
+			mapping_of([rule_row("1776", "81", base_from_tax=1)])
+
+	def test_the_defaults_of_ist_for_the_accounts_of_a_company(self):
+		defaults = defaults_for_accounts("SKR03", LATEST_YEAR, IST_NUMBERS, taxation=Taxation.IST)
+		plain = {"tax_rate": None, "also_kennzahl": None, "also_side": None}
+		self.assertEqual(
+			defaults.rule_rows,
+			[
+				rule_row("8400", "81", **plain),
+				rule_row("8300", "86", **plain),
+				rule_row("1776", "81", **plain, base_from_tax=1),
+				rule_row("1771", "86", **plain, base_from_tax=1),
+			],
+		)
+		self.assertEqual(
+			defaults.check_rows,
+			[
+				{
+					**check_row("Umsatzsteuer nicht fällig 19 %", "8400", "1766"),
+					"side": "credit",
+					"derived_base": "81",
+				},
+				{
+					**check_row("Umsatzsteuer nicht fällig 7 %", "8300", "1761"),
+					"side": "credit",
+					"derived_base": "86",
+				},
+			],
+		)
+		self.assertEqual(defaults.watched_rows, [])
+		mapping = rows_to_mapping(
+			"SKR03", defaults.rule_rows, defaults.check_rows, defaults.watched_rows, LATEST_YEAR, Taxation.IST
+		)
+		self.assertEqual(
+			mapping.rules,
+			tuple(
+				rule
+				for rule in default_mapping("SKR03", LATEST_YEAR, Taxation.IST).rules
+				if rule.account_number in IST_NUMBERS
+			),
+		)
+
+	def test_the_rows_and_items_of_soll_hold_no_base_from_tax(self):
+		for chart, mapping in DEFAULTS.items():
+			with self.subTest(chart=chart):
+				defaults = defaults_for_accounts(chart, LATEST_YEAR, accounts_of(mapping))
+				self.assertFalse([row for row in defaults.rule_rows if "base_from_tax" in row])
+				items = default_items(chart, LATEST_YEAR, accounts_of(mapping))
+				self.assertFalse([fields for fields in items.values() if "base_from_tax" in fields])
+
+	def test_an_item_holds_base_from_tax_only_for_a_rule_that_has_it(self):
+		items = default_items("SKR03", LATEST_YEAR, IST_NUMBERS, Taxation.IST)
+		self.assertEqual(items[(ACCOUNT, "1776")], RULE_1776)
+		self.assertEqual(items[(ACCOUNT, "8400")], RULE_8400)
+
+	def test_the_items_of_ist_give_back_their_rows_and_their_mapping(self):
+		for chart in DEFAULTS:
+			with self.subTest(chart=chart):
+				mapping = default_mapping(chart, LATEST_YEAR, Taxation.IST)
+				items = items_of_mapping(mapping)
+				self.assertEqual(items_of_rows(*rows_of_items(items)), items)
+				self.assertEqual(
+					rows_to_mapping(chart, *rows_of_items(items), LATEST_YEAR, Taxation.IST).rules,
+					mapping.rules,
+				)
