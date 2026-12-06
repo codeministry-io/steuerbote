@@ -1754,3 +1754,53 @@ class IstInvoiceCheckTest(TestCase):
 			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
 			[("Journal Entry:JV-1", d("0.00"), d("-95.00"))],
 		)
+
+
+class IstPaymentIsNoAdvanceTest(TestCase):
+	"""Bei Ist a Payment Entry that moves the tax of the invoices it pays is the receipt of their consideration (§ 13
+	Absatz 1 Nummer 1 Buchstabe b UStG; DATEV Dok.-Nr. 1080673): no advance whose base the lines of the voucher would
+	tell (§ 13 Absatz 1 Nummer 1 Buchstabe a Satz 4 UStG), no UMSATZ-OHNE-ERLOESKONTO, no deviation and nothing that
+	holds the return. Under Soll a payment with a tax row stays an advance."""
+
+	def assert_receipt(self, lines: list[LedgerLine]) -> None:
+		"""The Verprobung of the revenue at 19 % takes the base of a voucher without revenue account from its lines."""
+		result = calculate_ist(lines, ist_mapping(derived_base="81"))
+		self.assertEqual(result.derived, ())
+		self.assertTrue(all(check.passed for check in result.checks))
+		self.assertEqual(result.unmapped, ())
+		self.assertTrue(result.ready)
+		self.assertEqual(result.reported("81"), d("1000"))
+
+	def test_a_payment_that_moves_the_tax_is_the_receipt(self):
+		self.assert_receipt(payment("Payment Entry:PE-1", "1190.00", "190.00"))
+
+	def test_a_payment_whose_other_lines_would_tell_a_base_is_no_advance_either(self):
+		"""The receivable of the payment stands on two accounts, one of them with the net of the invoice: its lines
+		would tell a base of 1,000.00 for the 190.00 on the due account."""
+		self.assert_receipt(
+			[
+				line("1200", "1190.00", voucher="Payment Entry:PE-1"),
+				line("1400", credit="190.00", voucher="Payment Entry:PE-1"),
+				line("1410", credit="1000.00", voucher="Payment Entry:PE-1"),
+				line("1766", "190.00", voucher="Payment Entry:PE-1"),
+				line("1776", credit="190.00", voucher="Payment Entry:PE-1"),
+			]
+		)
+
+	def test_under_soll_a_payment_with_a_tax_row_stays_an_advance(self):
+		soll = Mapping(
+			"SKR03",
+			(AccountRule("8400", "81", Side.CREDIT),),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",), derived_base="81"),),
+		)
+		lines = [
+			line("1200", "1190.00", voucher="Payment Entry:PE-1"),
+			line("1400", credit="1000.00", voucher="Payment Entry:PE-1"),
+			line("1776", credit="190.00", voucher="Payment Entry:PE-1"),
+		]
+		result = calculate(lines, soll)
+		self.assertEqual(
+			[(base.voucher, base.kennzahl, base.base, base.accounts) for base in result.derived],
+			[("Payment Entry:PE-1", "81", d("1000.00"), ("1400",))],
+		)
+		self.assertEqual(result.reported("81"), d("1000"))
