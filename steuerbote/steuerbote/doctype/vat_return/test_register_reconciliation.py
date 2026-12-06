@@ -10,6 +10,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import fmt_money
 
 from steuerbote.registers import register_lines
+from steuerbote.tests import helpers
 from steuerbote.tests.helpers import (
 	insert_record,
 	make_account,
@@ -22,7 +23,7 @@ from steuerbote.tests.helpers import (
 	post_sales_invoice,
 	submitted_without_record,
 )
-from steuerbote.ustva import KENNZAHLEN
+from steuerbote.ustva import KENNZAHLEN, LATEST_YEAR
 from steuerbote.ustva.registers import Register
 
 # The companies, their accounts, parties and vouchers are made by the tests themselves.
@@ -440,3 +441,177 @@ class TestRegisterReconciliation(IntegrationTestCase):
 			doc.save()
 		doc.reload()
 		self.assertEqual((len(doc.register_reconciliation), doc.period_index), (rows, 11))
+
+
+# Sells at 19 and 7 % bei Ist-Versteuerung in October 2026: an invoice at 19 % paid in November, one at 7 % paid in
+# October, and the payment of an invoice at 19 % of September; each payment moves the tax it received.
+IST_COMPANY = "Steuerbote Test Ist-Register GmbH"
+IST_ABBR = "STIR"
+IST_CUSTOMER = "Steuerbote Ist-Register Kunde"
+FROM_TRANSFERS = "Bei Ist aus den Umbuchungen der Zahlungen des Zeitraums, nicht abgeglichen"
+
+
+class TestIstRegisterReconciliation(IntegrationTestCase):
+	"""Bei Ist-Versteuerung the tax of an invoice stays on the account not yet due until the payment moves it to the due
+	account (DATEV Dok.-Nr. 1080673): the table Abgleich mit Registern sets the Sales Register against the revenue
+	accounts and the accounts not yet due, and names Kz 81 and 86 with their base from the moves, compared with
+	nothing. A difference needs an explanation as under Soll."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_ist_company(IST_COMPANY, IST_ABBR)
+		if not frappe.db.exists("Customer", IST_CUSTOMER):
+			helpers.make_customer(IST_CUSTOMER, "Germany")
+		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
+			make_settings(IST_COMPANY, [(2026, "monthly", 1)], **DATENLIEFERANT)
+		if not frappe.db.exists("VAT Return Mapping", IST_COMPANY):
+			with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+				make_mapping(IST_COMPANY)
+		helpers.ensure_fiscal_year(IST_COMPANY, "2026-01-01")
+		frappe.cache.delete_value("fiscal_years")
+
+	def setUp(self):
+		frappe.db.savepoint("ist_register_test")
+		self.addCleanup(frappe.db.rollback, save_point="ist_register_test")
+		self.enterContext(helpers.ist_year(IST_COMPANY, 2026))
+		self.enterContext(self.freeze_time("2026-12-15 09:00:00", tick=True))
+		a = self.accounts
+		post = helpers.post_ist_sales_invoice
+		pay = helpers.post_ist_payment_entry
+		post(IST_COMPANY, a, "RE-IR-9", IST_CUSTOMER, "2026-09-10", [("8400", "500", "1766", "95")])
+		post(IST_COMPANY, a, "RE-IR-10", IST_CUSTOMER, "2026-10-05", [("8400", "1000", "1766", "190")])
+		post(IST_COMPANY, a, "RE-IR-11", IST_CUSTOMER, "2026-10-06", [("8300", "200", "1761", "14")])
+		pay(
+			IST_COMPANY,
+			a,
+			"ZE-IR-9",
+			IST_CUSTOMER,
+			"2026-10-15",
+			[("RE-IR-9", "595")],
+			[("RE-IR-9", "1766", "1776", "95")],
+		)
+		pay(
+			IST_COMPANY,
+			a,
+			"ZE-IR-11",
+			IST_CUSTOMER,
+			"2026-10-20",
+			[("RE-IR-11", "214")],
+			[("RE-IR-11", "1761", "1771", "14")],
+		)
+		pay(
+			IST_COMPANY,
+			a,
+			"ZE-IR-10",
+			IST_CUSTOMER,
+			"2026-11-04",
+			[("RE-IR-10", "1190")],
+			[("RE-IR-10", "1766", "1776", "190")],
+		)
+
+	def calculated(self, period: int):
+		doc = frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": IST_COMPANY,
+				"year": 2026,
+				"rhythm": "monthly",
+				"period_index": period,
+			}
+		).insert()
+		doc.calculate()
+		doc.reload()
+		return doc
+
+	def rows(self, doc) -> list[tuple]:
+		return TestRegisterReconciliation.rows(self, doc)
+
+	def test_bei_ist_the_sales_register_is_reconciled_against_the_revenue_and_the_accounts_not_yet_due(self):
+		doc = self.calculated(10)
+		self.assertEqual(
+			self.rows(doc),
+			[
+				(
+					"Sales Register",
+					f"Erlöskonten der Kz 81 {KENNZAHLEN['81'].label}",
+					money(1000),
+					money(1000),
+					money(0),
+					1,
+				),
+				(
+					"Sales Register",
+					"Konto 1766 Umsatzsteuer nicht fällig 19 %",
+					money(190),
+					money(190),
+					money(0),
+					1,
+				),
+				(
+					"Sales Register",
+					f"Erlöskonten der Kz 86 {KENNZAHLEN['86'].label}",
+					money(200),
+					money(200),
+					money(0),
+					1,
+				),
+				(
+					"Sales Register",
+					"Konto 1761 Umsatzsteuer nicht fällig 7 %",
+					money(14),
+					money(14),
+					money(0),
+					1,
+				),
+				("Sales Register", f"{FROM_TRANSFERS} (Kz 81): 1776", money(500), money(0), money(0), 0),
+				("Sales Register", f"{FROM_TRANSFERS} (Kz 86): 1771", money(200), money(0), money(0), 0),
+			],
+		)
+		self.assertEqual([row.code for row in doc.hints if row.code == DEVIATION], [])
+		self.assertEqual((doc.ready, doc.status), (1, "Bereit"))
+
+	def test_bei_ist_the_row_of_kz_81_carries_the_amount_the_return_reports(self):
+		doc = self.calculated(10)
+		amounts = {row.kennzahl: money(row.amount) for row in doc.kennzahlen}
+		reconciled = {
+			row.kennzahl: money(row.register_amount)
+			for row in doc.register_reconciliation
+			if row.subject.startswith(FROM_TRANSFERS)
+		}
+		self.assertEqual(reconciled, {"81": amounts["81"], "86": amounts["86"]})
+
+	def test_bei_ist_a_month_with_only_the_payment_of_an_earlier_invoice_names_only_kz_81(self):
+		doc = self.calculated(11)
+		self.assertEqual(
+			self.rows(doc),
+			[("Sales Register", f"{FROM_TRANSFERS} (Kz 81): 1776", money(1000), money(0), money(0), 0)],
+		)
+
+	def test_bei_ist_a_difference_needs_an_explanation_as_under_soll(self):
+		a = self.accounts
+		post_journal_entry(
+			IST_COMPANY, "2026-10-25", [(a["1200"], 119, 0), (a["8400"], 0, 100), (a["1766"], 0, 19)]
+		)
+		doc = self.calculated(10)
+		self.assertEqual(
+			[(row.subject, money(row.difference)) for row in doc.register_reconciliation if row.difference],
+			[
+				(f"Erlöskonten der Kz 81 {KENNZAHLEN['81'].label}", money(100)),
+				("Konto 1766 Umsatzsteuer nicht fällig 19 %", money(19)),
+			],
+		)
+		self.assertEqual(
+			[row.text.split(":")[0] for row in doc.hints if row.code == DEVIATION],
+			["Erlöskonten der Kz 81", "Konto 1766 Umsatzsteuer nicht fällig 19 %"],
+		)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "difference without an explanation|Differenz ohne Erklärung"
+		):
+			doc._require_explained_differences()
+		for row in doc.register_reconciliation:
+			if row.difference:
+				row.explanation = "Erlös per Journalbuchung vom 25. Oktober"
+		doc.save()
+		doc.reload()
+		doc._require_explained_differences()
