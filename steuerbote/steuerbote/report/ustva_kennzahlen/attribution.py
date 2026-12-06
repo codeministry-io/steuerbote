@@ -9,6 +9,14 @@ voucher without base account (derive_bases) contributes to its Kennzahl with the
 tax accounts of its Verprobung when it was taken from the tax, and to the derived tax of its voucher. Lines without a
 voucher count as one voucher.
 
+Bei Ist-Versteuerung (§ 20 UStG) calculate() takes the base of Kz 81 and 86 from the tax the payments move to their due
+accounts (AccountRule.base_from_tax), divided by the rate of the Kennzahl, and their revenue accounts and derived bases
+feed them nothing. Behind such a Kennzahl stand the vouchers that post on its due accounts, each Payment Entry once per
+invoice whose tax it moves (receipts.ReceiptCheck, the tax booked on the due account per payment, invoice and rate) and
+once more for tax it moves for no invoice. Each part has the base of its tax, tax / rate; the Kennzahl has the base of
+their sum rounded once (rounding.base_from_tax), so the parts are rounded to cents with rounding.apportion_cents and add
+up to it. This splits the Kennzahl for the report only and decides nothing of the base.
+
 report_rows() turns the result and the contributions into the rows of the report in the order of the form:
 a row per Kennzahl, followed by its vouchers one level deeper, and the sums the form computes itself in
 lines 37, 45 and 48. Their wording follows the form USt 1 A 2026 (BMF letter of 29 December 2025,
@@ -37,7 +45,8 @@ from steuerbote.ustva import (
 	derive_bases,
 	tax_from_base,
 )
-from steuerbote.ustva.rounding import ZERO
+from steuerbote.ustva.receipts import ReceiptCheck
+from steuerbote.ustva.rounding import HUNDRED, ZERO, apportion_cents, base_from_tax
 
 COLUMNS = (
 	"kennzahl",
@@ -81,6 +90,7 @@ class Contribution:
 	debit: Decimal
 	credit: Decimal
 	amount: Decimal
+	invoice: str | None = None
 
 
 @dataclass(slots=True)
@@ -102,10 +112,14 @@ class _DerivedBase:
 
 
 def contributions(
-	lines: Iterable[LedgerLine], mapping: Mapping, vouchers: ReadOnlyMapping[str, Voucher] | None = None
+	lines: Iterable[LedgerLine],
+	mapping: Mapping,
+	vouchers: ReadOnlyMapping[str, Voucher] | None = None,
+	receipts: Iterable[ReceiptCheck] = (),
 ) -> dict[str, list[Contribution]]:
 	"""The contributions of the lines to each Kennzahl, vouchers in the order of their first line; ``vouchers`` holds
-	the suppliers of the vouchers of sections C and D, which send a derived base to Kz 46 or 84 as in calculate()."""
+	the suppliers of the vouchers of sections C and D, which send a derived base to Kz 46 or 84 as in calculate().
+	Bei Ist ``receipts`` are the moves per payment and invoice of the result of calculate() (UstvaResult.receipts)."""
 	lines = tuple(lines)
 	postings: dict[tuple[str, str | None], _Postings] = {}
 	first_line: dict[str | None, int] = {}
@@ -118,12 +132,22 @@ def contributions(
 
 	found: dict[str, list[Contribution]] = {}
 	derived: dict[tuple[str, Decimal, str | None], _DerivedBase] = {}
+	from_tax = frozenset(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+	moved: dict[str, dict[str | None, _DerivedBase]] = {}
 	for (account, voucher), total in postings.items():
 		rule = mapping.rule_for(account)
 		if rule is None:
 			continue
+		if rule.base_from_tax:
+			move = moved.setdefault(rule.kennzahl, {}).setdefault(voucher, _DerivedBase())
+			move.accounts.append(account)
+			move.postings.debit += total.debit
+			move.postings.credit += total.credit
+			move.base += total.balance(rule.side)
 		reported = ((rule.kennzahl, rule.side), (rule.also_kennzahl, rule.also_side))
-		for kennzahl, side in reported:
+		for position, (kennzahl, side) in enumerate(reported):
+			if position == 0 and kennzahl in from_tax:
+				continue
 			if kennzahl is not None:
 				found.setdefault(kennzahl, []).append(
 					Contribution(
@@ -139,6 +163,8 @@ def contributions(
 			base.base += total.balance(rule.side)
 	checks = {check.label: check for check in mapping.checks}
 	for found_base in derive_bases(lines, mapping, vouchers):
+		if found_base.kennzahl in from_tax:
+			continue
 		accounts = found_base.accounts or checks[found_base.label].tax_accounts
 		shown = [account for account in accounts if (account, found_base.voucher) in postings]
 		debit = sum((postings[(account, found_base.voucher)].debit for account in shown), ZERO)
@@ -166,9 +192,52 @@ def contributions(
 				tax_from_base(base.base, rate),
 			)
 		)
+	booked = _booked_by_invoice(receipts)
+	for kennzahl, by_voucher in moved.items():
+		found[kennzahl] = _moves(kennzahl, mapping.catalogue[kennzahl].rate, by_voucher, booked)
 	for items in found.values():
 		items.sort(key=lambda item: first_line[item.voucher])
 	return found
+
+
+def _booked_by_invoice(
+	receipts: Iterable[ReceiptCheck],
+) -> dict[tuple[str, Decimal], list[tuple[str, Decimal]]]:
+	"""Per payment and rate the tax it books on the due account for each invoice, in the order of the receipts."""
+	booked: dict[tuple[str, Decimal], list[tuple[str, Decimal]]] = {}
+	for check in receipts:
+		for transfer in check.transfers:
+			if transfer.booked:
+				booked.setdefault((check.payment, transfer.rate), []).append((check.invoice, transfer.booked))
+	return booked
+
+
+def _moves(
+	kennzahl: str,
+	rate: Decimal,
+	by_voucher: ReadOnlyMapping[str | None, _DerivedBase],
+	booked: ReadOnlyMapping[tuple[str, Decimal], list[tuple[str, Decimal]]],
+) -> list[Contribution]:
+	"""The vouchers on the due accounts of a Kennzahl bei Ist, a Payment Entry once per invoice it moves the tax of
+	and once for the rest, each with the base of its tax, in cents that add up to the base of the Kennzahl."""
+	parts: list[tuple[str | None, tuple[str, ...], Decimal, Decimal, Decimal, str | None]] = []
+	for voucher, move in by_voucher.items():
+		accounts = tuple(move.accounts)
+		invoices = booked.get((voucher, rate), []) if voucher else []
+		if not invoices:
+			parts.append((voucher, accounts, move.postings.debit, move.postings.credit, move.base, None))
+			continue
+		for invoice, tax in invoices:
+			parts.append((voucher, accounts, ZERO, tax, tax, invoice))
+		rest = move.base - sum((tax for _invoice, tax in invoices), ZERO)
+		if rest:
+			parts.append((voucher, accounts, max(-rest, ZERO), max(rest, ZERO), rest, None))
+	total = base_from_tax(sum((part[4] for part in parts), ZERO), rate)
+	bases = apportion_cents([part[4] * HUNDRED / rate for part in parts], total)
+	return [
+		Contribution(kennzahl, voucher, accounts, debit, credit, base, invoice)
+		for (voucher, accounts, debit, credit, _tax, invoice), base in zip(parts, bases, strict=True)
+	]
 
 
 def report_rows(
@@ -184,6 +253,7 @@ def report_rows(
 	currency: str,
 	cancelled: Collection[str] = (),
 	shown: Collection[str] = (),
+	paid_invoices: bool = False,
 ) -> list[dict[str, Any]]:
 	"""The rows of the report in the order of the form: Kennzahlen with their vouchers, and the sums.
 
@@ -192,7 +262,8 @@ def report_rows(
 	``posting_dates``, ``account_names`` and ``parties`` look up the voucher keys and account numbers; a
 	party is shown as ERPNext keeps its name. ``print_label`` is the text of the link to the print view.
 	A voucher whose key is in ``cancelled`` shows ``cancelled_label`` instead of the link, because Frappe
-	prints no cancelled document unless its Print Settings allow it.
+	prints no cancelled document unless its Print Settings allow it. With ``paid_invoices``, bei Ist, a voucher row
+	names the invoice whose tax it moves as ``paid_invoice``, None for any other.
 	"""
 	blocks: list[tuple[int, int, list[dict[str, Any]]]] = []
 	for position, kennzahl in enumerate(catalogue.values()):
@@ -219,6 +290,7 @@ def report_rows(
 				parties,
 				_print_column(item.voucher, print_label, cancelled, cancelled_label),
 				currency,
+				paid_invoices,
 			)
 			for item in items
 		]
@@ -241,9 +313,11 @@ def _voucher_row(
 	parties: ReadOnlyMapping[str, str],
 	print_column: str | None,
 	currency: str,
+	paid_invoices: bool = False,
 ) -> dict[str, Any]:
 	voucher_type, voucher_no = split_voucher(item.voucher)
 	single_name = account_names.get(item.accounts[0]) if len(item.accounts) == 1 else None
+	paid = {"paid_invoice": item.invoice} if paid_invoices else {}
 	return _row(
 		kennzahl=item.kennzahl,
 		label=None if single_name else ", ".join(item.accounts),
@@ -259,6 +333,7 @@ def _voucher_row(
 		indent=1,
 		parent_kennzahl=item.kennzahl,
 		currency=currency,
+		**paid,
 	)
 
 
