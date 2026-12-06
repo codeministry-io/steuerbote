@@ -14,6 +14,16 @@ the Kennzahlen, as on ERPNext's own SKR03 chart, whose template of an acquisitio
 chart has no base account for the Verprobung of the defaults that checks 1774 (Vorgaben laden keeps a Verprobung only
 with a base account). The error says where the account gets its place: the Verprobung or the rule of the defaults that
 names it, or else the three tables of the Kontenzuordnung.
+
+Bei Ist-Versteuerung an invoice books the tax of a domestic turnover at 19 or 7 % on the account of output tax not yet
+due, and only the payment moves the tax it receives to the due account (DATEV Dok.-Nr. 1080673; § 13 Abs. 1 Nr. 1
+Buchst. b UStG). ERPNext books the tax of an invoice on the account of its tax row, which the template of sales taxes
+gives (account_head of Sales Taxes and Charges, erpnext/controllers/taxes_and_totals.py and
+erpnext/accounts/doctype/sales_invoice/sales_invoice.py, make_tax_gl_entries). A template of sales taxes on a due
+account of Kz 81 or 86, an account whose balance gives the base of the Kennzahl (AccountRule.base_from_tax), therefore
+makes every invoice it taxes book the tax as due before the payment; on_due_accounts names such accounts with the
+account not yet due the defaults pair with them, and due_account_hints says so. Under Soll the tax is due with the
+invoice and nothing is named.
 """
 
 from collections.abc import Collection, Iterable
@@ -22,8 +32,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from steuerbote.ustva.calculation import AccountBalance, LedgerLine
-from steuerbote.ustva.mapping import Mapping, TaxCheck, is_account_number
+from steuerbote.ustva.mapping import Mapping, Taxation, TaxCheck, is_account_number
 from steuerbote.ustva.plausibility import Code, Figures, Hint
+from steuerbote.ustva.receipts import transfer_pairs
 from steuerbote.ustva.rounding import ZERO
 
 
@@ -169,3 +180,66 @@ def _templates(names: tuple[str, ...]) -> str:
 	if len(quoted) == 1:
 		return f"der Steuervorlage {quoted[0]}"
 	return f"den Steuervorlagen {', '.join(quoted[:-1])} und {quoted[-1]}"
+
+
+@dataclass(frozen=True, slots=True)
+class DueAccount:
+	"""Bei Ist: an account of templates of sales taxes that is a due account of output tax of ``kennzahl``, and the
+	account not yet due that the defaults pair with it, None where they pair none."""
+
+	account: TemplateAccount
+	kennzahl: str
+	not_due: str | None
+
+
+def on_due_accounts(
+	sales: Iterable[TemplateAccount], mapping: Mapping, defaults: Mapping | None = None
+) -> tuple[DueAccount, ...]:
+	"""The accounts of templates of sales taxes on which the template books the tax of a domestic turnover as due, in
+	the order given; none under Soll.
+
+	``sales`` are the accounts of the company's templates of sales taxes. A due account is one whose balance gives the
+	base of Kz 81 or 86 in the mapping (base_from_tax). The account not yet due comes from the pairs of the moves of
+	``defaults``, the defaults of the chart bei Ist, or else of the mapping (receipts.transfer_pairs).
+	"""
+	if mapping.taxation is not Taxation.IST:
+		return ()
+	due = {rule.account_number: rule.kennzahl for rule in mapping.rules if rule.base_from_tax}
+	not_due = {
+		account: pair.not_due
+		for pair in transfer_pairs(mapping if defaults is None else defaults)
+		for account in pair.due
+	}
+	return tuple(
+		DueAccount(account, due[account.account_number], not_due.get(account.account_number))
+		for account in sales
+		if account.account_number in due
+	)
+
+
+def due_account_hints(found: Iterable[DueAccount]) -> list[Hint]:
+	"""A warning per account of on_due_accounts, in the order given: its templates, the due account and the account
+	not yet due to book on instead."""
+	return [_due_hint(due) for due in found]
+
+
+def _due_hint(due: DueAccount) -> Hint:
+	account = due.account
+	names = [f"„{name}“" for name in account.templates]
+	if len(names) == 1:
+		subject = f"Die Steuervorlage {names[0]} bucht"
+	else:
+		subject = f"Die Steuervorlagen {', '.join(names[:-1])} und {names[-1]} buchen"
+	if due.not_due is None:
+		remedy = (
+			"Stellen Sie die Vorlage auf das nicht fällige Konto um, das die Kontenzuordnung unter „Verprobungen“ zu "
+			f"Kz {due.kennzahl} prüft."
+		)
+	else:
+		remedy = f"Stellen Sie die Vorlage auf das Konto {due.not_due} der Vorgaben um."
+	text = (
+		f"{subject} die Umsatzsteuer eines Inlandsumsatzes (Kz {due.kennzahl}) auf das fällige Konto "
+		f"{account.account_number} {account.account_name}. Bei Ist-Versteuerung gehört die Steuer einer "
+		f"Ausgangsrechnung bis zur Zahlung auf das nicht fällige Konto, und erst die Zahlung bucht sie um: {remedy}"
+	)
+	return Hint(Code.TAX_TEMPLATE_ON_DUE_ACCOUNT, text)

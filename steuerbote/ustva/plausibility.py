@@ -99,6 +99,7 @@ class Code(StrEnum):
 	TAX_WITHOUT_BASE = "STEUER-OHNE-GRUNDLAGE"
 	BASE_WITHOUT_TAX = "GRUNDLAGE-OHNE-STEUER"
 	IST_CASE = "IST-FALL-OFFEN"
+	TAX_TEMPLATE_ON_DUE_ACCOUNT = "STEUERVORLAGE-FAELLIGES-KONTO"
 
 
 # A turnover that loses its exemption without a valid USt-IdNr. of the customer and an override that hides a change of
@@ -140,6 +141,7 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.TAX_WITHOUT_BASE: Severity.ERROR,
 		Code.BASE_WITHOUT_TAX: Severity.WARNING,
 		Code.IST_CASE: Severity.ERROR,
+		Code.TAX_TEMPLATE_ON_DUE_ACCOUNT: Severity.WARNING,
 	}
 )
 # The order of the hints of a return: errors, then warnings, then hints.
