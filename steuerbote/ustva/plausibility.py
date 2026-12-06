@@ -42,7 +42,13 @@ from typing import Protocol
 
 from steuerbote.ustva.calculation import AccountBalance, DerivedBase, KennzahlValue, require_cents
 from steuerbote.ustva.kennzahlen import Kennzahl
-from steuerbote.ustva.mapping import DERIVED_TURNOVER_KENNZAHLEN, AccountRule, Mapping, is_account_number
+from steuerbote.ustva.mapping import (
+	DERIVED_TURNOVER_KENNZAHLEN,
+	AccountRule,
+	Mapping,
+	Taxation,
+	is_account_number,
+)
 from steuerbote.ustva.period import Period, day_label
 from steuerbote.ustva.receipts import Case, IstCase
 from steuerbote.ustva.residence import Finding, Problem, Residence, Source
@@ -450,16 +456,20 @@ def rate_account_hints(unmapped: Iterable[str], chart: str, names: ReadOnlyMappi
 	return found
 
 
-def derived_base_hints(derived: Iterable[DerivedBase], figures: Figures) -> list[Hint]:
+def derived_base_hints(
+	derived: Iterable[DerivedBase], figures: Figures, taxation: Taxation = Taxation.SOLL
+) -> list[Hint]:
 	"""A hint per base taken from the tax, because the lines of its voucher did not tell it, and per base of turnover,
-	which a voucher books without a revenue account (mapping.DERIVED_TURNOVER_KENNZAHLEN), in the order given.
+	which a voucher books without a revenue account (mapping.DERIVED_TURNOVER_KENNZAHLEN), in the order given. Bei Ist
+	a base of turnover enters its Kennzahl only with the payment, through the move of its tax to the due account (§ 13
+	Absatz 1 Nummer 1 Buchstabe b UStG, calculation.py), and the hint says so.
 
 	The ledger keys a voucher as "<voucher type>:<voucher name>" (steuerbote.ledger), and the hint names both.
 	"""
 	found: list[Hint] = []
 	for base in derived:
 		if base.kennzahl in DERIVED_TURNOVER_KENNZAHLEN:
-			found.append(_turnover_hint(base, figures))
+			found.append(_turnover_hint(base, figures, taxation))
 			continue
 		if not base.from_tax:
 			continue
@@ -560,17 +570,23 @@ def asset_sale_deviation_note(correction: AssetSaleCorrection) -> str:
 	)
 
 
-def _turnover_hint(base: DerivedBase, figures: Figures) -> Hint:
+def _turnover_hint(base: DerivedBase, figures: Figures, taxation: Taxation) -> Hint:
 	accounts = (
 		f"dem Konto {base.accounts[0]}"
 		if len(base.accounts) == 1
 		else f"den Konten {', '.join(base.accounts[:-1])} und {base.accounts[-1]}"
 	)
+	reported = (
+		f". Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz {base.kennzahl} ein, über die Umbuchung ihrer "
+		"Steuer auf das fällige Konto"
+		if taxation is Taxation.IST
+		else f", und Steuerbote meldet sie in Kz {base.kennzahl}"
+	)
 	text = (
 		f"Kz {base.kennzahl}: Der Beleg bucht {figures.money(base.tax)} Umsatzsteuer auf „{base.label}“, zu der kein "
 		f"Erlöskonto der Verprobung gehört. Seine Buchungszeilen auf {accounts} ergeben dazu "
-		f"{figures.money(base.base)} zu {figures.percent(base.rate)}, und Steuerbote meldet sie in Kz {base.kennzahl}, "
-		"beim Verkauf eines Anlageguts über eine Ausgangsrechnung dessen Verkaufspreis; bitte prüfen Sie sie am Beleg."
+		f"{figures.money(base.base)} zu {figures.percent(base.rate)}{reported}, beim Verkauf eines Anlageguts über "
+		"eine Ausgangsrechnung dessen Verkaufspreis; bitte prüfen Sie sie am Beleg."
 	)
 	voucher_type, _, voucher_no = (base.voucher or "").partition(":")
 	return Hint(Code.OUTPUT_TAX_WITHOUT_REVENUE, text, voucher_type, voucher_no)
@@ -1068,7 +1084,7 @@ def hints(
 		*reconciliation_hints(lines, ledger, mapping, figures, derived),
 		*watched_account_hints(watched, names, figures),
 		*rate_account_hints(unmapped, mapping.chart, names),
-		*derived_base_hints(derived, figures),
+		*derived_base_hints(derived, figures, mapping.taxation),
 		*residence_hints(findings),
 		*ist_case_hints(ist_cases, figures),
 		*comparison_hints(comparison, figures),
