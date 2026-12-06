@@ -21,13 +21,21 @@ from decimal import Decimal
 from types import MappingProxyType
 
 import frappe
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Coalesce, Min, Sum
 from frappe.utils import getdate
 
-from steuerbote.ledger import closing_balances
+from steuerbote.ledger import REVERSAL_REMARKS, closing_balances
 from steuerbote.ustva.mapping import Taxation
+from steuerbote.ustva.period import Period
 from steuerbote.ustva.plausibility import AssetSale, AssetSaleCorrection, InvoiceLine
-from steuerbote.ustva.receipts import CreditNote, OpenInvoice, Receipt, Receipts, TransferLine
+from steuerbote.ustva.receipts import (
+	CreditNote,
+	OpenInvoice,
+	Receipt,
+	Receipts,
+	SalesInvoice,
+	TransferLine,
+)
 from steuerbote.ustva.rounding import CENT, ZERO
 from steuerbote.vatid.partners import party_label
 
@@ -312,8 +320,19 @@ def asset_sale_corrections(names: Iterable[str]) -> list[AssetSaleCorrection]:
 # Charges alone.
 RECEIPT_FIELDS = MappingProxyType(
 	{
-		"Payment Entry": ("company", "posting_date", "payment_type", "party_type", "party", "party_name"),
+		"Payment Entry": (
+			"company",
+			"posting_date",
+			"payment_type",
+			"party_type",
+			"party",
+			"party_name",
+			"unallocated_amount",
+			"paid_from_account_currency",
+			"paid_to_account_currency",
+		),
 		"Payment Entry Reference": ("reference_doctype", "reference_name", "allocated_amount"),
+		"Payment Entry Deduction": ("amount",),
 		"Advance Taxes and Charges": (
 			"account_head",
 			"charge_type",
@@ -327,9 +346,15 @@ RECEIPT_FIELDS = MappingProxyType(
 			"posting_date",
 			"customer",
 			"customer_name",
+			"currency",
 			"is_return",
 			"return_against",
+			"is_opening",
+			"is_pos",
+			"base_write_off_amount",
+			"base_rounding_adjustment",
 		),
+		"Sales Invoice Item": ("income_account",),
 		"Payment Ledger Entry": (
 			"voucher_type",
 			"voucher_no",
@@ -339,10 +364,16 @@ RECEIPT_FIELDS = MappingProxyType(
 			"amount",
 			"delinked",
 		),
+		"Unreconcile Payment": ("company", "voucher_type", "voucher_no"),
+		"Unreconcile Payment Entries": ("reference_doctype", "reference_name"),
+		"Journal Entry": ("company", "posting_date"),
+		"Journal Entry Account": ("reference_type", "reference_name", "party_type", "party", "credit"),
+		"GL Entry": ("company", "voucher_type", "voucher_no", "remarks"),
 	}
 )
 _PAYMENT = "Payment Entry"
-_RECEIVED_BY = ("Payment Entry", "Journal Entry")
+_JOURNAL = "Journal Entry"
+_RECEIVED_BY = (_PAYMENT, _JOURNAL)
 
 type _Order = tuple[date, datetime, str]
 
@@ -353,21 +384,34 @@ def load_receipts(
 	to_date: date | str,
 	not_due_accounts: Collection[str],
 	taxation_for: Callable[[int], Taxation],
+	period_of: Callable[[date], tuple[Period, date | None]],
+	books_start: date | None = None,
 ) -> Receipts:
-	"""Bei Ist-Versteuerung: the company's submitted Payment Entries received from customers from ``from_date`` to
-	``to_date``, both included, on Sales Invoices, as steuerbote.ustva.receipts reads them; it only reads.
+	"""Bei Ist-Versteuerung: the payments of the company's customers from ``from_date`` to ``to_date``, both included,
+	as steuerbote.ustva.receipts reads them; it only reads.
 
-	Per payment and invoice paid: the amount allocated, the tax of the invoice per account not yet due (the numbers
-	``not_due_accounts``) after its credit notes up to the payment, the tax earlier payments moved from these accounts,
-	the open amount of the invoice before the payment (Payment Ledger Entry) and whether the payment settles it, and
-	the taxation of the year of the invoice by ``taxation_for``. The tax stays on „Umsatzsteuer nicht fällig“ until
-	the payment (DATEV Dok.-Nr. 1080673), so the ledger of the invoice and its credit notes on these accounts is its
-	tax not yet due. Beside them every row of the payments' tables of taxes, and the credit notes of the period with
-	the amount received on their invoice before them. One voucher is earlier than another on an invoice by the posting
-	date of its Payment Ledger Entry against the invoice, then by the time that entry was made."""
+	Per Payment Entry and Sales Invoice it pays, and per Journal Entry that takes an amount off a Sales Invoice: the
+	amount allocated, the tax of the invoice per account not yet due (the numbers ``not_due_accounts``) after its credit
+	notes up to the payment, the tax earlier Payment Entries moved from these accounts, the open amount of the invoice
+	before the payment (Payment Ledger Entry) and whether the payment settles it, and the taxation of the year of the
+	invoice by ``taxation_for``. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
+	1080673), so the ledger of the invoice and its credit notes on these accounts is its tax not yet due. A Payment
+	Entry that names no invoice is one receipt without an invoice.
+
+	With them the facts of the cases that hold the return: the amount not allocated, the deductions, a currency other
+	than the company's, a payment to the customer and whether the invoice it names is a credit note, an invoice that is
+	an opening entry or dated before ``books_start``, the invoices whose allocation an Unreconcile Payment undid, and
+	for a cancelled Payment Entry, posted or cancelled in the time, the day of its cancellation (when its reversal was
+	entered) with the period of its posting date and the day that period was first filed, by ``period_of``. Beside
+	them every row of the tables of taxes of the Payment Entries that stand, the credit notes of the period with the
+	amount received on their invoice before them, and the Sales Invoices of the period with the facts of their cases.
+	One voucher is earlier than another on an invoice by the posting date of its Payment Ledger Entry against the
+	invoice, then by the time that entry was made."""
+	currency = frappe.db.get_value("Company", company, "default_currency")
 	payments = _payments(company, from_date, to_date)
+	journals = _journal_receipts(company, from_date, to_date)
 	references = _references(payments)
-	invoices = sorted({row.reference_name for row in references})
+	invoices = sorted({row.reference_name for row in (*references, *journals)})
 	paying = _payments_of(invoices)
 	notes_of = _credit_notes_of(invoices)
 	taxes = _not_due_taxes(
@@ -375,38 +419,86 @@ def load_receipts(
 	)
 	ledger = _PaymentLedger(invoices)
 	moves = _moved(paying)
-	years = {row.name: getdate(row.posting_date).year for row in _sales_invoices(invoices)}
+	facts = {row.name: row for row in _sales_invoices(invoices)}
+	deductions = _deductions(payments)
+	undone = _unreconciled(company, payments)
+
+	def receipt(voucher, invoice: str, allocated: Decimal, **known) -> Receipt:
+		when = ledger.at(invoice, voucher)
+		tax = dict(taxes.get(invoice, {}))
+		for note in notes_of.get(invoice, ()):
+			if getdate(note.posting_date) <= when[0]:
+				for account, amount in taxes.get(note.name, {}).items():
+					if account in tax:
+						tax[account] += amount
+		moved: dict[str, Decimal] = {}
+		for earlier, account, amount in moves.get(invoice, ()):
+			if ledger.at(invoice, paying[earlier]) < when:
+				moved[account] = moved.get(account, ZERO) + amount
+		before = ledger.open_before(invoice, when)
+		invoice_facts = facts[invoice]
+		invoice_currency = (
+			invoice_facts.currency if invoice_facts.currency not in ("", None, currency) else ""
+		)
+		return Receipt(
+			posting_date=getdate(voucher.posting_date),
+			invoice=invoice,
+			allocated=allocated,
+			invoice_tax=tax,
+			transferred_before=moved,
+			settles=allocated >= before,
+			outstanding=before,
+			invoice_taxation=taxation_for(getdate(invoice_facts.posting_date).year),
+			invoice_before_start=invoice_facts.is_opening == "Yes"
+			or (books_start is not None and getdate(invoice_facts.posting_date) < books_start),
+			invoice_is_return=bool(invoice_facts.is_return),
+			**{"currency": invoice_currency, **known},
+		)
+
 	receipts = []
 	for payment in payments:
-		for row in (row for row in references if row.parent == payment.name):
-			invoice = row.reference_name
-			when = ledger.at(invoice, payment)
-			tax = dict(taxes.get(invoice, {}))
-			for note in notes_of.get(invoice, ()):
-				if getdate(note.posting_date) <= when[0]:
-					for account, amount in taxes.get(note.name, {}).items():
-						if account in tax:
-							tax[account] += amount
-			moved: dict[str, Decimal] = {}
-			for earlier, account, amount in moves.get(invoice, ()):
-				if ledger.at(invoice, paying[earlier]) < when:
-					moved[account] = moved.get(account, ZERO) + amount
-			before = ledger.open_before(invoice, when)
-			allocated = _cents(row.allocated_amount)
+		known = {
+			"payment": f"{_PAYMENT}:{payment.name}",
+			"party": party_label(payment.party, payment.party_name),
+			"unallocated": _cents(payment.unallocated_amount),
+			"deductions": deductions.get(payment.name, ZERO),
+			"to_customer": payment.payment_type == "Pay",
+			"unreconciled": undone.get(payment.name, ()),
+		}
+		other = next(
+			(
+				found
+				for found in (payment.paid_from_account_currency, payment.paid_to_account_currency)
+				if found and found != currency
+			),
+			"",
+		)
+		if other:
+			known["currency"] = other
+		if payment.cancelled_on is not None:
+			period, filed_on = period_of(getdate(payment.posting_date))
+			known |= {"cancelled_on": payment.cancelled_on, "period": period, "period_filed_on": filed_on}
+		rows = [row for row in references if row.parent == payment.name]
+		for row in rows:
+			receipts.append(receipt(payment, row.reference_name, _cents(row.allocated_amount), **known))
+		if not rows:
 			receipts.append(
 				Receipt(
-					payment=f"{_PAYMENT}:{payment.name}",
 					posting_date=getdate(payment.posting_date),
-					invoice=invoice,
-					allocated=allocated,
-					invoice_tax=tax,
-					transferred_before=moved,
-					settles=allocated >= before,
-					party=party_label(payment.party, payment.party_name),
-					outstanding=before,
-					invoice_taxation=taxation_for(years[invoice]),
+					invoice="",
+					allocated=ZERO,
+					invoice_tax={},
+					transferred_before={},
+					settles=False,
+					**known,
 				)
 			)
+	for journal in journals:
+		known = {
+			"payment": f"{_JOURNAL}:{journal.name}",
+			"party": party_label(journal.party, journal.party_name),
+		}
+		receipts.append(receipt(journal, journal.reference_name, _cents(journal.credit), **known))
 	return Receipts(
 		receipts=receipts,
 		transfers=[
@@ -419,9 +511,10 @@ def load_receipts(
 				amount=_cents(row.tax_amount),
 				description=row.description or "",
 			)
-			for row in _tax_rows([payment.name for payment in payments])
+			for row in _tax_rows([payment.name for payment in payments if payment.cancelled_on is None])
 		],
 		credit_notes=_received_before_notes(company, from_date, to_date),
+		invoices=_invoices_of_period(company, from_date, to_date),
 	)
 
 
@@ -482,20 +575,196 @@ def not_due_balances(company: str, day: date | str, not_due_accounts: Collection
 
 
 def _payments(company: str, from_date: date | str, to_date: date | str) -> list:
+	"""The Payment Entries of customers, received or paid to them: those that stand, posted in the time, and those
+	cancelled, posted or cancelled in the time, each with the day of its cancellation or None; a cancelled one without
+	reversing entries is taken as cancelled on the day it was last changed."""
+	cancelled = _cancelled_on(company)
+	in_time = {name for name, day in cancelled.items() if getdate(from_date) <= day <= getdate(to_date)}
 	payment = frappe.qb.DocType(_PAYMENT)
-	return (
+	posted = payment.posting_date.between(from_date, to_date)
+	rows = (
 		frappe.qb.from_(payment)
-		.select(payment.name, payment.posting_date, payment.creation, payment.party, payment.party_name)
+		.select(
+			payment.name,
+			payment.docstatus,
+			payment.posting_date,
+			payment.creation,
+			payment.modified,
+			payment.payment_type,
+			payment.party,
+			payment.party_name,
+			payment.unallocated_amount,
+			payment.paid_from_account_currency,
+			payment.paid_to_account_currency,
+		)
 		.where(payment.company == company)
-		.where(payment.docstatus == 1)
-		.where(payment.payment_type == "Receive")
 		.where(payment.party_type == "Customer")
-		.where(payment.posting_date.between(from_date, to_date))
+		.where(payment.payment_type.isin(["Receive", "Pay"]))
+		.where(
+			((payment.docstatus == 1) & posted)
+			| ((payment.docstatus == 2) & (posted | payment.name.isin(sorted(in_time) or [""])))
+		)
 		.orderby(payment.posting_date)
 		.orderby(payment.creation)
 		.orderby(payment.name)
 		.run(as_dict=True)
 	)
+	for row in rows:
+		row.cancelled_on = (cancelled.get(row.name) or getdate(row.modified)) if row.docstatus == 2 else None
+	return rows
+
+
+def _cancelled_on(company: str) -> dict[str, date]:
+	"""The day each Payment Entry of the company was cancelled: when the first of its reversing GL Entries was
+	entered, the day „Unveränderliches Hauptbuch aktivieren“ also posts them on."""
+	gl_entry = frappe.qb.DocType("GL Entry")
+	rows = (
+		frappe.qb.from_(gl_entry)
+		.select(gl_entry.voucher_no, Min(gl_entry.creation).as_("entered"))
+		.where(gl_entry.company == company)
+		.where(gl_entry.voucher_type == _PAYMENT)
+		.where(Coalesce(gl_entry.remarks, "").like(f"{REVERSAL_REMARKS}%"))
+		.groupby(gl_entry.voucher_no)
+		.run(as_dict=True)
+	)
+	return {row.voucher_no: getdate(row.entered) for row in rows}
+
+
+def _journal_receipts(company: str, from_date: date | str, to_date: date | str) -> list:
+	"""The rows of submitted Journal Entries posted in the time that take an amount off a customer's Sales Invoice."""
+	journal = frappe.qb.DocType(_JOURNAL)
+	row = frappe.qb.DocType("Journal Entry Account")
+	customer = frappe.qb.DocType("Customer")
+	return (
+		frappe.qb.from_(row)
+		.inner_join(journal)
+		.on(journal.name == row.parent)
+		.left_join(customer)
+		.on(customer.name == row.party)
+		.select(
+			journal.name,
+			journal.posting_date,
+			journal.creation,
+			row.reference_name,
+			row.party,
+			customer.customer_name.as_("party_name"),
+			row.credit,
+		)
+		.where(row.parenttype == _JOURNAL)
+		.where(journal.company == company)
+		.where(journal.docstatus == 1)
+		.where(journal.posting_date.between(from_date, to_date))
+		.where(row.reference_type == "Sales Invoice")
+		.where(row.party_type == "Customer")
+		.where(row.credit > 0)
+		.orderby(journal.posting_date)
+		.orderby(journal.name)
+		.orderby(row.idx)
+		.run(as_dict=True)
+	)
+
+
+def _deductions(payments: list) -> dict[str, Decimal]:
+	"""The sum of the table of deductions of each payment."""
+	if not payments:
+		return {}
+	deduction = frappe.qb.DocType("Payment Entry Deduction")
+	rows = (
+		frappe.qb.from_(deduction)
+		.select(deduction.parent, Sum(deduction.amount).as_("amount"))
+		.where(deduction.parenttype == _PAYMENT)
+		.where(deduction.parent.isin([payment.name for payment in payments]))
+		.groupby(deduction.parent)
+		.run(as_dict=True)
+	)
+	return {row.parent: _cents(row.amount) for row in rows if _cents(row.amount)}
+
+
+def _unreconciled(company: str, payments: list) -> dict[str, tuple[str, ...]]:
+	"""The Sales Invoices whose allocation to each payment a submitted Unreconcile Payment undid."""
+	if not payments:
+		return {}
+	undo = frappe.qb.DocType("Unreconcile Payment")
+	entry = frappe.qb.DocType("Unreconcile Payment Entries")
+	rows = (
+		frappe.qb.from_(entry)
+		.inner_join(undo)
+		.on(undo.name == entry.parent)
+		.select(undo.voucher_no, entry.reference_name)
+		.where(entry.parenttype == "Unreconcile Payment")
+		.where(undo.company == company)
+		.where(undo.docstatus == 1)
+		.where(undo.voucher_type == _PAYMENT)
+		.where(undo.voucher_no.isin([payment.name for payment in payments]))
+		.where(entry.reference_doctype == "Sales Invoice")
+		.orderby(undo.voucher_no)
+		.orderby(entry.reference_name)
+		.run(as_dict=True)
+	)
+	found: dict[str, list[str]] = {}
+	for row in rows:
+		if row.reference_name not in found.setdefault(row.voucher_no, []):
+			found[row.voucher_no].append(row.reference_name)
+	return {payment: tuple(names) for payment, names in found.items()}
+
+
+def _invoices_of_period(company: str, from_date: date | str, to_date: date | str) -> list[SalesInvoice]:
+	"""The company's submitted Sales Invoices posted in the time with the facts of their cases: a payment in the
+	invoice, the write-off and rounding adjustment in company currency, whether it has tax rows, and the numbers of
+	the revenue accounts of its items."""
+	invoice = frappe.qb.DocType("Sales Invoice")
+	rows = (
+		frappe.qb.from_(invoice)
+		.select(
+			invoice.name,
+			invoice.customer,
+			invoice.customer_name,
+			invoice.is_pos,
+			invoice.base_write_off_amount,
+			invoice.base_rounding_adjustment,
+		)
+		.where(invoice.company == company)
+		.where(invoice.docstatus == 1)
+		.where(invoice.posting_date.between(from_date, to_date))
+		.orderby(invoice.posting_date)
+		.orderby(invoice.name)
+		.run(as_dict=True)
+	)
+	names = [row.name for row in rows]
+	if not names:
+		return []
+	taxed = set(
+		frappe.get_all(
+			"Sales Taxes and Charges",
+			filters={"parenttype": "Sales Invoice", "parent": ["in", names]},
+			pluck="parent",
+		)
+	)
+	item = frappe.qb.DocType("Sales Invoice Item")
+	account = frappe.qb.DocType("Account")
+	accounts: dict[str, set[str]] = {}
+	for row in (
+		frappe.qb.from_(item)
+		.inner_join(account)
+		.on(account.name == item.income_account)
+		.select(item.parent, account.account_number, account.name)
+		.where(item.parenttype == "Sales Invoice")
+		.where(item.parent.isin(names))
+		.run(as_dict=True)
+	):
+		accounts.setdefault(row.parent, set()).add((row.account_number or row.name).strip())
+	return [
+		SalesInvoice(
+			invoice=f"Sales Invoice:{row.name}",
+			party=party_label(row.customer, row.customer_name),
+			is_pos=bool(row.is_pos),
+			write_off=_cents(row.base_write_off_amount),
+			rounding_adjustment=_cents(row.base_rounding_adjustment),
+			has_taxes=row.name in taxed,
+			accounts=tuple(sorted(accounts.get(row.name, ()))),
+		)
+		for row in rows
+	]
 
 
 def _references(payments: list) -> list:
@@ -594,7 +863,13 @@ def _sales_invoices(names: list[str]) -> list:
 	invoice = frappe.qb.DocType("Sales Invoice")
 	return (
 		frappe.qb.from_(invoice)
-		.select(invoice.name, invoice.posting_date, invoice.customer, invoice.customer_name)
+		.select(
+			invoice.name,
+			invoice.posting_date,
+			invoice.currency,
+			invoice.is_return,
+			invoice.is_opening,
+		)
 		.where(invoice.name.isin(names))
 		.run(as_dict=True)
 	)
