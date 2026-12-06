@@ -145,6 +145,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		from steuerbote.steuerbote.doctype.vat_return_late_change.vat_return_late_change import (
 			VATReturnLateChange,
 		)
+		from steuerbote.steuerbote.doctype.vat_return_receipt.vat_return_receipt import VATReturnReceipt
 		from steuerbote.steuerbote.doctype.vat_return_register_reconciliation.vat_return_register_reconciliation import (
 			VATReturnRegisterReconciliation,
 		)
@@ -181,6 +182,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		period_label: DF.Data | None
 		provisional: DF.Check
 		ready: DF.Check
+		receipts: DF.Table[VATReturnReceipt]
 		register_reconciliation: DF.Table[VATReturnRegisterReconciliation]
 		regelbesteuerung_from: DF.Date | None
 		remarks: DF.SmallText | None
@@ -195,6 +197,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			"3 = Facts are to be examined in depth by a person.",
 			"4 = Several of the reasons above apply (multiple choice).",
 		]
+		taxation: DF.Literal["Soll", "Ist"]
 		to_date: DF.Date | None
 		transmission_in_progress: DF.Check
 		unmapped: DF.Table[VATReturnUnmappedAccount]
