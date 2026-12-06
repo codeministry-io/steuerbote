@@ -35,6 +35,21 @@ the period, whose every difference would only be the ledger amount; the opening 
 and the return leaves out with the opening entries (steuerbote.ledger); the accounts the defaults leave without
 Kennzahl on purpose; accounts without a place in the mapping, watched accounts and accounts without number, none of
 which enters a Kennzahl; and accounts of a Kennzahl the register does not reconcile.
+
+Bei Ist-Versteuerung (``Mapping.taxation``, § 20 UStG) the tax of a supply falls due in the period in which the
+consideration is received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG): an invoice books its tax on the account of the
+output tax not yet due, and the payment moves the tax of the amount received to the due account (DATEV Dok.-Nr.
+1080673). Kz 81 and 86 then take their base from the due accounts (mapping.py, calculation.py) and no invoice of the
+Sales Register shows it. So for each Kennzahl with a base from its due accounts the Sales Register is compared with
+the revenue accounts of the Kennzahl in the ledger (a row with ``revenue``), and its tax with the accounts not yet due
+of the Verprobungen. The Payment Entries that move the tax from an account not yet due to a due one of its pair
+(receipts.transfer_pairs) are left out of the balance of the account not yet due, as the register lists no payment;
+any other posting on it is a difference. The Kennzahl itself stands in a row compared with nothing
+(``Reason.FROM_TRANSFERS``): the base the return reports from the moves of the period, the balance of its due accounts
+in the lines the return is computed from divided by its rate (rounding.base_from_tax). The vouchers reported in another
+period give such a Kennzahl no information row, as its revenue accounts feed no Kennzahl; and what an invoice books on
+a due account, which the Verprobung against the account not yet due names as a deviation, is named apart
+(``Reason.DUE_ACCOUNT``). The Purchase Register and every other Kennzahl are reconciled as under Soll.
 """
 
 from collections.abc import Collection, Iterable
@@ -44,11 +59,12 @@ from decimal import Decimal
 from enum import Enum, StrEnum
 from types import MappingProxyType
 
-from steuerbote.ustva.calculation import LedgerLine
+from steuerbote.ustva.calculation import PAYMENT_ENTRY, LedgerLine
 from steuerbote.ustva.kennzahlen import Kennzahl, Kind
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side, TaxCheck, is_account_number
 from steuerbote.ustva.plausibility import Code, Figures, Hint
-from steuerbote.ustva.rounding import ZERO, require_decimal, to_cents
+from steuerbote.ustva.receipts import transfer_pairs
+from steuerbote.ustva.rounding import ZERO, base_from_tax, require_decimal, to_cents
 
 
 class Register(StrEnum):
@@ -100,6 +116,7 @@ _KENNZAHLEN: MappingProxyType[Register, frozenset[str]] = MappingProxyType(
 class Reason(Enum):
 	"""Why amounts are not compared, as a row names it, in the order of the rows."""
 
+	FROM_TRANSFERS = "Bei Ist aus den Umbuchungen der Zahlungen des Zeitraums, nicht abgeglichen"
 	REPORTED_HERE = "In einem anderen Zeitraum gebucht, in dieser Meldung"
 	REPORTED_ELSEWHERE = "In diesem Zeitraum gebucht, in der Meldung eines anderen Zeitraums"
 	NO_ACCOUNT = "Keine Rechnung des Zeitraums bucht auf ein Konto, nicht abgeglichen"
@@ -107,6 +124,7 @@ class Reason(Enum):
 	DELIBERATELY_WITHOUT_KENNZAHL = "Konten bewusst ohne Kennzahl"
 	NO_PLACE = "Konten ohne Platz in der Kontenzuordnung"
 	WATCHED = "Beobachtete Konten"
+	DUE_ACCOUNT = "Fällige Konten, auf die bei Ist nur die Zahlung umbucht"
 	OTHER_REGISTER = "Konten von Kennzahlen, die diese Übersicht nicht abgleicht"
 	NO_NUMBER = "Konten ohne Kontonummer"
 
@@ -142,7 +160,8 @@ class Row:
 	A row compares the Bemessungsgrundlage of a Kennzahl (``kennzahl``) or the tax on a tax account
 	(``account_number``, with ``kennzahl`` when a rule maps it to one). A row not compared has the ``reason`` and the
 	``accounts`` behind its amount and no ledger amount; an information row on vouchers reported in another period
-	names their Kennzahl and, in ``accounts``, the vouchers.
+	names their Kennzahl and, in ``accounts``, the vouchers. Bei Ist a row with ``revenue`` compares the revenue accounts
+	of a Kennzahl that takes its base from its due accounts, and the row of that Kennzahl is compared with nothing.
 	"""
 
 	register: Register
@@ -152,6 +171,7 @@ class Row:
 	account_number: str = ""
 	reason: Reason | None = None
 	accounts: tuple[str, ...] = ()
+	revenue: bool = False
 
 	@property
 	def compared(self) -> bool:
@@ -179,11 +199,15 @@ class _Roles:
 		self.position = {number: index for index, number in enumerate(catalogue)}
 		self.bases: dict[Register, dict[str, list[AccountRule]]] = {register: {} for register in Register}
 		self.taxes: dict[Register, list[_TaxAccount]] = {register: [] for register in Register}
+		# Bei Ist the rules that give the base of a Kennzahl from its due accounts; none under Soll.
+		self.due: dict[Register, dict[str, list[AccountRule]]] = {register: {} for register in Register}
 		for rule in mapping.rules:
 			register = _register_of(rule.kennzahl)
 			if register is None:
 				continue
-			if catalogue[rule.kennzahl].kind is Kind.BASE:
+			if rule.base_from_tax:
+				self.due[register].setdefault(rule.kennzahl, []).append(rule)
+			elif catalogue[rule.kennzahl].kind is Kind.BASE:
 				self.bases[register].setdefault(rule.kennzahl, []).append(rule)
 			else:
 				position = self.position[rule.kennzahl]
@@ -202,6 +226,10 @@ class _Roles:
 		"""The accounts the register reconciles."""
 		bases = {rule.account_number for rules in self.bases[register].values() for rule in rules}
 		return bases | {tax.account_number for tax in self.taxes[register]}
+
+	def due_accounts(self, register: Register) -> set[str]:
+		"""The due accounts that give the base of a Kennzahl of the register, bei Ist."""
+		return {rule.account_number for rules in self.due[register].values() for rule in rules}
 
 
 def _register_of(kennzahl: str) -> Register | None:
@@ -248,9 +276,10 @@ def reconcile(
 	"""
 	lines = tuple(lines)
 	ledger = tuple(ledger)
+	reported = tuple(reported) if reported is not None else ledger
 	roles = _Roles(mapping)
-	balances = _Balances(ledger)
-	moved = _moved(roles, ledger, tuple(reported) if reported is not None else ledger)
+	balances = _Balances(_without_moves(ledger, mapping))
+	moved = _moved(roles, ledger, reported)
 	rows: list[Row] = []
 	for register in Register:
 		of_register = [line for line in lines if line.register is register]
@@ -258,8 +287,52 @@ def reconcile(
 			register, of_register, roles, balances, mapping, frozenset(deliberately_without_kennzahl)
 		)
 		at = sum(1 for row in found if row.compared)
-		rows.extend([*found[:at], *moved[register], *found[at:]])
+		revenue = {row.kennzahl for row in found[:at] if row.revenue}
+		from_transfers = _from_transfers(register, roles, mapping, reported, revenue)
+		rows.extend([*found[:at], *from_transfers, *moved[register], *found[at:]])
 	return tuple(rows)
+
+
+def _without_moves(ledger: tuple[LedgerLine, ...], mapping: Mapping) -> tuple[LedgerLine, ...]:
+	"""The ledger lines without those of the Payment Entries that move tax from an account not yet due to a due one of
+	its pair, on the account not yet due: the moves of the payments, bei Ist (receipts.transfer_pairs, DATEV Dok.-Nr.
+	1080673). Under Soll there is no pair and every line stays."""
+	pairs = transfer_pairs(mapping)
+	if not pairs:
+		return ledger
+	posted: dict[str, set[str]] = {}
+	for line in ledger:
+		if line.voucher is not None and line.voucher.startswith(PAYMENT_ENTRY):
+			posted.setdefault(line.account_number, set()).add(line.voucher)
+	moves = {
+		(pair.not_due, voucher)
+		for pair in pairs
+		for voucher in posted.get(pair.not_due, set())
+		if any(voucher in posted.get(due, set()) for due in pair.due)
+	}
+	return tuple(line for line in ledger if (line.account_number, line.voucher) not in moves)
+
+
+def _from_transfers(
+	register: Register,
+	roles: _Roles,
+	mapping: Mapping,
+	reported: tuple[LedgerLine, ...],
+	revenue: Collection[str],
+) -> list[Row]:
+	"""Bei Ist the row of each Kennzahl that takes its base from its due accounts, in the order of the form: the base
+	the return reports from the moves, compared with nothing, when there is one or its revenue accounts are compared."""
+	found = []
+	balances = _Balances(reported)
+	for kennzahl, rules in sorted(roles.due[register].items(), key=lambda item: roles.position[item[0]]):
+		tax = sum((balances.balance(rule.account_number, rule.side) for rule in rules), ZERO)
+		base = base_from_tax(tax, mapping.catalogue[kennzahl].rate)
+		if base or kennzahl in revenue:
+			accounts = tuple(rule.account_number for rule in rules)
+			found.append(
+				Row(register, base, kennzahl=kennzahl, reason=Reason.FROM_TRANSFERS, accounts=accounts)
+			)
+	return found
 
 
 def _moved(
@@ -275,6 +348,8 @@ def _moved(
 		for kennzahl, rules in sorted(
 			roles.bases[register].items(), key=lambda item: roles.position[item[0]]
 		):
+			if kennzahl in roles.due[register]:
+				continue
 			sides = {rule.account_number: rule.side for rule in rules}
 			before, after = _by_voucher(posted, sides), _by_voucher(reported, sides)
 			moved: dict[Reason, dict[str, Decimal]] = {}
@@ -328,7 +403,9 @@ def _rows(
 	shown: dict[str, Decimal] = {}
 	apart: dict[Reason, dict[str, Decimal]] = {}
 	for line in lines:
-		reason = _reason(line, reconciled, mapping, deliberately_without_kennzahl)
+		reason = _reason(
+			line, reconciled, roles.due_accounts(register), mapping, deliberately_without_kennzahl
+		)
 		if reason is None:
 			shown[line.account_number] = shown.get(line.account_number, ZERO) + line.amount
 		else:
@@ -356,7 +433,11 @@ def _rows(
 
 
 def _reason(
-	line: RegisterLine, reconciled: set[str], mapping: Mapping, deliberately_without_kennzahl: frozenset[str]
+	line: RegisterLine,
+	reconciled: set[str],
+	due: set[str],
+	mapping: Mapping,
+	deliberately_without_kennzahl: frozenset[str],
 ) -> Reason | None:
 	"""Why the amount of a line is not compared; None when its account is one the register reconciles."""
 	number = line.account_number
@@ -372,6 +453,8 @@ def _reason(
 		return Reason.NO_PLACE
 	if any(watched.account_number == number for watched in mapping.watched):
 		return Reason.WATCHED
+	if number in due:
+		return Reason.DUE_ACCOUNT
 	return Reason.OTHER_REGISTER
 
 
@@ -390,7 +473,8 @@ def _base_rows(
 		)
 		ledger = sum((balances.balance(rule.account_number, rule.side) for rule in rules), ZERO)
 		if amount or ledger:
-			row = Row(register, to_cents(amount), to_cents(ledger), kennzahl=kennzahl)
+			revenue = kennzahl in roles.due[register]
+			row = Row(register, to_cents(amount), to_cents(ledger), kennzahl=kennzahl, revenue=revenue)
 			found.append(((roles.position[kennzahl], 0, ""), row))
 	return found
 
@@ -421,7 +505,12 @@ def subject(row: Row, catalogue: ReadOnlyMapping[str, Kennzahl], names: ReadOnly
 		return f"{row.reason.value}: {', '.join(row.accounts)}" if row.accounts else row.reason.value
 	if row.account_number:
 		return _account(row.account_number, names)
-	return f"Kz {row.kennzahl} {catalogue[row.kennzahl].label}"
+	return f"{_kennzahl(row)} {catalogue[row.kennzahl].label}"
+
+
+def _kennzahl(row: Row) -> str:
+	"""How a compared row names its Kennzahl: bei Ist the revenue accounts of it, see the module."""
+	return f"Erlöskonten der Kz {row.kennzahl}" if row.revenue else f"Kz {row.kennzahl}"
 
 
 def _account(number: str, names: ReadOnlyMapping[str, str]) -> str:
@@ -435,7 +524,7 @@ def hints(rows: Iterable[Row], names: ReadOnlyMapping[str, str], figures: Figure
 	for row in rows:
 		if not row.difference:
 			continue
-		who = _account(row.account_number, names) if row.account_number else f"Kz {row.kennzahl}"
+		who = _account(row.account_number, names) if row.account_number else _kennzahl(row)
 		text = (
 			f"{who}: Laut {NAMES[row.register]} {figures.money(row.register_amount)}, laut Hauptbuch "
 			f"{figures.money(row.ledger_amount)}; die Differenz von {figures.money(row.difference)} braucht vor "
