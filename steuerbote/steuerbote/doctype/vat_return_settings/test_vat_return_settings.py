@@ -9,8 +9,10 @@ from frappe.translate import clear_cache as clear_translation_cache
 
 from steuerbote.eric.runtime import RuntimeInfo
 from steuerbote.steuerbote.doctype.eric_settings.eric_settings import eric_log_root
+from steuerbote.tests import helpers
 from steuerbote.tests.helpers import insert_record, make_user
 from steuerbote.ustva import Rhythm
+from steuerbote.ustva.mapping import Taxation
 from steuerbote.zm.rhythm import Rhythm as ZmRhythm
 from steuerbote.zm.rhythm import Rule as ZmRule
 
@@ -443,3 +445,30 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 					with self.assertRaises(frappe.PermissionError):
 						settings.save()
 				self.assertEqual(frappe.has_permission("VAT Return Settings", "create"), may_change)
+
+	def test_the_taxation_of_every_year_is_the_taxation_of_the_settings(self):
+		"""taxation_for is the one reader of the Besteuerung, called with the year of a period; the settings know only
+		Soll, the vereinbarte Entgelte of § 16 Abs. 1 Satz 1 UStG, so every year is Soll."""
+		self.make_settings().insert()
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual(settings.taxation_type, "Soll")
+		for year in (2025, 2026, 2027, 2099):
+			with self.subTest(year=year):
+				self.assertIs(settings.taxation_for(year), Taxation.SOLL)
+
+	def test_the_test_helper_makes_one_year_of_one_company_ist(self):
+		"""The Frappe tests reach a year bei Ist through helpers.ist_year, which no code outside the tests calls; any
+		other year and any other company keep the taxation of their settings, and after the block every year is Soll
+		again."""
+		self.make_settings().insert()
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		other = frappe.get_doc(
+			{"doctype": "VAT Return Settings", "company": CONTACT_COMPANY, "taxation_type": "Soll"}
+		)
+		with helpers.ist_year(COMPANY, 2027):
+			self.assertIs(settings.taxation_for(2027), Taxation.IST)
+			self.assertIs(frappe.get_doc("VAT Return Settings", COMPANY).taxation_for(2027), Taxation.IST)
+			self.assertIs(settings.taxation_for(2026), Taxation.SOLL)
+			self.assertIs(settings.taxation_for(2028), Taxation.SOLL)
+			self.assertIs(other.taxation_for(2027), Taxation.SOLL)
+		self.assertIs(settings.taxation_for(2027), Taxation.SOLL)

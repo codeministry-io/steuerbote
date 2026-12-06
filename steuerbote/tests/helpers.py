@@ -5,8 +5,10 @@ ERPNext's test records or on another module's data.
 """
 
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 import frappe
 from erpnext.accounts.utils import get_fiscal_year
@@ -14,6 +16,7 @@ from frappe.model.document import Document
 from frappe.utils import getdate
 
 from steuerbote.ledger import EXCLUDE_FIELD
+from steuerbote.ustva import Taxation
 
 ROOT_ACCOUNTS = {
 	"Asset": "Assets",
@@ -751,3 +754,23 @@ def acknowledge_errors(doc: Document, reason: str) -> Document:
 		doc.acknowledge_finding(name, reason)
 	doc.reload()
 	return doc
+
+
+def ist_year(company: str, year: int) -> AbstractContextManager[object]:
+	"""Within the block, VAT Return Settings.taxation_for gives Ist for one calendar year of one company and the
+	taxation of the settings for every other year and company.
+
+	The settings offer no Ist yet, so the Frappe tests of the Ist-Versteuerung reach a year bei Ist only through this
+	helper; code outside the tests never calls it. Use it as ``with ist_year(company, 2027):`` or through
+	``self.enterContext``.
+	"""
+	from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import VATReturnSettings
+
+	taxation_of_the_settings = VATReturnSettings.taxation_for
+
+	def taxation_for(settings: Document, given_year: int) -> Taxation:
+		if settings.company == company and int(given_year) == year:
+			return Taxation.IST
+		return taxation_of_the_settings(settings, given_year)
+
+	return patch.object(VATReturnSettings, "taxation_for", taxation_for)
