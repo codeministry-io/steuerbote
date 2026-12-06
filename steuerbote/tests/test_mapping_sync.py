@@ -1043,6 +1043,36 @@ class AnnualSplitTest(TestCase):
 			annual_split("SKR03", [rule_row("8400")], [], [], [], ANNUAL_YEAR + 1)
 
 
+class IstAnnualTest(TestCase):
+	"""Bei Ist the annual return splits and checks the rows of the mapping for the taxation they are for, with the
+	bases of Kz 81 and 86 from the due tax accounts (base_from_tax), as the Voranmeldung reads them."""
+
+	rules = (rule_row("8400", "81"), rule_row("1776", "81", base_from_tax=1))
+	checks = (check_row("Umsatzsteuer nicht fällig 19 %", "8400", "1766", side="credit", derived_base="81"),)
+
+	def test_the_split_of_the_rows_of_ist_is_for_ist(self):
+		result = annual_split("SKR03", self.rules, self.checks, [], [], ANNUAL_YEAR, Taxation.IST)
+		self.assertIs(result.mapping.taxation, Taxation.IST)
+		self.assertEqual((result.field_of("8400"), result.field_of("1776")), ("E3003303", "E3003303"))
+		with self.assertRaisesRegex(MappingError, "account 1776: base_from_tax is only for Ist"):
+			annual_split("SKR03", self.rules, self.checks, [], [], ANNUAL_YEAR)
+
+	def test_saving_a_mapping_of_ist_checks_its_annual_fields(self):
+		check_annual_rows(
+			"SKR03", self.rules, self.checks, [], [annual_row("3552")], ANNUAL_YEAR, Taxation.IST
+		)
+		with self.assertRaisesRegex(SplitError, "Form USt 2 A 2026 has no field E9999999"):
+			check_annual_rows(
+				"SKR03",
+				(*self.rules, rule_row("8910", annual_field="E9999999")),
+				self.checks,
+				[],
+				[],
+				ANNUAL_YEAR,
+				Taxation.IST,
+			)
+
+
 class AnnualItemsTest(TestCase):
 	"""The annual field of a mapped account and an account only the annual return reads are items of their own."""
 

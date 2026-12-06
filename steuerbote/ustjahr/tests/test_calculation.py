@@ -25,6 +25,7 @@ from steuerbote.ustjahr.calculation import (
 )
 from steuerbote.ustjahr.form import CATALOGUES, SOLL, Finding, Severity
 from steuerbote.ustjahr.split import AnnualRule, Choice, split
+from steuerbote.ustva import Taxation
 from steuerbote.ustva import calculate as calculate_ustva
 from steuerbote.ustva.calculation import AccountBalance, LedgerLine, StatutoryTax
 from steuerbote.ustva.mapping import (
@@ -37,6 +38,7 @@ from steuerbote.ustva.mapping import (
 	WatchedAccount,
 	WatchLevel,
 )
+from steuerbote.ustva.receipts import OpenInvoice, Receipt, Receipts, TransferLine
 from steuerbote.ustva.residence import Supplier, Voucher
 from steuerbote.ustva.rounding import ZERO, tax_from_base, to_full_euros
 
@@ -809,3 +811,58 @@ class StatutoryTaxTest(TestCase):
 		result = calculate(lines, SPLIT, statutory_tax=BOOKED)
 		taxes = {element: result.values[element].form for element in ("E3004402", "E3100903")}
 		self.assertEqual(taxes, {"E3004402": Decimal("0.77"), "E3100903": Decimal("95.10")})
+
+
+IST_MAPPING = Mapping(
+	"SKR03",
+	(AccountRule("8400", "81", Side.CREDIT), AccountRule("1776", "81", Side.CREDIT, base_from_tax=True)),
+	(TaxCheck("Umsatzsteuer nicht fällig 19 %", ("8400",), ("1766",)),),
+	taxation=Taxation.IST,
+	year=2026,
+)
+IST_SPLIT = split(IST_MAPPING)
+PAYMENT = "Payment Entry:ZE-1"
+
+
+class IstTest(TestCase):
+	"""Bei Ist-Versteuerung the year takes the Entgelte received, derived from the tax the payments moved to the due
+	account (§ 13 Abs. 1 Nr. 1 Buchst. b UStG), and its run over the year checks the payments received in it as the
+	Voranmeldung does: an invoice of 1,000 euros paid in the year, one of 300 euros still open at its end."""
+
+	LINES = (
+		*sale("RE-1", "1000", tax_account="1766"),
+		line("1200", debit="1190.00", voucher=PAYMENT),
+		line("1400", credit="1190.00", voucher=PAYMENT),
+		line("1766", debit="190.00", voucher=PAYMENT),
+		line("1776", credit="190.00", voucher=PAYMENT),
+		*sale("RE-2", "300", tax_account="1766"),
+	)
+	RECEIPTS = Receipts(
+		(
+			Receipt(
+				payment=PAYMENT,
+				posting_date=date(2026, 2, 5),
+				invoice="RE-1",
+				allocated=Decimal("1190.00"),
+				invoice_tax={"1766": Decimal("190.00")},
+				transferred_before={},
+				settles=True,
+			),
+		),
+		(
+			TransferLine(PAYMENT, "1766", "Actual", False, "Deduct", Decimal("190.00"), "Umbuchung RE-1"),
+			TransferLine(PAYMENT, "1776", "Actual", False, "Add", Decimal("190.00"), "Umbuchung RE-1"),
+		),
+		open_invoices=(OpenInvoice("RE-2", {"1766": Decimal("57.00")}, {}, settled=False),),
+		not_due_balances={"1766": Decimal("57.00")},
+	)
+
+	def test_the_year_takes_the_entgelte_received_and_checks_the_payments(self):
+		result = calculate(self.LINES, IST_SPLIT, receipts=self.RECEIPTS)
+		self.assertEqual(amounts(result, "E3003303", "E3003304"), (Decimal("1000"), Decimal("190.00")))
+		self.assertEqual([(row.payment, row.invoice) for row in result.ustva.receipts], [(PAYMENT, "RE-1")])
+		self.assertTrue(all(check.passed for check in result.ustva.checks), result.ustva.checks)
+
+	def test_bei_ist_the_payments_received_are_needed(self):
+		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
+			calculate(self.LINES, IST_SPLIT)

@@ -38,6 +38,7 @@ from steuerbote.ustjahr.reconciliation import reconcile
 from steuerbote.ustjahr.rules import RULE
 from steuerbote.ustjahr.soll import Filed, FiledKennzahl, Override, SollError, vorauszahlungssoll
 from steuerbote.ustjahr.split import AnnualRule, Choice, split
+from steuerbote.ustva import Taxation
 from steuerbote.ustva import calculate as calculate_ustva
 from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.carried import Release
@@ -669,6 +670,15 @@ class DetailsTest(TestCase):
 	def test_a_company_without_details_files_its_name_and_kz_133(self):
 		self.assertEqual(
 			bridge.details(YEAR, Company("Muster GmbH"), {}), {"E3000901": "Muster GmbH", "E3002203": "1"}
+		)
+
+	def test_kz_133_files_the_vereinnahmten_entgelte_for_a_year_bei_ist(self):
+		"""„2 = vereinnahmten Entgelten (§ 20 UStG)“ (form USt 2 A 2026, line 21); under Soll it stays 1."""
+		self.assertEqual(
+			bridge.details(YEAR, Company("Muster GmbH"), {}, taxation=Taxation.IST)["E3002203"], "2"
+		)
+		self.assertEqual(
+			bridge.details(YEAR, Company("Muster GmbH"), {}, taxation=Taxation.SOLL)["E3002203"], "1"
 		)
 
 	def test_files_no_postal_code_of_an_address_abroad(self):
