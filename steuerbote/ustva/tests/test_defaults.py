@@ -914,3 +914,249 @@ class DefaultsVersionTest(TestCase):
 					f"The defaults of {chart} changed: raise REVISION in defaults.py and pin the digest of the new "
 					"version in DIGESTS.",
 				)
+
+
+# The defaults bei Ist (§ 20 UStG), account by account. Sources: DATEV-Kontenrahmen SKR 03 and SKR 04 „Gültig für
+# 2026“ for the numbers and names; DATEV Dok.-Nr. 1080673 and 1034841 for the booking: an invoice books its tax on
+# „Umsatzsteuer nicht fällig“ (1766, 1761; 3816, 3811), the payment moves it to „Umsatzsteuer“ (1776, 1771; 3806, 3801).
+IST_FROM_TAX = {"SKR03": (("1776", "81"), ("1771", "86")), "SKR04": (("3806", "81"), ("3801", "86"))}
+IST_NOT_DUE = {
+	"SKR03": {"Umsatzsteuer nicht fällig 19 %": "1766", "Umsatzsteuer nicht fällig 7 %": "1761"},
+	"SKR04": {"Umsatzsteuer nicht fällig 19 %": "3816", "Umsatzsteuer nicht fällig 7 %": "3811"},
+}
+IST_SOLL_LABELS = {
+	"Umsatzsteuer nicht fällig 19 %": "Umsatzsteuer 19 %",
+	"Umsatzsteuer nicht fällig 7 %": "Umsatzsteuer 7 %",
+}
+IST_LEFT_OUT_CHECKS = (
+	"Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen 19 %",
+	"Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen 7 %",
+)
+# Case by case, the accounts whose postings hold the return bei Ist until a Steuerberatung names their treatment with a
+# source (receipts.py): 1 prepayments received, 4 tax without a move to a due account (1760, 1762, 1764 and the
+# domestically taxable EU deliveries), 5 turnover in Kz 87, 76, 77, 43, 48, 60 and 45, 8 the clearing account, 9 cash
+# discounts and reductions, 10 bad debts, 25 unentgeltliche Wertabgaben and benefits in kind.
+IST_CASES = {
+	"SKR03": {
+		1: "1718 1711 1714",
+		4: "1760 1762 1764 8315 8316 8317 8318 8319 8726 2408 8748 1778 8310 8311 8312 8313 8314 8725 2403 8746 1777",
+		5: "8290 8100 8101 8102 8103 8104 8105 8160 8165 8192 2751 8514 8851 8609 8852 8195 8574 8120 8140 8150 8807 "
+		"8827 8515 8625 8626 8627 8628 8629 8194 8575 8338 8320 8321 8322 8323 8324 8325 8326 8327 8328 8329 8339 8331 "
+		"8337 8335",
+		8: "1390",
+		9: "8720 8721 8760 8761 8790 8791 8736 8710 8711 8750 8751 8780 8781 8731 8719 8734 8701 8703 8707 8702 8704 "
+		"8705 8724 8743 8706 8727 8742 8741 8738 8730",
+		10: "2406 2436 2401 2431 2402 2400 2430",
+		25: "8595 8611 8613 8910 8911 8912 8913 8920 8921 8922 8925 8926 8927 8935 8936 8937 8940 8941 8942 8943 8591 "
+		"8915 8916 8917 8930 8931 8932 8933 8945 8946 8947",
+	},
+	"SKR04": {
+		1: "3272 3260 3264",
+		4: "3810 3812 3814 4315 4316 4317 4318 4319 4726 6938 4748 3808 4310 4311 4312 4313 4314 4725 6933 4746 3807",
+		5: "4290 4100 4101 4102 4103 4104 4105 4160 4165 4184 4861 4564 4866 4841 4867 4185 4574 4120 4140 4150 6884 "
+		"4844 4565 4842 4139 4575 4338 4320 4321 4322 4323 4324 4325 4326 4327 4328 4329 4339 4331 4337 4335",
+		8: "1490",
+		9: "4720 4721 4760 4761 4790 4791 4736 4710 4711 4750 4751 4780 4781 4731 4719 4734 4701 4703 4707 4702 4704 "
+		"4705 4724 4743 4706 4727 4742 4741 4738 4730",
+		10: "6936 6286 6931 6281 6932 6930",
+		25: "4945 4947 4948 4620 4621 4622 4623 4624 4625 4626 4640 4641 4642 4643 4644 4645 4646 4660 4661 4662 4663 "
+		"4664 4665 4666 4686 4687 4680 4681 4682 4683 4684 4941 4610 4611 4612 4613 4614 4615 4616 4630 4631 4632 4633 "
+		"4634 4635 4636 4650 4651 4652 4653 4654 4655 4656 4670 4671 4672 4673 4674 4675 4676",
+	},
+}
+# Watched bei Ist beside the watched accounts of Soll: the due accounts of the domestically taxable EU deliveries, whose
+# Verprobungen are left out, and the clearing account; no longer watched: the accounts not yet due at 19 and 7 %.
+IST_WATCHED_ADDED = {"SKR03": ("1777", "1778", "1390"), "SKR04": ("3807", "3808", "1490")}
+IST_WATCHED_REMOVED = {"SKR03": ("1761", "1766"), "SKR04": ("3811", "3816")}
+
+
+def _ist(chart):
+	from steuerbote.ustva.defaults import IST_DEFAULTS
+
+	return IST_DEFAULTS[chart]
+
+
+class IstDefaultsTest(TestCase):
+	def test_both_charts_have_defaults_bei_ist(self):
+		from steuerbote.ustva.defaults import IST_DEFAULTS, IST_SKR03, IST_SKR04
+		from steuerbote.ustva.mapping import Taxation
+
+		self.assertEqual(dict(IST_DEFAULTS), {"SKR03": IST_SKR03, "SKR04": IST_SKR04})
+		for chart, mapping in IST_DEFAULTS.items():
+			with self.subTest(chart=chart):
+				self.assertEqual(
+					(mapping.chart, mapping.taxation, mapping.year), (chart, Taxation.IST, LATEST_YEAR)
+				)
+		with self.assertRaises(TypeError):
+			IST_DEFAULTS["SKR05"] = IST_SKR03  # type: ignore[index]
+
+	def test_the_due_accounts_give_the_base_of_kz_81_and_86(self):
+		for chart, expected in IST_FROM_TAX.items():
+			mapping = _ist(chart)
+			for account, kennzahl in expected:
+				with self.subTest(chart=chart, account=account):
+					self.assertEqual(
+						mapping.rule_for(account), AccountRule(account, kennzahl, CREDIT, base_from_tax=True)
+					)
+					self.assertEqual(mapping.from_tax(kennzahl), (mapping.rule_for(account),))
+
+	def test_every_other_rule_is_that_of_soll(self):
+		for chart, soll in DEFAULTS.items():
+			with self.subTest(chart=chart):
+				due = {account for account, _ in IST_FROM_TAX[chart]}
+				ist_rules = [rule for rule in _ist(chart).rules if rule.account_number not in due]
+				self.assertEqual(ist_rules, list(soll.rules))
+
+	def test_the_output_tax_at_19_and_7_percent_is_checked_on_the_accounts_not_yet_due(self):
+		for chart, soll in DEFAULTS.items():
+			withdrawals = set(IST_CASES[chart][25].split())
+			soll_checks = {check.label: check for check in soll.checks}
+			expected = []
+			for check in soll.checks:
+				if check.label in IST_LEFT_OUT_CHECKS:
+					continue
+				label = next((ist for ist, of in IST_SOLL_LABELS.items() if of == check.label), check.label)
+				taxes = (IST_NOT_DUE[chart][label],) if label in IST_NOT_DUE[chart] else check.tax_accounts
+				bases = tuple(account for account in check.base_accounts if account not in withdrawals)
+				expected.append((label, bases, taxes, check.derived_base, check.derived_base_eu))
+			actual = [
+				(
+					check.label,
+					check.base_accounts,
+					check.tax_accounts,
+					check.derived_base,
+					check.derived_base_eu,
+				)
+				for check in _ist(chart).checks
+			]
+			with self.subTest(chart=chart):
+				self.assertEqual(actual, expected)
+				self.assertEqual(
+					[(row[0], row[2], row[3]) for row in actual[:2]],
+					[
+						(label, (account,), kennzahl)
+						for (label, account), kennzahl in zip(
+							IST_NOT_DUE[chart].items(), ("81", "86"), strict=True
+						)
+					],
+				)
+				self.assertTrue(
+					withdrawals
+					<= set(soll_checks["Umsatzsteuer 19 %"].base_accounts)
+					| set(soll_checks["Umsatzsteuer 7 %"].base_accounts)
+				)
+
+	def test_the_accounts_without_a_pair_block_and_the_clearing_account_is_watched(self):
+		for chart, soll in DEFAULTS.items():
+			mapping = _ist(chart)
+			with self.subTest(chart=chart):
+				removed = IST_WATCHED_REMOVED[chart]
+				self.assertEqual(
+					list(mapping.watched),
+					[
+						*(watched for watched in soll.watched if watched.account_number not in removed),
+						*(WatchedAccount(account) for account in IST_WATCHED_ADDED[chart]),
+					],
+				)
+				for account in IST_CASES[chart][4].split()[:3]:
+					self.assertIn(account, mapping.watched_at(WatchLevel.BLOCKING))
+				for account in removed:
+					self.assertIn(account, soll.watched_at(WatchLevel.BLOCKING))
+					self.assertTrue(mapping.has_place(account))
+
+	def test_the_accounts_of_the_cases_bei_ist(self):
+		from steuerbote.ustva.defaults import IST_CASE_ACCOUNTS
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual(set(IST_CASE_ACCOUNTS), {"SKR03", "SKR04"})
+		for chart, cases in IST_CASES.items():
+			with self.subTest(chart=chart):
+				expected = {
+					account: Case(case) for case, accounts in cases.items() for account in accounts.split()
+				}
+				self.assertEqual(dict(IST_CASE_ACCOUNTS[chart]), expected)
+				for account in expected:
+					self.assertTrue(_ist(chart).has_place(account), account)
+
+	def test_default_mapping_and_version_by_taxation(self):
+		from steuerbote.ustva.defaults import IST_REVISION, IST_SKR03
+		from steuerbote.ustva.mapping import Taxation
+
+		self.assertEqual(default_mapping("SKR03", LATEST_YEAR, Taxation.IST), IST_SKR03)
+		self.assertEqual(default_mapping("SKR04", 2026, "Ist").taxation, Taxation.IST)
+		self.assertEqual(default_mapping("SKR03", LATEST_YEAR, Taxation.SOLL), SKR03)
+		with self.assertRaisesRegex(KeyError, "no default mapping for chart 'SKR05'"):
+			default_mapping("SKR05", 2026, Taxation.IST)
+		self.assertEqual(IST_REVISION, 1)
+		self.assertEqual(
+			[defaults_version(chart, Taxation.IST) for chart in DEFAULTS],
+			["SKR03 Ist 2026.1", "SKR04 Ist 2026.1"],
+		)
+		self.assertEqual(defaults_version("SKR04", Taxation.SOLL), "SKR04 2026.4")
+		with self.assertRaisesRegex(KeyError, "no default mapping for chart 'Eigener Kontenrahmen'"):
+			defaults_version("Eigener Kontenrahmen", Taxation.IST)
+
+
+def ist_content(chart: str) -> str:
+	"""The defaults bei Ist of a chart in a canonical form of their own, with what only they carry: the taxation, the
+	rules with base_from_tax and the accounts of the cases."""
+	import json
+
+	from steuerbote.ustva.defaults import IST_CASE_ACCOUNTS
+
+	mapping = _ist(chart)
+	return json.dumps(
+		{
+			"taxation": mapping.taxation.value,
+			"rules": [
+				[
+					rule.account_number,
+					rule.kennzahl,
+					rule.side.value,
+					None if rule.tax_rate is None else str(rule.tax_rate),
+					rule.also_kennzahl,
+					None if rule.also_side is None else rule.also_side.value,
+					rule.base_from_tax,
+				]
+				for rule in mapping.rules
+			],
+			"checks": [
+				[
+					check.label,
+					list(check.base_accounts),
+					list(check.tax_accounts),
+					check.side.value,
+					check.derived_base,
+					check.derived_base_eu,
+				]
+				for check in mapping.checks
+			],
+			"watched": [[watched.account_number, watched.level.value] for watched in mapping.watched],
+			"cases": {account: case.value for account, case in sorted(IST_CASE_ACCOUNTS[chart].items())},
+		},
+		ensure_ascii=False,
+		sort_keys=True,
+	)
+
+
+# The SHA-256 of the defaults bei Ist of each version, in the form of ist_content. Like DIGESTS: a change of the defaults
+# bei Ist needs a new IST_REVISION and its digests here; the digests of Soll above stay as they are.
+IST_DIGESTS = {
+	"SKR03 Ist 2026.1": "d5307544983bcc8858ee3377d86f83842094cb08ae85a2fd5ee14c96e46bb2bd",
+	"SKR04 Ist 2026.1": "1a93c0c090c457292c573bf01bca3161cc22de13d015dfbe5019080c397df7a8",
+}
+
+
+class IstDefaultsVersionTest(TestCase):
+	def test_a_version_bei_ist_always_means_the_same_defaults(self):
+		from steuerbote.ustva.mapping import Taxation
+
+		for chart in DEFAULTS:
+			with self.subTest(chart=chart):
+				digest = hashlib.sha256(ist_content(chart).encode("utf-8")).hexdigest()
+				self.assertEqual(
+					digest,
+					IST_DIGESTS.get(defaults_version(chart, Taxation.IST)),
+					f"The defaults bei Ist of {chart} changed: raise IST_REVISION in defaults.py and pin the digest of "
+					"the new version in IST_DIGESTS.",
+				)

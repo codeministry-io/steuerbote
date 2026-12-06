@@ -858,7 +858,7 @@ class SpikeCaseTest(TestCase):
 
 
 class CaseNumbersTest(TestCase):
-	def test_the_cases_are_numbered_1_to_24(self):
+	def test_the_cases_are_numbered_1_to_25(self):
 		from steuerbote.ustva.receipts import Case
 
-		self.assertEqual([case.value for case in Case], list(range(1, 25)))
+		self.assertEqual([case.value for case in Case], list(range(1, 26)))

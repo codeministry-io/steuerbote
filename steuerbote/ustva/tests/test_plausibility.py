@@ -1630,6 +1630,27 @@ class SpikeCaseHintsTest(TestCase):
 				self.assertEqual(hint.text, text + IstCaseHintsTest.HOLDS)
 
 
+class WithdrawalCaseHintTest(TestCase):
+	"""The defaults bei Ist make every posting on an account of the unentgeltliche Wertabgaben case 25, until a source
+	says how their tax is booked bei Ist."""
+
+	def test_the_case_says_its_number_name_and_account(self):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		(hint,) = ist_case_hints([ist_case(25, "Journal Entry:JV-4", facts=("8910",))], FIGURES)
+		self.assertEqual(
+			hint.text,
+			"Fall 25, unentgeltliche Wertabgabe: Der Beleg bucht auf Konto 8910, eine unentgeltliche Wertabgabe oder "
+			"einen Sachbezug (§ 3 Abs. 1b und 9a UStG), deren Steuer mit der Leistung entsteht (§ 13 Abs. 1 Nr. 2 "
+			"UStG); wie sie bei Ist gebucht wird, auf dem nicht fälligen oder dem fälligen Konto, nennt keine gelesene "
+			"Quelle." + IstCaseHintsTest.HOLDS,
+		)
+		self.assertEqual(
+			(hint.code, hint.voucher_type, hint.voucher_no), (Code.IST_CASE, "Journal Entry", "JV-4")
+		)
+		self.assertTrue(holds([hint]))
+
+
 class IstOutputTaxWithoutRevenueAccountHintsTest(TestCase):
 	"""Bei Ist the base of a voucher that books output tax beyond its revenue accounts enters Kz 81 or 86 with the
 	payment, through the move of its tax to the due account (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG), not in the
