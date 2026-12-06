@@ -127,7 +127,10 @@ from steuerbote.ustva.rounding import (
 )
 
 if TYPE_CHECKING:
-	from steuerbote.ustva.receipts import ReceiptCheck, Receipts
+	from steuerbote.ustva.receipts import ReceiptCheck, Receipts, TransferPair
+
+# Vouchers are keyed "<voucher type>:<name>", as the caller reads the ledger; bei Ist a payment received moves the tax.
+PAYMENT_ENTRY = "Payment Entry:"
 
 # Leaves room for books that round a document's tax differently, half to even or per item.
 TOLERANCE_PER_VOUCHER = CENT
@@ -429,16 +432,20 @@ def calculate(
 	balance = to_cents(output_tax - input_tax + other_tax - sondervorauszahlung)
 	values[BALANCE_KENNZAHL] = KennzahlValue(BALANCE_KENNZAHL, balance, balance)
 
-	checks = tuple(
-		_check(check, mapping, ledger, tolerance, derived.get(check.label, ())) for check in mapping.checks
-	)
+	receipt_checks: tuple[CheckResult, ...] = ()
 	receipt_rows: tuple[ReceiptCheck, ...] = ()
+	moving: frozenset[str] = frozenset()
 	if receipts is not None:
 		# receipts.py builds on the results of this module, so it is imported where it is needed.
-		from steuerbote.ustva.receipts import check_receipts
+		from steuerbote.ustva.receipts import check_receipts, transfer_pairs
 
 		receipt_checks, receipt_rows = check_receipts(receipts, mapping)
-		checks += receipt_checks
+		moving = _moving_payments(ledger, transfer_pairs(mapping))
+	checks = tuple(
+		_check(check, mapping, ledger, tolerance, derived.get(check.label, ()), moving)
+		for check in mapping.checks
+	)
+	checks += receipt_checks
 	return UstvaResult(
 		values=MappingProxyType(values),
 		checks=checks,
@@ -930,9 +937,28 @@ class _VoucherSums:
 	postings: int = 0
 
 
+def _moving_payments(ledger: _Ledger, pairs: Iterable[TransferPair]) -> frozenset[str]:
+	"""Bei Ist the Payment Entries that move tax from an account not yet due to a due one of its pair (receipts.py):
+	the Verprobung per payment checks them, the Verprobung per invoice leaves them out (DATEV Dok.-Nr. 1080673)."""
+	return frozenset(
+		voucher
+		for pair in pairs
+		for voucher in ledger.vouchers(pair.not_due)
+		if voucher is not None
+		and voucher.startswith(PAYMENT_ENTRY)
+		and any(voucher in ledger.vouchers(due) for due in pair.due)
+	)
+
+
 def _check(
-	check: TaxCheck, mapping: Mapping, ledger: _Ledger, tolerance: Decimal, derived: tuple[DerivedBase, ...]
+	check: TaxCheck,
+	mapping: Mapping,
+	ledger: _Ledger,
+	tolerance: Decimal,
+	derived: tuple[DerivedBase, ...],
+	moving: frozenset[str] = frozenset(),
 ) -> CheckResult:
+	"""``moving`` are the Payment Entries that move tax bei Ist; they are not vouchers of this check."""
 	sums: dict[str | None, _VoucherSums] = {}
 	for base in derived:
 		sums.setdefault(base.voucher, _VoucherSums()).computed += base.base * base.rate / HUNDRED
@@ -945,7 +971,8 @@ def _check(
 			voucher_sums.postings += total.postings
 	for account_number in check.tax_accounts:
 		for voucher, total in ledger.vouchers(account_number).items():
-			sums.setdefault(voucher, _VoucherSums()).booked += total.balance(check.side)
+			if voucher not in moving:
+				sums.setdefault(voucher, _VoucherSums()).booked += total.balance(check.side)
 
 	computed_total = booked_total = ZERO
 	deviations: list[Deviation] = []
