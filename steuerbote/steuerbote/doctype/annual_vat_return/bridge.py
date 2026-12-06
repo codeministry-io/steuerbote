@@ -68,6 +68,7 @@ from steuerbote.ustjahr.rules import DIGITS_BEFORE_THE_COMMA, MORE_DIGITS_BEFORE
 from steuerbote.ustjahr.soll import SOLL as SOLL_SUBJECT
 from steuerbote.ustjahr.soll import WITHOUT_REASON, Filed, FiledKennzahl, Override, SollError
 from steuerbote.ustjahr.split import Split
+from steuerbote.ustva import Taxation
 from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.carried import Release
 from steuerbote.ustva.kennzahlen import catalogue_for as ustva_catalogue_for
@@ -159,8 +160,15 @@ STATEMENT_FIELDS = (*FLAGS, *TEXTS)
 KZ_110 = corrections.berichtigung_of("USt").fields[0]
 KZ_133 = "E3002203"
 SOLL_VERSTEUERUNG = "1"
-"""Kz 133, „Die Steuer wurde berechnet nach 1 = vereinbarten Entgelten (§ 16 Absatz 1 Satz 1 UStG)“: the VAT Return
-Settings know the Soll-Versteuerung only (taxation_type)."""
+"""Kz 133, „Die Steuer wurde berechnet nach 1 = vereinbarten Entgelten (§ 16 Absatz 1 Satz 1 UStG)“, for a year the
+VAT Return Settings tax under Soll (taxation_for)."""
+IST_VERSTEUERUNG = "2"
+"""Kz 133, „2 = vereinnahmten Entgelten (§ 20 UStG)“, for a year the VAT Return Settings tax bei Ist: „Die Steuer kann
+unter den Voraussetzungen des § 20 UStG nach vereinnahmten Entgelten berechnet werden, sogenannte Istversteuerung.
+Bitte tragen Sie in diesem Fall in Zeile 19 eine „2“ ein.“ (Anleitung zur Umsatzsteuererklärung 2025, BMF letter of
+9 December 2024; Kz 133 is line 21 of form USt 2 A 2026, with the same list in E50-2026.xsd). The value
+3, for some parts of the business only, has no place in Steuerbote, whose settings tax the whole company."""
+KZ_133_OF = MappingProxyType({Taxation.SOLL: SOLL_VERSTEUERUNG, Taxation.IST: IST_VERSTEUERUNG})
 BUSINESS_PERIOD = "E3001401"
 """Line 19, the first span of the „Dauer der Unternehmereigenschaft (falls nicht vom 1. Januar bis zum 31. Dezember)“."""
 MITWIRKUNG = "E3002602"
@@ -802,10 +810,11 @@ def details(
 	correction: bool = False,
 	began: date | None = None,
 	advisor: Advisor | None = None,
+	taxation: Taxation = Taxation.SOLL,
 ) -> dict[str, object]:
 	"""The values of the return that the company states, by Feldkennung: Kz 110 of a Berichtigung (steuerbote
-	.jahresmeldung.corrections), section A from the company and its Annual Filing Settings, Kz 133 for the
-	Soll-Versteuerung, line 19 from the day the company began (calculation.business_period), the statements of the
+	.jahresmeldung.corrections), section A from the company and its Annual Filing Settings, Kz 133 for the taxation
+	of the year (KZ_133_OF), line 19 from the day the company began (calculation.business_period), the statements of the
 	document by the fields of FLAGS and TEXTS, and lines 127 to 129 of a year a Steuerberatung takes part in. A text
 	without characters is left out, as is a flag that is not set."""
 	values: dict[str, object] = {}
@@ -826,7 +835,7 @@ def details(
 		"E3001301": company.email,
 	}
 	values.update(_texts(texts))
-	values[KZ_133] = SOLL_VERSTEUERUNG
+	values[KZ_133] = KZ_133_OF[Taxation(taxation)]
 	span = business_period(year, began) if began is not None and began.year <= year else None
 	if span is not None:
 		values[BUSINESS_PERIOD] = span

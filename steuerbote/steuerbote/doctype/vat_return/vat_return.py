@@ -1072,14 +1072,22 @@ def payments_received(
 	accounts not yet due are those whose tax the mapping moves to a due account (receipts.transfer_pairs). A
 	cancelled payment takes its period and the day that period was first filed from the ledger
 	(VatLedger.period_of)."""
-	if settings.taxation_for(period.year) is not ustva.Taxation.IST:
+	return payments_received_between(settings, mapping, period.year, period.start, period.end, ledger)
+
+
+def payments_received_between(
+	settings: Document, mapping: ustva.Mapping, year: int, start: date, end: date, ledger: VatLedger
+) -> Receipts | None:
+	"""What payments_received reads, for the days from ``start`` to ``end`` of ``year``: those of a period, or the
+	whole year for the Umsatzsteuererklärung; None for a year taxed bei Soll."""
+	if settings.taxation_for(year) is not ustva.Taxation.IST:
 		return None
 	company = settings.company
 	not_due = sorted({pair.not_due for pair in transfer_pairs(mapping)})
 	read = invoices.load_receipts(
 		company,
-		period.start,
-		period.end,
+		start,
+		end,
 		not_due,
 		settings.taxation_for,
 		ledger.period_of,
@@ -1087,8 +1095,8 @@ def payments_received(
 	)
 	return replace(
 		read,
-		open_invoices=invoices.open_sales_invoices(company, period.end, not_due),
-		not_due_balances=invoices.not_due_balances(company, period.end, not_due),
+		open_invoices=invoices.open_sales_invoices(company, end, not_due),
+		not_due_balances=invoices.not_due_balances(company, end, not_due),
 		case_accounts=IST_CASE_ACCOUNTS.get(mapping.chart, {}),
 	)
 

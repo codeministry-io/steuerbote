@@ -84,6 +84,7 @@ from steuerbote.ustva.calculation import (
 )
 from steuerbote.ustva.calculation import calculate as calculate_ustva
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL
+from steuerbote.ustva.receipts import Receipts
 from steuerbote.ustva.residence import Voucher
 from steuerbote.ustva.rounding import (
 	EURO,
@@ -232,6 +233,7 @@ def calculate(
 	tolerance: Decimal = TOLERANCE_PER_VOUCHER,
 	vouchers: ReadOnlyMapping[str, Voucher] | None = None,
 	statutory_tax: StatutoryTax = StatutoryTax.FROM_BASE,
+	receipts: Receipts | None = None,
 ) -> AnnualResult:
 	"""The fields of the annual return from the ledger lines of the year, the split and the lines by hand.
 
@@ -239,6 +241,10 @@ def calculate(
 	(steuerbote/ustva/calculation.py). ``vouchers`` holds what the caller knows of the suppliers of the vouchers of
 	sections C and D, so that a derived base of § 13b UStG goes to Kz 46 or 84 as in the Voranmeldung.
 	``statutory_tax`` is the setting of the Voranmeldungen for the tax of the bases at a statutory rate, see the module.
+	``receipts`` are the payments received in the year for a mapping bei Ist-Versteuerung, as the Voranmeldung takes
+	them for its period (steuerbote/ustva/receipts.py): the year takes the Entgelte received in it (§ 13 Abs. 1 Nr. 1
+	Buchst. b UStG), derived from the tax its payments moved to the due accounts, and its run over the year checks
+	them; under Soll there are none.
 	"""
 	lines = tuple(lines)
 	manual = tuple(manual)
@@ -263,12 +269,17 @@ def calculate(
 			kennzahlen[assignment.field] = assignment.kennzahl
 		_add(balances, line.account_number, balance)
 	for element, group in groups.items():
-		run = calculate_ustva(group, split.mapping, tolerance=tolerance)
+		run = calculate_ustva(group, split.mapping, tolerance=tolerance, receipts=receipts)
 		_add_run(ledger, split, _targets(split, element, kennzahlen[element]), run)
 	for line_by_hand in manual:
 		_add(by_hand, _manual_field(catalogue, line_by_hand).element, line_by_hand.amount)
 	year = calculate_ustva(
-		lines, split.mapping, tolerance=tolerance, vouchers=vouchers, statutory_tax=statutory_tax
+		lines,
+		split.mapping,
+		tolerance=tolerance,
+		vouchers=vouchers,
+		statutory_tax=statutory_tax,
+		receipts=receipts,
 	)
 	_add_derived(ledger, split, year)
 	booked = _booked(split, lines, vouchers) if statutory_tax is StatutoryTax.AS_BOOKED else {}

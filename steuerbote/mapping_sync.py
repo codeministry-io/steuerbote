@@ -277,14 +277,16 @@ def annual_split(
 	watched_rows: Iterable[Row],
 	annual_rows: Iterable[Row],
 	year: int,
+	taxation: Taxation = Taxation.SOLL,
 ) -> Split:
-	"""The line of the annual return of ``year`` for each account of the rows, with the defaults of the chart by role.
+	"""The line of the annual return of ``year`` for each account of the rows, with the defaults of the chart by role,
+	the rows read for ``taxation``, the taxation the mapping is for.
 
 	Raises MappingError for rows the core of the Voranmeldung refuses, SplitError for an annual field or a row for the
 	annual return that does not fit, and UnknownYearError for a year without its form.
 	"""
 	rule_rows = tuple(rule_rows)
-	mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year)
+	mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year, taxation)
 	roles = role_defaults(chart, year) if chart in ANNUAL_CHARTS else None
 	return split(mapping, choices_of_rows(rule_rows), roles, annual_rules_of_rows(annual_rows))
 
@@ -296,9 +298,11 @@ def check_annual_rows(
 	watched_rows: Iterable[Row],
 	annual_rows: Iterable[Row],
 	year: int,
+	taxation: Taxation = Taxation.SOLL,
 ) -> None:
 	"""Refuse an annual field, a paragraph or a row for the annual return only that does not fit form USt 2 A of
-	``year``: SplitError, or MappingError for a row the core cannot read.
+	``year``: SplitError, or MappingError for a row the core cannot read. The rows are read for ``taxation``, the
+	taxation the mapping is for, as the Voranmeldung reads them.
 
 	The Voranmeldung needs no line of the annual return, so an account whose Kennzahl splits into lines without a
 	default, such as Kz 64, and that has neither an annual field nor a role naming one of them, is left to the annual
@@ -311,7 +315,7 @@ def check_annual_rows(
 	rule_rows = tuple(rule_rows)
 	choices, annual = choices_of_rows(rule_rows), annual_rules_of_rows(annual_rows)
 	try:
-		mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year)
+		mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year, taxation)
 	except MappingError:
 		return
 	catalogue = annual_catalogue_for(year)
@@ -334,7 +338,7 @@ def check_annual_rows(
 		mapped = mapping.rule_for(annual_rule.account_number)
 		if mapped is not None and mapped not in rules:
 			raise SplitError(ANNUAL_MAPPED, annual_rule.account_number, mapped.kennzahl)
-	checked = Mapping(chart, tuple(rules), mapping.checks, mapping.watched, year)
+	checked = Mapping(chart, tuple(rules), mapping.checks, mapping.watched, year, taxation=taxation)
 	split(checked, choices, roles, annual)
 
 

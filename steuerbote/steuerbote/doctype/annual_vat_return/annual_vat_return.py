@@ -5,14 +5,17 @@ its status, Berechnen with the corrections and lines by hand, the findings, the 
 transmission through ERiC are those of AnnualFiling and Transmittable. This controller gives it the Umsatzsteuer:
 
 - Berechnen (compute) reads the ledger of the year and the VAT Return Mapping with its lines of the annual return,
-  the filed Voranmeldungen, the Sondervorauszahlung and the payments (steuerbote/ustjahr_sources.py), and runs the
+  the filed Voranmeldungen, the Sondervorauszahlung, the payments and, for a year the VAT Return Settings tax bei
+  Ist-Versteuerung (taxation_for), the payments received (steuerbote/ustjahr_sources.py), and runs the
   core in steuerbote/ustjahr: calculation.calculate() for the lines, soll.vorauszahlungssoll() for line 125,
   reconciliation.reconcile() against the Voranmeldungen and their runs on today's ledger, journal_entries() for the
   hints on Journal Entries, and, on the lines as filed, rules.check() (check_reported). bridge.py moves the results
   into the lines and tables of the document.
 - Berechnen sets the sales of the return against the Umsatzerlöse of the festgestellter Jahresabschluss of the year,
   else of its filed E-Bilanz (revenue.py), with the threshold in euros of the Vorperiodenvergleich of the VAT Return
-  Settings as the tolerance: a difference beyond it is a hint, never an error.
+  Settings as the tolerance: a difference beyond it is a hint, never an error. Bei Ist the hint names the change of
+  the accounts not yet due in the year.
+- Kz 133 states the taxation of the year: vereinbarte Entgelte under Soll, vereinnahmte bei Ist (bridge.details).
 - „Bereit“ follows from the findings and the checks of the core together: the Verprobung passes and no account
   watched at the blocking level has a balance (AnnualResult.ready), every Voranmeldungszeitraum is filed or waived with
   a reason (Soll.ready), the reconciliation leaves no rest (Reconciliation.ready), and no rule of the Jahresdokumentation
@@ -105,7 +108,10 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			lines = ustjahr_sources.year_lines(self.company, year)
 			manual = self._lines(bridge.manual_lines, stored)
 			vouchers = load_vouchers(self.company, lines, mapping)
-			result = calculation.calculate(lines, annual_split, manual, tolerance, vouchers, statutory_tax)
+			receipts = ustjahr_sources.year_receipts(self.company, year, mapping)
+			result = calculation.calculate(
+				lines, annual_split, manual, tolerance, vouchers, statutory_tax, receipts
+			)
 			result, released = _released(self.company, result, lines, mapping, year)
 			periods = bridge.year_periods(
 				settings.get_period_rules(), year, date_of_establishment(self.company)
@@ -194,6 +200,9 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 				bridge.filed_amounts(lines),
 				ustjahr_sources.annual_revenue(self.company, year),
 				Thresholds.of(None, settings.get("comparison_threshold_amount")).amount,
+				ustjahr_sources.not_due_change(
+					self.company, year, ustjahr_sources.annual_split(self.company, year).mapping
+				),
 			)
 		return bridge.findings((*found, *hint), _)
 
@@ -390,6 +399,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			correction=bool(cint(self.is_correction)),
 			began=date_of_establishment(self.company),
 			advisor=ustjahr_sources.advisor(self.company, year),
+			taxation=settings_for(self.company).taxation_for(year),
 		)
 		with core_errors():
 			return bridge.filed_values(year, rows, self._soll(), details)

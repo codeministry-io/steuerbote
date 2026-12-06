@@ -3,7 +3,10 @@
 - The ledger of the calendar year, the Besteuerungszeitraum (§ 16 Absatz 1 Satz 2 UStG), and that of each
   Voranmeldungszeitraum of it, through steuerbote/vat_periods.py as the Voranmeldung reads it, and the run of the
   Voranmeldung on each period with the VAT Return Mapping of the year (period_runs): the reconciliation sets the
-  return against them.
+  return against them. For a year the VAT Return Settings tax bei Ist-Versteuerung (taxation_for), the payments
+  received in the year (year_receipts) and in each period, as the Voranmeldung reads them (payments_received).
+- The change of the accounts not yet due in a year bei Ist-Versteuerung (not_due_change), which the hint on the
+  Umsatzerlöse names.
 - The line of the annual return of each account: the VAT Return Mapping of the company, to_split(year).
 - The filed Voranmeldungen of the year (filed_voranmeldungen): a VAT Return counts once it is submitted with the
   status Abgegeben, and a corrected return (Kz 10) sets the returns of its period before it to Ersetzt, so the latest
@@ -37,15 +40,31 @@ from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.jahresmeldung import documentation
 from steuerbote.jahresmeldung.lifecycle import Status
 from steuerbote.jahresmeldung.overrides import to_amount
+from steuerbote.ledger import closing_balances
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge, revenue
 from steuerbote.steuerbote.doctype.vat_return.vat_return import DOCTYPE as VAT_RETURN
-from steuerbote.steuerbote.doctype.vat_return.vat_return import FILED
+from steuerbote.steuerbote.doctype.vat_return.vat_return import (
+	FILED,
+	payments_received,
+	payments_received_between,
+	settings_for,
+)
 from steuerbote.steuerbote.report.e_bilanz_positionen.rows import REVENUE
 from steuerbote.suppliers import load_vouchers
 from steuerbote.ustjahr.soll import Filed
 from steuerbote.ustjahr.split import Split
-from steuerbote.ustva import LedgerLine, Mapping, Period, Rhythm, StatutoryTax, UstvaResult, calculate
+from steuerbote.ustva import (
+	LedgerLine,
+	Mapping,
+	Period,
+	Rhythm,
+	StatutoryTax,
+	Taxation,
+	UstvaResult,
+	calculate,
+)
+from steuerbote.ustva.receipts import Receipts, transfer_pairs
 from steuerbote.ustva.rounding import ZERO
 from steuerbote.vat_periods import VatLedger
 
@@ -63,6 +82,28 @@ def year_lines(company: str, year: int) -> list[LedgerLine]:
 	booking never moves into another year, so the year holds exactly what its Voranmeldungszeiträume hold."""
 	start, end = date(year, 1, 1), date(year, DECEMBER, LAST_OF_DECEMBER)
 	return VatLedger(company, start, end).lines_between(start, end)
+
+
+def year_receipts(company: str, year: int, mapping: Mapping) -> Receipts | None:
+	"""Bei Ist-Versteuerung the payments received in the calendar year with the rows of their tables of taxes, and at
+	its end the invoices with tax not yet due and the balance of each account not yet due, as the Voranmeldung reads
+	them for its period (payments_received); None for a year taxed bei Soll."""
+	start, end = date(year, 1, 1), date(year, DECEMBER, LAST_OF_DECEMBER)
+	return payments_received_between(
+		settings_for(company), mapping, year, start, end, VatLedger(company, start, end)
+	)
+
+
+def not_due_change(company: str, year: int, mapping: Mapping) -> revenue.NotDue | None:
+	"""Bei Ist-Versteuerung the accounts not yet due of the mapping (receipts.transfer_pairs) and how much the tax on
+	them changed in the calendar year, credit less debit from the end of the year before to the end of the year;
+	None for a year taxed bei Soll."""
+	if settings_for(company).taxation_for(year) is not Taxation.IST:
+		return None
+	accounts = tuple(dict.fromkeys(pair.not_due for pair in transfer_pairs(mapping)))
+	before = closing_balances(company, date(year - 1, DECEMBER, LAST_OF_DECEMBER), accounts)
+	after = closing_balances(company, date(year, DECEMBER, LAST_OF_DECEMBER), accounts)
+	return revenue.NotDue(accounts, sum((before[account] - after[account] for account in accounts), ZERO))
 
 
 def annual_split(company: str, year: int) -> Split:
@@ -85,7 +126,7 @@ def period_runs(
 ) -> dict[Period, UstvaResult]:
 	"""The run of the Voranmeldung on today's ledger of each period, as Berechnen of a VAT Return runs it without the
 	Sondervorauszahlung, which the reconciliation takes from Kz 39 of the filed return, with the tax of the bases at a
-	statutory rate as the settings choose it."""
+	statutory rate as the settings choose it and, for a year taxed bei Ist, the payments received in the period."""
 	periods = list(periods)
 	if not periods:
 		return {}
@@ -93,6 +134,7 @@ def period_runs(
 		company, min(period.start for period in periods), max(period.end for period in periods)
 	)
 	runs = {}
+	settings = settings_for(company)
 	for period in periods:
 		lines = ledger.lines(period)
 		runs[period] = calculate(
@@ -101,6 +143,7 @@ def period_runs(
 			tolerance=tolerance,
 			vouchers=load_vouchers(company, lines, mapping),
 			statutory_tax=statutory_tax,
+			receipts=payments_received(settings, mapping, period, ledger),
 		)
 	return runs
 

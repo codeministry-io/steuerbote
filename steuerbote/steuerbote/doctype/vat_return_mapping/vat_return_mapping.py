@@ -263,13 +263,14 @@ class VATReturnMapping(Document):
 	def validate_annual_rows(self):
 		"""The annual fields, paragraphs and rows for the annual return only, against the latest form USt 2 A."""
 		with mapping_errors():
-			check_annual_rows(self.chart, *self._rows(), ANNUAL_YEAR)
+			check_annual_rows(self.chart, *self._rows(), ANNUAL_YEAR, self.get_taxation())
 
 	def to_split(self, year: int) -> Split:
 		"""The line of the annual return of ``year`` for each account of the mapping: its annual field, the default
-		of its role in the chart, or the default line of its Kennzahl, and the rows for the annual return only."""
+		of its role in the chart, or the default line of its Kennzahl, and the rows for the annual return only, for the
+		taxation of the mapping."""
 		with mapping_errors():
-			return annual_split(self.chart, *self._rows(), year)
+			return annual_split(self.chart, *self._rows(), year, self.get_taxation())
 
 	def current_items(self) -> dict[diff.Key, dict]:
 		"""The rows as items of steuerbote.mappings.diff; an account or a label in two rows is refused."""
