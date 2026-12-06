@@ -147,3 +147,16 @@ class TestIstReceipts(IntegrationTestCase):
 		meta = frappe.get_meta("VAT Return")
 		self.assertEqual(meta.get_field("taxation").depends_on, 'eval:doc.taxation == "Ist"')
 		self.assertEqual(meta.get_field("receipts").depends_on, 'eval:doc.taxation == "Ist"')
+
+	def test_the_table_of_payments_names_each_payment_with_its_voucher_type(self):
+		"""A payment is a Payment Entry or a Journal Entry on the invoice, so the table links it by its type, as the
+		table of deviations links its vouchers."""
+		meta = frappe.get_meta("VAT Return Receipt")
+		self.assertEqual(
+			(meta.get_field("payment_type").fieldtype, meta.get_field("payment_type").options),
+			("Link", "DocType"),
+		)
+		self.assertEqual(
+			(meta.get_field("payment").fieldtype, meta.get_field("payment").options),
+			("Dynamic Link", "payment_type"),
+		)

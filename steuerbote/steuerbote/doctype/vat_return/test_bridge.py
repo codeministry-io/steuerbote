@@ -1478,6 +1478,7 @@ class ReceiptRowsTest(TestCase):
 			bridge.receipt_rows([check]),
 			[
 				{
+					"payment_type": "Payment Entry",
 					"payment": "ZE-1",
 					"invoice": "RE-1",
 					"rate": Decimal("19"),
@@ -1559,4 +1560,13 @@ class ReceiptRowsTest(TestCase):
 		self.assertEqual(
 			[(row["received_base"], row["difference"]) for row in bridge.receipt_rows([without])],
 			[(Decimal("50.00"), Decimal("-50.00"))],
+		)
+
+	def test_a_journal_entry_on_an_invoice_keeps_its_voucher_type(self):
+		"""A Journal Entry that takes an amount off a Sales Invoice is a payment of its own type, so the row links the
+		voucher it names rather than a Payment Entry of that name."""
+		check = ReceiptCheck("Journal Entry:JV-1", "RE-5", (), Decimal("0.00"), Decimal("119.00"))
+		self.assertEqual(
+			[(row["payment_type"], row["payment"], row["invoice"]) for row in bridge.receipt_rows([check])],
+			[("Journal Entry", "JV-1", "RE-5")],
 		)
