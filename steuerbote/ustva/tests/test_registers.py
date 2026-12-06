@@ -1,14 +1,17 @@
 """The Voranmeldung against the reports Sales Register and Purchase Register: rows, differences and hints."""
 
 from decimal import Decimal
+from functools import partial
 from types import MappingProxyType
 from unittest import TestCase
 
+from steuerbote.ustva import Taxation, default_mapping
 from steuerbote.ustva.calculation import LedgerLine, calculate
 from steuerbote.ustva.defaults import SKR03, SKR04, deliberately_without_kennzahl
 from steuerbote.ustva.kennzahlen import KENNZAHLEN
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side, TaxCheck
 from steuerbote.ustva.plausibility import Code, Severity
+from steuerbote.ustva.receipts import Receipts
 from steuerbote.ustva.registers import (
 	PURCHASE_KENNZAHLEN,
 	SALES_KENNZAHLEN,
@@ -414,3 +417,182 @@ class HintsTest(TestCase):
 	def test_rows_without_a_difference_and_rows_not_compared_give_no_hint(self):
 		lines = (*INVOICED, shown(SALES, "1767", "19.00"))
 		self.assertEqual(hints(reconcile(lines, LEDGER, SKR03, IGNORED), {}, FIGURES), [])
+
+
+IST = default_mapping("SKR03", 2026, Taxation.IST)
+calculate_ist = partial(calculate, receipts=Receipts())
+
+
+class IstTest(TestCase):
+	"""Bei Ist-Versteuerung an invoice books its tax on the account not yet due, and the payment moves the tax of the
+	amount received to the due account (DATEV Dok.-Nr. 1080673): Kz 81 and 86 come from the moves of the period, not
+	from the invoices. So the Sales Register is reconciled against the revenue accounts and the accounts not yet due,
+	and Kz 81 and 86 stand in a row compared with nothing."""
+
+	# A month of SKR03: an invoice at 19 % paid next month, an invoice at 7 % paid this month, and the payment of an
+	# invoice at 19 % of an earlier month. Each payment moves the tax it received in its own table of taxes.
+	REGISTER = (
+		shown(SALES, "8400", "1000.00"),
+		shown(SALES, "1766", "190.00"),
+		shown(SALES, "8300", "200.00"),
+		shown(SALES, "1761", "14.00"),
+	)
+	LEDGER = (
+		booked("1400", debit="1190.00", voucher="Sales Invoice:RE-11"),
+		booked("8400", credit="1000.00", voucher="Sales Invoice:RE-11"),
+		booked("1766", credit="190.00", voucher="Sales Invoice:RE-11"),
+		booked("1400", debit="214.00", voucher="Sales Invoice:RE-12"),
+		booked("8300", credit="200.00", voucher="Sales Invoice:RE-12"),
+		booked("1761", credit="14.00", voucher="Sales Invoice:RE-12"),
+		booked("1200", debit="214.00", voucher="Payment Entry:ZE-12"),
+		booked("1400", credit="214.00", voucher="Payment Entry:ZE-12"),
+		booked("1761", debit="14.00", voucher="Payment Entry:ZE-12"),
+		booked("1771", credit="14.00", voucher="Payment Entry:ZE-12"),
+		booked("1200", debit="595.00", voucher="Payment Entry:ZE-10"),
+		booked("1400", credit="595.00", voucher="Payment Entry:ZE-10"),
+		booked("1766", debit="95.00", voucher="Payment Entry:ZE-10"),
+		booked("1776", credit="95.00", voucher="Payment Entry:ZE-10"),
+	)
+
+	def test_the_sales_register_is_reconciled_against_the_revenue_and_the_accounts_not_yet_due(self):
+		rows = reconcile(self.REGISTER, self.LEDGER, IST, IGNORED)
+		self.assertEqual(
+			[
+				(
+					row.register,
+					row.kennzahl,
+					row.account_number,
+					row.revenue,
+					row.register_amount,
+					row.ledger_amount,
+				)
+				for row in rows
+				if row.compared
+			],
+			[
+				(SALES, "81", "", True, d("1000.00"), d("1000.00")),
+				(SALES, "", "1766", False, d("190.00"), d("190.00")),
+				(SALES, "86", "", True, d("200.00"), d("200.00")),
+				(SALES, "", "1761", False, d("14.00"), d("14.00")),
+			],
+		)
+		self.assertTrue(all(row.difference == 0 for row in rows if row.compared))
+
+	def test_kz_81_and_86_stand_in_a_row_compared_with_nothing_with_the_base_from_the_moves(self):
+		rows = reconcile(self.REGISTER, self.LEDGER, IST, IGNORED)
+		self.assertEqual(
+			not_compared(rows),
+			[
+				(SALES, Reason.FROM_TRANSFERS, d("500.00"), ("1776",)),
+				(SALES, Reason.FROM_TRANSFERS, d("200.00"), ("1771",)),
+			],
+		)
+		values = calculate_ist(self.LEDGER, IST).values
+		for row in rows:
+			if row.reason is Reason.FROM_TRANSFERS:
+				with self.subTest(kennzahl=row.kennzahl):
+					self.assertEqual(row.register_amount, values[row.kennzahl].amount)
+					self.assertIsNone(row.difference)
+
+	def test_the_rows_of_kz_81_and_86_follow_the_compared_rows_in_the_order_of_the_form(self):
+		rows = reconcile(self.REGISTER, self.LEDGER, IST, IGNORED)
+		self.assertEqual(
+			[(row.kennzahl, row.account_number, row.reason) for row in rows],
+			[
+				("81", "", None),
+				("", "1766", None),
+				("86", "", None),
+				("", "1761", None),
+				("81", "", Reason.FROM_TRANSFERS),
+				("86", "", Reason.FROM_TRANSFERS),
+			],
+		)
+
+	def test_the_moves_of_the_payments_leave_the_accounts_not_yet_due_without_difference(self):
+		payments_only = tuple(line for line in self.LEDGER if line.voucher.startswith("Payment Entry:"))
+		rows = reconcile((), payments_only, IST, IGNORED)
+		self.assertEqual(
+			[(row.kennzahl, row.reason, row.register_amount) for row in rows],
+			[("81", Reason.FROM_TRANSFERS, d("500.00")), ("86", Reason.FROM_TRANSFERS, d("200.00"))],
+		)
+
+	def test_a_month_without_payment_names_kz_81_with_nothing_from_the_moves(self):
+		invoices = tuple(line for line in self.LEDGER if line.voucher == "Sales Invoice:RE-11")
+		rows = reconcile(self.REGISTER[:2], invoices, IST, IGNORED)
+		self.assertEqual(not_compared(rows), [(SALES, Reason.FROM_TRANSFERS, d("0"), ("1776",))])
+
+	def test_a_posting_on_an_account_not_yet_due_that_no_payment_moves_is_a_difference(self):
+		ledger = (*self.LEDGER, booked("1766", debit="19.00", voucher="Journal Entry:JE-3"))
+		rows = reconcile(self.REGISTER, ledger, IST, IGNORED)
+		self.assertEqual(
+			[(row.account_number, row.difference) for row in rows if row.difference], [("1766", d("-19.00"))]
+		)
+
+	def test_a_payment_that_takes_tax_off_the_account_not_yet_due_without_a_due_account_is_a_difference(self):
+		ledger = (
+			*self.LEDGER,
+			booked("1200", debit="100.00", voucher="Payment Entry:ZE-13"),
+			booked("1766", debit="19.00", voucher="Payment Entry:ZE-13"),
+			booked("1400", credit="119.00", voucher="Payment Entry:ZE-13"),
+		)
+		rows = reconcile(self.REGISTER, ledger, IST, IGNORED)
+		self.assertEqual(
+			[(row.account_number, row.difference) for row in rows if row.difference], [("1766", d("-19.00"))]
+		)
+
+	def test_a_journal_entry_on_a_revenue_account_is_a_difference_of_the_revenue_accounts(self):
+		ledger = (*self.LEDGER, booked("8400", credit="500.00"))
+		rows = reconcile(self.REGISTER, ledger, IST, IGNORED)
+		self.assertEqual(
+			[(row.kennzahl, row.revenue, row.difference) for row in rows if row.difference],
+			[("81", True, d("500.00"))],
+		)
+
+	def test_an_invoice_that_books_its_tax_on_the_due_account_is_named_and_not_compared(self):
+		register = (*self.REGISTER, shown(SALES, "8400", "100.00"), shown(SALES, "1776", "19.00"))
+		ledger = (
+			*self.LEDGER,
+			booked("8400", credit="100.00", voucher="Sales Invoice:RE-14"),
+			booked("1776", credit="19.00", voucher="Sales Invoice:RE-14"),
+		)
+		rows = reconcile(register, ledger, IST, IGNORED)
+		self.assertIn((SALES, Reason.DUE_ACCOUNT, d("19.00"), ("1776",)), not_compared(rows))
+		self.assertEqual([row.difference for row in rows if row.difference], [])
+
+	def test_vouchers_reported_in_another_period_name_no_revenue_of_kz_81_and_86(self):
+		earlier = (
+			booked("8400", credit="300.00", voucher="Sales Invoice:RE-9"),
+			booked("1766", credit="57.00", voucher="Sales Invoice:RE-9"),
+		)
+		rows = reconcile(self.REGISTER, self.LEDGER, IST, IGNORED, reported=(*self.LEDGER, *earlier))
+		self.assertEqual(
+			[row.reason for row in rows if not row.compared], [Reason.FROM_TRANSFERS, Reason.FROM_TRANSFERS]
+		)
+
+	def test_the_other_kennzahlen_and_the_purchase_register_are_reconciled_as_under_soll(self):
+		lines = [line for line in INVOICED if line.account_number not in ("8400", "1776")]
+		ledger = [line for line in LEDGER if line.voucher != "Sales Invoice:A"]
+		self.assertEqual(reconcile(lines, ledger, IST, IGNORED), reconcile(lines, ledger, SKR03, IGNORED))
+
+	def test_the_subjects_name_the_revenue_accounts_and_the_moves(self):
+		revenue = Row(SALES, d("1"), d("1"), kennzahl="81", revenue=True)
+		moves = Row(SALES, d("500"), kennzahl="81", reason=Reason.FROM_TRANSFERS, accounts=("1776",))
+		self.assertEqual(
+			subject(revenue, KENNZAHLEN, NAMES),
+			"Erlöskonten der Kz 81 Steuerpflichtige Umsätze zum Steuersatz von 19 %",
+		)
+		self.assertEqual(subject(moves, KENNZAHLEN, NAMES), f"{Reason.FROM_TRANSFERS.value} (Kz 81): 1776")
+
+	def test_a_difference_of_the_revenue_accounts_names_them_in_its_hint(self):
+		ledger = (*self.LEDGER, booked("8400", credit="500.00"))
+		(hint,) = hints(reconcile(self.REGISTER, ledger, IST, IGNORED), NAMES, FIGURES)
+		self.assertEqual(
+			hint.text,
+			"Erlöskonten der Kz 81: Laut Übersicht über den Umsatz (Sales Register) 1.000,00 €, laut Hauptbuch "
+			"1.500,00 €; die Differenz von 500,00 € braucht vor der Abgabe eine Erklärung.",
+		)
+
+	def test_under_soll_no_row_is_about_revenue_accounts(self):
+		rows = reconcile(INVOICED, LEDGER, SKR03, IGNORED)
+		self.assertFalse(any(row.revenue for row in rows))
+		self.assertNotIn(Reason.FROM_TRANSFERS, [row.reason for row in rows])
