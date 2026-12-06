@@ -2,12 +2,18 @@
 
 Bei Ist-Versteuerung an invoice books the tax of a domestic turnover at 19 or 7 % on the account of output tax not yet
 due, and only the payment moves it to the due account (DATEV Dok.-Nr. 1080673; § 13 Abs. 1 Nr. 1 Buchst. b UStG). The
-notes here name what the company still has to set for that; under Soll they name nothing, so the setup of a company
-under Soll reads as before. Messages are English templates with positional placeholders, which text_of in
-steuerbote/steuerbote/setup.py translates, as those of setup.py.
+notes here name what the company still has to set for that: templates of sales taxes on a due account, and the open
+points of steuerbote/setup/ist.py, accounts not yet due that are missing or no tax accounts and a rounded total. Under
+Soll they name nothing, so the setup of a company under Soll reads as before. They only read: the setup makes no
+account and changes no setting of ERPNext. Messages are English templates with positional placeholders, which text_of
+in steuerbote/steuerbote/setup.py translates, as those of setup.py.
 """
 
+import frappe
+
+from steuerbote.setup import ist
 from steuerbote.setup.steps import Note
+from steuerbote.ustva import Taxation
 
 TEMPLATES_ON_DUE_ACCOUNTS = "Bei Ist-Versteuerung Check Tax Templates finds templates of sales taxes that book the tax of a domestic turnover on the due account: {0}. Point each template to the account not yet due, so that its tax is due only with the payment."
 MESSAGES = (TEMPLATES_ON_DUE_ACCOUNTS,)
@@ -25,3 +31,27 @@ def due_template_notes(mapping) -> list[Note]:
 		for due in found
 	)
 	return [Note(TEMPLATES_ON_DUE_ACCOUNTS, (accounts,), open=True)]
+
+
+def ist_notes(mapping) -> list[Note]:
+	"""Bei Ist the notes of a mapping the setup made with defaults: its templates of sales taxes on a due account,
+	then its open points; none under Soll."""
+	return [*due_template_notes(mapping), *open_points(mapping)]
+
+
+def open_points(mapping) -> list[Note]:
+	"""Bei Ist the open points of steuerbote.setup.ist for the chart and the taxation of the mapping, from the Account
+	Type of the ledger accounts of the company and Disable Rounded Total of the Global Defaults; under Soll none, and
+	nothing is read."""
+	taxation = mapping.get_taxation()
+	if taxation is not Taxation.IST:
+		return []
+	numbers = ist.accounts_to_read(mapping.chart, taxation)
+	accounts = frappe.get_all(
+		"Account",
+		filters={"company": mapping.company, "is_group": 0, "account_number": ["in", numbers or [""]]},
+		fields=["account_number", "account_type"],
+	)
+	account_types = {account.account_number: account.account_type or "" for account in accounts}
+	disabled = bool(frappe.db.get_single_value("Global Defaults", "disable_rounded_total"))
+	return list(ist.open_points(mapping.chart, taxation, account_types, disabled))

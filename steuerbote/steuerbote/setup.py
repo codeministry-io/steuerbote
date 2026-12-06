@@ -48,7 +48,7 @@ from steuerbote.setup.steps import Note, Outcome, Step, StepResult
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.bridge import statutory_tax_of
-from steuerbote.steuerbote.setup_ist import due_template_notes
+from steuerbote.steuerbote.setup_ist import ist_notes, open_points
 from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
@@ -438,13 +438,16 @@ def make_vat_return_mapping(context: SetupContext) -> StepResult:
 	"""The VAT Return Mapping, if the company has none: with the defaults of SKR03 or SKR04 for the accounts the
 	company has (load_defaults), or without rules for a chart of its own or an ambiguous one. A mapping the company has
 	stays as it is, unless it waits for the defaults of today (waits_for_defaults): then it gets them as a new one
-	does."""
+	does. Bei Ist-Versteuerung the notes add what steuerbote/steuerbote/setup_ist.py names, the open points also for a
+	mapping the company has."""
 	company = context.company
 	if frappe.db.exists(MAPPING, company):
 		mapping = frappe.get_doc(MAPPING, company)
 		if not mapping.waits_for_defaults():
 			return StepResult(
-				Outcome.SKIPPED, (Note(MAPPING_EXISTS, (company, mapping.chart)),), (MAPPING, company)
+				Outcome.SKIPPED,
+				(Note(MAPPING_EXISTS, (company, mapping.chart)), *open_points(mapping)),
+				(MAPPING, company),
 			)
 		missing = mapping.load_defaults()
 		mapping.save()
@@ -453,7 +456,7 @@ def make_vat_return_mapping(context: SetupContext) -> StepResult:
 		if missing:
 			notes.append(Note(DEFAULTS_MISSING, (len(missing),)))
 		notes.append(tax_template_note(mapping))
-		notes.extend(due_template_notes(mapping))
+		notes.extend(ist_notes(mapping))
 		return StepResult(Outcome.CREATED, tuple(notes), (MAPPING, company))
 	detection = context.chart
 	mapping = frappe.new_doc(MAPPING)
@@ -462,7 +465,11 @@ def make_vat_return_mapping(context: SetupContext) -> StepResult:
 		mapping.chart = OWN_CHART
 		mapping.insert()
 		template = AMBIGUOUS_CHART if detection.basis is charts.Basis.AMBIGUOUS else OWN_CHART_EMPTY
-		return StepResult(Outcome.CREATED, (Note(template, (company,), open=True),), (MAPPING, mapping.name))
+		return StepResult(
+			Outcome.CREATED,
+			(Note(template, (company,), open=True), *open_points(mapping)),
+			(MAPPING, mapping.name),
+		)
 	mapping.chart = detection.chart
 	missing = mapping.load_defaults()
 	mapping.insert()
@@ -476,7 +483,7 @@ def make_vat_return_mapping(context: SetupContext) -> StepResult:
 	if missing:
 		notes.append(Note(DEFAULTS_MISSING, (len(missing),)))
 	notes.append(tax_template_note(mapping))
-	notes.extend(due_template_notes(mapping))
+	notes.extend(ist_notes(mapping))
 	return StepResult(Outcome.CREATED, tuple(notes), (MAPPING, mapping.name))
 
 
