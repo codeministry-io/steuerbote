@@ -27,19 +27,34 @@ CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung 7 %“, with toleran
 differs, and per payment and invoice the base derived from the move next to the consideration received, the amount
 allocated less the moves.
 
+At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
+Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
+1080673), so the balance is the tax of the open invoices after their credit notes less their moves up to that day.
+Again without tolerance, until a Steuerberatung names a rounding with its source. A settled invoice with a rest on the
+account not yet due, and an open one moved beyond its tax, is a Deviation naming the invoice; a difference no invoice
+explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
+gegen offene Posten“ and the same for 7 %.
+
 This module is pure Python and never imports Frappe.
 """
 
 from collections.abc import Iterable
 from collections.abc import Mapping as ReadOnlyMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
 
 from steuerbote.ustva.calculation import CheckResult, Deviation, require_cents
 from steuerbote.ustva.mapping import Mapping
-from steuerbote.ustva.rounding import ZERO, base_from_tax, require_decimal, tax_share_of_payment, to_cents
+from steuerbote.ustva.rounding import (
+	CENT,
+	ZERO,
+	base_from_tax,
+	require_decimal,
+	tax_share_of_payment,
+	to_cents,
+)
 
 ACTUAL = "Actual"
 ADD = "Add"
@@ -86,22 +101,43 @@ class Receipt:
 	def __post_init__(self) -> None:
 		require_cents(self.allocated)
 		for name in ("invoice_tax", "transferred_before"):
-			amounts = dict(getattr(self, name))
-			for amount in amounts.values():
-				require_cents(amount)
-			object.__setattr__(self, name, MappingProxyType(amounts))
+			object.__setattr__(self, name, _amounts(getattr(self, name)))
+
+
+@dataclass(frozen=True, slots=True)
+class OpenInvoice:
+	"""A Sales Invoice with tax on an account not yet due at the end of the period: its tax per such account after its
+	credit notes, its moves per such account up to that day, and whether it is settled on that day."""
+
+	invoice: str
+	invoice_tax: ReadOnlyMapping[str, Decimal]
+	transferred: ReadOnlyMapping[str, Decimal]
+	settled: bool
+
+	def __post_init__(self) -> None:
+		object.__setattr__(self, "invoice_tax", _amounts(self.invoice_tax))
+		object.__setattr__(self, "transferred", _amounts(self.transferred))
+
+	def rest(self, account: str) -> Decimal:
+		"""The tax of the invoice still on ``account``."""
+		return to_cents(self.invoice_tax[account] - self.transferred.get(account, ZERO))
 
 
 @dataclass(frozen=True, slots=True)
 class Receipts:
-	"""What the caller read of the payments received in the period."""
+	"""What the caller read of the payments received in the period, and at its end the invoices with tax not yet due
+	and the balance of each account not yet due (credit less debit)."""
 
 	receipts: tuple[Receipt, ...] = ()
 	transfers: tuple[TransferLine, ...] = ()
+	open_invoices: tuple[OpenInvoice, ...] = ()
+	not_due_balances: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "receipts", tuple(self.receipts))
 		object.__setattr__(self, "transfers", tuple(self.transfers))
+		object.__setattr__(self, "open_invoices", tuple(self.open_invoices))
+		object.__setattr__(self, "not_due_balances", _amounts(self.not_due_balances))
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +233,49 @@ def check_receipts(
 				to_cents(receipt.allocated - moved),
 			)
 		)
-	return tuple(_check(rate, entries, pairs) for rate, entries in found.items()), tuple(rows)
+	moves = tuple(_check(rate, entries, pairs) for rate, entries in found.items())
+	return moves + tuple(_open_items(rate, receipts, pairs) for rate in found), tuple(rows)
+
+
+def _open_items(rate: Decimal, receipts: Receipts, pairs: tuple[TransferPair, ...]) -> CheckResult:
+	"""The balance of the accounts not yet due of ``rate`` against the tax not yet due of the open invoices."""
+	accounts = tuple(pair.not_due for pair in pairs if pair.rate == rate)
+	deviations: list[Deviation] = []
+	open_tax = all_rests = ZERO
+	postings = 0
+	for item in receipts.open_invoices:
+		for account in accounts:
+			if account not in item.invoice_tax:
+				continue
+			rest = item.rest(account)
+			all_rests += rest
+			if item.settled or rest < ZERO:
+				if rest:
+					deviations.append(Deviation(item.invoice, ZERO.quantize(CENT), rest))
+				continue
+			open_tax += rest
+			postings += 1
+	balance = _sum_amounts(receipts.not_due_balances.get(account, ZERO) for account in accounts)
+	if balance != all_rests:
+		deviations.append(Deviation(None, to_cents(open_tax), balance))
+	return CheckResult(
+		label=f"Nicht fällige Umsatzsteuer {rate} % gegen offene Posten",
+		base_accounts=accounts,
+		tax_accounts=accounts,
+		computed_tax=to_cents(open_tax),
+		booked_tax=balance,
+		postings=postings,
+		tolerance=ZERO,
+		deviations=tuple(deviations),
+	)
+
+
+def _amounts(amounts: ReadOnlyMapping[str, Decimal]) -> ReadOnlyMapping[str, Decimal]:
+	"""A read-only copy of amounts in cents."""
+	copied = dict(amounts)
+	for amount in copied.values():
+		require_cents(amount)
+	return MappingProxyType(copied)
 
 
 def _lines_by_invoice(receipts: Receipts) -> dict[tuple[str, str], list[TransferLine]]:
