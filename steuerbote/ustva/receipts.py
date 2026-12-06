@@ -157,6 +157,7 @@ CASE_KENNZAHLEN: ReadOnlyMapping[str, Case] = MappingProxyType(
 # The Kennzahlen of the turnover at 19 and 7 % whose tax stands on an account not yet due until the payment.
 NOT_DUE_KENNZAHLEN = ("81", "86")
 JOURNAL_ENTRY = "Journal Entry:"
+SALES_INVOICE = "Sales Invoice:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -603,7 +604,8 @@ def _kennzahl_case(mapping: Mapping, account: str) -> Case | None:
 
 
 def _open_items(rate: Decimal, receipts: Receipts, pairs: tuple[TransferPair, ...]) -> CheckResult:
-	"""The balance of the accounts not yet due of ``rate`` against the tax not yet due of the open invoices."""
+	"""The balance of the accounts not yet due of ``rate`` against the tax not yet due of the open invoices; a deviation
+	names a Sales Invoice by its voucher key."""
 	accounts = tuple(pair.not_due for pair in pairs if pair.rate == rate)
 	deviations: list[Deviation] = []
 	open_tax = all_rests = ZERO
@@ -616,7 +618,7 @@ def _open_items(rate: Decimal, receipts: Receipts, pairs: tuple[TransferPair, ..
 			all_rests += rest
 			if item.settled or rest < ZERO:
 				if rest:
-					deviations.append(Deviation(item.invoice, ZERO.quantize(CENT), rest))
+					deviations.append(Deviation(f"{SALES_INVOICE}{item.invoice}", ZERO.quantize(CENT), rest))
 				continue
 			open_tax += rest
 			postings += 1
