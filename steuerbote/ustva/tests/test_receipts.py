@@ -102,7 +102,15 @@ class TransferCheckTest(TestCase):
 		checks, rows = checked(
 			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "190.00")
 		)
-		self.assertEqual([check.label for check in checks], ["Umbuchung 19 %", "Umbuchung 7 %"])
+		self.assertEqual(
+			[check.label for check in checks],
+			[
+				"Umbuchung 19 %",
+				"Umbuchung 7 %",
+				"Nicht fällige Umsatzsteuer 19 % gegen offene Posten",
+				"Nicht fällige Umsatzsteuer 7 % gegen offene Posten",
+			],
+		)
 		self.assertTrue(all(check.passed for check in checks))
 		self.assertEqual(checks[0].computed_tax, d("190.00"))
 		self.assertEqual(checks[0].booked_tax, d("190.00"))
@@ -214,7 +222,7 @@ class TransferCheckTest(TestCase):
 		self.assertEqual(rows, ())
 		self.assertEqual(
 			[(check.computed_tax, check.booked_tax, check.postings) for check in checks],
-			[(d("0.00"), d("0.00"), 0)] * 2,
+			[(d("0.00"), d("0.00"), 0)] * 4,
 		)
 
 
@@ -319,7 +327,14 @@ class CalculateWithReceiptsTest(TestCase):
 		result = calculate(payment_lines("PE-1", "1190.00", "190.00"), MAPPING, receipts=receipts)
 		self.assertEqual(
 			[check.label for check in result.checks],
-			["Umsatzsteuer 19 %", "Umsatzsteuer 7 %", "Umbuchung 19 %", "Umbuchung 7 %"],
+			[
+				"Umsatzsteuer 19 %",
+				"Umsatzsteuer 7 %",
+				"Umbuchung 19 %",
+				"Umbuchung 7 %",
+				"Nicht fällige Umsatzsteuer 19 % gegen offene Posten",
+				"Nicht fällige Umsatzsteuer 7 % gegen offene Posten",
+			],
 		)
 		self.assertTrue(result.checks[2].passed)
 		self.assertEqual(
@@ -338,4 +353,106 @@ class CalculateWithReceiptsTest(TestCase):
 		self.assertEqual(
 			[(dev.voucher, dev.difference) for dev in moves.deviations], [("Payment Entry:PE-1", d("-0.01"))]
 		)
+		self.assertFalse(result.ready)
+
+
+def open_invoice(
+	invoice: str, tax: dict[str, str], moved: dict[str, str] | None = None, settled: bool = False
+):
+	from steuerbote.ustva.receipts import OpenInvoice
+
+	return OpenInvoice(
+		invoice,
+		{account: d(amount) for account, amount in tax.items()},
+		{account: d(amount) for account, amount in (moved or {}).items()},
+		settled,
+	)
+
+
+def open_items(invoices, balances: dict[str, str]):
+	"""The checks of the open items, by label."""
+	checks, _rows = check_receipts(
+		Receipts(open_invoices=tuple(invoices), not_due_balances={a: d(b) for a, b in balances.items()}),
+		MAPPING,
+	)
+	return {check.label: check for check in checks if "offene Posten" in check.label}
+
+
+class OpenItemsTest(TestCase):
+	"""At the end of the period the balance of each account not yet due is the tax not yet due of the Sales Invoices
+	open on that day, per rate (tax on „Umsatzsteuer nicht fällig“ until the payment, DATEV Dok.-Nr. 1080673), without
+	tolerance; every difference is a deviation naming the invoice it hangs on."""
+
+	LABEL = "Nicht fällige Umsatzsteuer 19 % gegen offene Posten"
+
+	def test_one_check_per_rate_with_tolerance_zero(self):
+		checks = open_items((), {})
+		self.assertEqual(list(checks), [self.LABEL, "Nicht fällige Umsatzsteuer 7 % gegen offene Posten"])
+		self.assertTrue(all(check.passed and check.tolerance == d("0") for check in checks.values()))
+		self.assertEqual(
+			(checks[self.LABEL].base_accounts, checks[self.LABEL].tax_accounts), (("1766",), ("1766",))
+		)
+
+	def test_the_same_month_without_an_error_has_no_finding(self):
+		invoices = (
+			open_invoice("RE-1", {"1766": "190.00"}, {"1766": "95.00"}),
+			open_invoice("RE-2", {"1766": "38.00"}),
+			open_invoice("RE-3", {"1766": "19.00"}, {"1766": "19.00"}, settled=True),
+		)
+		check = open_items(invoices, {"1766": "133.00"})[self.LABEL]
+		self.assertTrue(check.passed)
+		self.assertEqual(
+			(check.computed_tax, check.booked_tax, check.postings), (d("133.00"), d("133.00"), 2)
+		)
+
+	def test_a_month_with_a_missing_move_names_the_settled_invoice(self):
+		invoices = (open_invoice("RE-1", {"1766": "190.00"}, settled=True),)
+		check = open_items(invoices, {"1766": "190.00"})[self.LABEL]
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("RE-1", d("0.00"), d("190.00"))],
+		)
+
+	def test_a_settled_invoice_with_a_rest_of_a_cent_is_a_deviation(self):
+		invoices = (open_invoice("RE-1", {"1766": "190.00"}, {"1766": "189.99"}, settled=True),)
+		check = open_items(invoices, {"1766": "0.01"})[self.LABEL]
+		self.assertEqual([(dev.voucher, dev.difference) for dev in check.deviations], [("RE-1", d("0.01"))])
+
+	def test_an_open_invoice_moved_beyond_its_tax_is_a_deviation(self):
+		invoices = (open_invoice("RE-1", {"1766": "190.00"}, {"1766": "200.00"}),)
+		check = open_items(invoices, {"1766": "-10.00"})[self.LABEL]
+		self.assertEqual([(dev.voucher, dev.difference) for dev in check.deviations], [("RE-1", d("-10.00"))])
+
+	def test_a_difference_of_a_cent_no_invoice_explains_is_a_deviation_without_tolerance(self):
+		invoices = (open_invoice("RE-1", {"1766": "190.00"}),)
+		check = open_items(invoices, {"1766": "190.01"})[self.LABEL]
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[(None, d("190.00"), d("190.01"))],
+		)
+
+	def test_a_credit_note_before_the_payment_lowers_the_tax_not_yet_due(self):
+		invoices = (open_invoice("RE-1", {"1766": "171.00"}),)
+		self.assertTrue(open_items(invoices, {"1766": "171.00"})[self.LABEL].passed)
+
+	def test_an_invoice_of_two_rates_counts_on_both_accounts(self):
+		invoices = (open_invoice("RE-1", {"1766": "95.00", "1761": "7.00"}),)
+		checks = open_items(invoices, {"1766": "95.00", "1761": "7.00"})
+		self.assertTrue(all(check.passed for check in checks.values()))
+		self.assertEqual(checks["Nicht fällige Umsatzsteuer 7 % gegen offene Posten"].computed_tax, d("7.00"))
+
+	def test_open_items_take_decimals_only(self):
+		from steuerbote.ustva.receipts import OpenInvoice
+
+		with self.assertRaises(TypeError):
+			OpenInvoice("RE-1", {"1766": 190.0}, {}, False)
+		with self.assertRaises(TypeError):
+			Receipts(not_due_balances={"1766": 190.0})
+
+	def test_calculate_holds_the_return_for_an_open_item_a_cent_off(self):
+		receipts = Receipts(
+			open_invoices=(open_invoice("RE-1", {"1766": "190.00"}),), not_due_balances={"1766": d("190.01")}
+		)
+		result = calculate([], MAPPING, receipts=receipts, tolerance=d("0.05"))
+		self.assertFalse(next(check for check in result.checks if check.label == self.LABEL).passed)
 		self.assertFalse(result.ready)
