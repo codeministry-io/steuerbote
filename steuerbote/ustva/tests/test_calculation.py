@@ -1673,3 +1673,25 @@ class IstVersteuerungTest(TestCase):
 		)
 		lines = invoice("RE-1", "1000.00", "190.00", not_due="1776")
 		self.assertEqual(calculate(lines, soll).reported("81"), d("1000"))
+
+
+class IstWertabgabeAsBookedTest(TestCase):
+	"""As booked, the tax of a Wertabgabe bei Ist is its tax on the due account, not a tax computed from its revenue
+	account outside every Verprobung."""
+
+	def test_both_settings_report_the_wertabgabe_once(self):
+		lines = [
+			line("1880", "119.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="19.00", voucher="WA-1"),
+		]
+		for statutory_tax in StatutoryTax:
+			with self.subTest(statutory_tax=statutory_tax):
+				result = calculate(lines, ist_mapping(), statutory_tax=statutory_tax)
+				self.assertEqual(result.reported("81"), d("100"))
+				self.assertEqual(result.values["81"].tax, d("19.00"))
+				self.assertEqual(result.kz83, d("19.00"))
+		self.assertEqual(
+			[(tax.voucher, tax.account, tax.tax) for tax in booked_taxes(lines, ist_mapping())],
+			[("WA-1", "1776", d("19.00"))],
+		)
