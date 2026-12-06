@@ -1480,6 +1480,7 @@ class ReceiptRowsTest(TestCase):
 				{
 					"payment_type": "Payment Entry",
 					"payment": "ZE-1",
+					"invoice_type": "Sales Invoice",
 					"invoice": "RE-1",
 					"rate": Decimal("19"),
 					"expected_transfer": Decimal("95.00"),

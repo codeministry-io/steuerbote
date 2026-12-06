@@ -150,7 +150,8 @@ class TestIstReceipts(IntegrationTestCase):
 
 	def test_the_table_of_payments_names_each_payment_with_its_voucher_type(self):
 		"""A payment is a Payment Entry or a Journal Entry on the invoice, so the table links it by its type, as the
-		table of deviations links its vouchers."""
+		table of deviations links its vouchers; the invoice too, so the test records of a VAT Return do not follow a
+		link to the Sales Invoice into DocTypes of other apps."""
 		meta = frappe.get_meta("VAT Return Receipt")
 		self.assertEqual(
 			(meta.get_field("payment_type").fieldtype, meta.get_field("payment_type").options),
@@ -159,4 +160,8 @@ class TestIstReceipts(IntegrationTestCase):
 		self.assertEqual(
 			(meta.get_field("payment").fieldtype, meta.get_field("payment").options),
 			("Dynamic Link", "payment_type"),
+		)
+		self.assertEqual(
+			(meta.get_field("invoice").fieldtype, meta.get_field("invoice").options),
+			("Dynamic Link", "invoice_type"),
 		)
