@@ -1566,3 +1566,65 @@ class IstCaseHintsTest(TestCase):
 		found = codes(hints(comparison, [], {"81": d("1000")}, SKR03, FIGURES, ist_cases=[case]))
 		self.assertNotIn(Code.IST_CASE, without)
 		self.assertEqual(found, [Code.IST_CASE, *without])
+
+
+class SpikeCaseHintsTest(TestCase):
+	"""The cases 13 to 24 bei Ist say their number, name and facts like the cases 1 to 12."""
+
+	def test_each_case_says_its_number_name_and_facts(self):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		cases = {
+			ist_case(13, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 13, Teilzahlung über mehrere Steuersätze: Die Zahlung gleicht Rechnung RE-1 nicht aus, und die "
+				"Rechnung hat mehr als einen Steuersatz."
+			),
+			ist_case(14, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 14, Teilzahlung ohne genauen Steueranteil: Der Steueranteil der Zahlung auf Rechnung RE-1 geht "
+				"nicht auf den Cent auf, und die Zahlung gleicht die Rechnung nicht aus."
+			),
+			ist_case(15, "Payment Entry:PE-1", facts=("RE-1", "2027-02-03")): (
+				"Fall 15, Storno der Zahlung: Der Zahlungsbeleg zu Rechnung RE-1 ist am 3. Februar 2027 storniert, "
+				"außerhalb des Zeitraums der Zahlung oder nach dessen Abgabe."
+			),
+			ist_case(16, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 16, Zahlung an einen Kunden: Der Zahlungsbeleg zahlt an den Kunden zu Rechnung RE-1, ohne eine "
+				"Gutschrift zu nennen, etwa eine Rücklastschrift."
+			),
+			ist_case(16, "Payment Entry:PE-3", amount="500.00"): (
+				"Fall 16, Zahlung an einen Kunden: Der Zahlungsbeleg zahlt 500,00 € an den Kunden, ohne eine "
+				"Gutschrift zu nennen, etwa eine Rücklastschrift."
+			),
+			ist_case(17, "Sales Invoice:RE-1"): (
+				"Fall 17, Zahlung in der Rechnung: Die Rechnung ist in sich bezahlt (Kassenrechnung)."
+			),
+			ist_case(18, "Sales Invoice:RE-1", amount="0.50"): (
+				"Fall 18, Ausbuchung in der Rechnung: Die Rechnung bucht 0,50 € aus."
+			),
+			ist_case(19, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 19, aufgehobene Zuordnung: Die Zuordnung des Zahlungsbelegs zu Rechnung RE-1 ist aufgehoben."
+			),
+			ist_case(20, "Journal Entry:JV-9", facts=("RE-1",)): (
+				"Fall 20, Zahlung als Journalbuchung: Die Journalbuchung ist Rechnung RE-1 als Zahlung zugeordnet."
+			),
+			ist_case(21, "Payment Entry:PE-1", facts=("Umbuchung RE-1-1",)): (
+				"Fall 21, Umbuchung ohne Rechnung: Die Zeile „Umbuchung RE-1-1“ der Steuertabelle nennt nicht genau "
+				"eine der Rechnungen des Zahlungsbelegs als eigenes Wort."
+			),
+			ist_case(22, "Payment Entry:PE-1", facts=("1766", "1776")): (
+				"Fall 22, Zeile außerhalb der Form: Die Steuertabelle des Zahlungsbelegs hat auf Konto 1766 und 1776 "
+				"Zeilen, die nicht der Form der Umbuchung entsprechen: Art „Actual“, nicht im gezahlten Betrag "
+				"enthalten, Deduct auf dem nicht fälligen und Add in derselben Höhe auf dem fälligen Konto."
+			),
+			ist_case(23, "Sales Invoice:RE-1", amount="-0.02"): (
+				"Fall 23, Rundungsausgleich der Rechnung: Die Rechnung hat einen Rundungsausgleich von -0,02 €."
+			),
+			ist_case(24, "Sales Invoice:RE-1", facts=("8400",)): (
+				"Fall 24, Rechnung ohne Steuerzeilen: Die Rechnung bucht auf Konto 8400 ohne Steuerzeilen, obwohl "
+				"ihre Steuer bis zur Zahlung auf einem nicht fälligen Konto steht."
+			),
+		}
+		for case, text in cases.items():
+			with self.subTest(case=case):
+				(hint,) = ist_case_hints([case], FIGURES)
+				self.assertEqual(hint.text, text + IstCaseHintsTest.HOLDS)

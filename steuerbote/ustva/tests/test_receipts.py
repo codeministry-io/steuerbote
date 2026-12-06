@@ -667,3 +667,198 @@ class OverpaymentOfTwoInvoicesTest(TestCase):
 			cases_of((case_receipt(outstanding=d("1000.00")), second)),
 			[(11, "Payment Entry:PE-1", "Kunde A", ("RE-1", "RE-2"), d("200.00"))],
 		)
+
+
+EU = Mapping(
+	"SKR03",
+	(
+		*CASES.rules,
+		AccountRule("8128", "41", Side.CREDIT),
+		AccountRule("8130", "44", Side.CREDIT),
+		AccountRule("8135", "49", Side.CREDIT),
+		AccountRule("8337", "42", Side.CREDIT),
+		AccountRule("8336", "21", Side.CREDIT),
+	),
+	CASES.checks,
+	taxation=Taxation.IST,
+)
+JANUARY = date(2027, 1, 1)
+
+
+def sales_invoice(name: str = "RE-1", **facts):
+	from steuerbote.ustva.receipts import SalesInvoice
+
+	return SalesInvoice(f"Sales Invoice:{name}", party="Kunde A", **facts)
+
+
+def cancelled(on: date, filed_on: date | None = None) -> Receipt:
+	"""The full payment of RE-1 on 8 January, cancelled on ``on``, its period January filed on ``filed_on``."""
+	from steuerbote.ustva.period import Period
+
+	return case_receipt(cancelled_on=on, period=Period.month(2027, 1), period_filed_on=filed_on)
+
+
+def spike_cases(receipts=(), transfers=(), mapping: Mapping = CASES, **given) -> list[tuple]:
+	"""The cases calculate() names for the cases found by the trial bookings: number, voucher, party, facts, amount."""
+	result = calculate([], mapping, receipts=Receipts(tuple(receipts), tuple(transfers), **given))
+	return [(case.case.value, case.voucher, case.party, case.facts, case.amount) for case in result.ist_cases]
+
+
+class SpikeCaseTest(TestCase):
+	"""Bei Ist the cases the trial bookings showed outside the first scope are numbered on from 13 and hold the return
+	like the others until a Steuerberatung settles their treatment with a source."""
+
+	def test_13_a_part_payment_of_an_invoice_of_two_rates(self):
+		part = case_receipt(
+			allocated=d("500.00"), invoice_tax={"1766": d("95.00"), "1761": d("7.00")}, settles=False
+		)
+		self.assertEqual(spike_cases((part,)), [(13, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)])
+
+	def test_14_a_part_payment_whose_share_has_no_whole_cents(self):
+		part = case_receipt(allocated=d("100.00"), settles=False)
+		self.assertEqual(spike_cases((part,)), [(14, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)])
+
+	def test_14_a_part_payment_with_a_share_in_whole_cents_is_no_case(self):
+		part = case_receipt(allocated=d("595.00"), settles=False)
+		self.assertEqual(spike_cases((part,), pair("PE-1", "RE-1", "95.00")), [])
+
+	def test_15_a_cancellation_in_the_next_month_before_the_period_of_the_payment_is_filed(self):
+		self.assertEqual(
+			spike_cases((cancelled(date(2027, 2, 3)),)),
+			[(15, "Payment Entry:PE-1", "Kunde A", ("RE-1", "2027-02-03"), None)],
+		)
+
+	def test_15_a_cancellation_in_the_next_month_after_the_period_of_the_payment_is_filed(self):
+		found = spike_cases((cancelled(date(2027, 2, 15), filed_on=date(2027, 2, 10)),))
+		self.assertEqual([case[:2] for case in found], [(15, "Payment Entry:PE-1")])
+
+	def test_15_a_cancellation_in_the_period_of_the_payment_after_it_is_filed(self):
+		found = spike_cases((cancelled(date(2027, 1, 31), filed_on=date(2027, 1, 30)),))
+		self.assertEqual([case[:2] for case in found], [(15, "Payment Entry:PE-1")])
+
+	def test_a_cancellation_in_the_period_of_the_payment_before_it_is_filed_leaves_nothing(self):
+		receipts = Receipts((cancelled(date(2027, 1, 20)),), pair("PE-1", "RE-1", "190.00"))
+		self.assertEqual(spike_cases((cancelled(date(2027, 1, 20)),)), [])
+		self.assertEqual(check_receipts(receipts, CASES)[1], ())
+
+	def test_15_a_cancellation_needs_the_period_of_the_payment(self):
+		with self.assertRaisesRegex(ValueError, "period of the payment"):
+			case_receipt(cancelled_on=date(2027, 2, 3))
+
+	def test_16_a_payment_to_a_customer_that_names_no_credit_note(self):
+		chargeback = case_receipt(to_customer=True)
+		unnamed = replace(advance("PE-3"), to_customer=True)
+		self.assertEqual(
+			spike_cases((chargeback, unnamed)),
+			[
+				(16, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None),
+				(16, "Payment Entry:PE-3", "Kunde A", (), d("500.00")),
+			],
+		)
+
+	def test_17_a_payment_in_the_invoice(self):
+		self.assertEqual(
+			spike_cases(invoices=(sales_invoice(is_pos=True),)),
+			[(17, "Sales Invoice:RE-1", "Kunde A", (), None)],
+		)
+
+	def test_18_a_write_off_in_the_invoice(self):
+		self.assertEqual(
+			spike_cases(invoices=(sales_invoice(write_off=d("0.50")),)),
+			[(18, "Sales Invoice:RE-1", "Kunde A", (), d("0.50"))],
+		)
+
+	def test_19_an_allocation_undone_while_the_payment_and_its_move_stand(self):
+		undone = replace(advance("PE-1", "1190.00"), unreconciled=("RE-1",))
+		self.assertEqual(
+			spike_cases((undone,), pair("PE-1", "RE-1", "190.00")),
+			[
+				(1, "Payment Entry:PE-1", "Kunde A", (), d("1190.00")),
+				(19, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None),
+			],
+		)
+
+	def test_20_a_payment_booked_as_a_journal_entry_on_an_invoice(self):
+		journal = replace(case_receipt(), payment="Journal Entry:JV-9")
+		self.assertEqual(spike_cases((journal,)), [(20, "Journal Entry:JV-9", "Kunde A", ("RE-1",), None)])
+		self.assertEqual(check_receipts(Receipts((journal,)), CASES)[1], ())
+
+	def test_21_a_move_that_names_an_invoice_only_as_part_of_a_longer_name(self):
+		self.assertEqual(
+			spike_cases((case_receipt(),), pair("PE-1", "RE-1-1", "190.00"))[0],
+			(21, "Payment Entry:PE-1", "Kunde A", ("Umbuchung RE-1-1",), None),
+		)
+
+	def test_21_a_move_that_names_an_invoice_the_payment_does_not_name_even_with_a_single_reference(self):
+		found = spike_cases((case_receipt(),), pair("PE-1", "RE-7", "190.00"))
+		self.assertEqual(
+			[case[:4] for case in found], [(21, "Payment Entry:PE-1", "Kunde A", ("Umbuchung RE-7",))]
+		)
+
+	def test_21_a_move_that_names_two_invoices_of_the_payment(self):
+		second = replace(case_receipt(), invoice="RE-2")
+		lines = tuple(
+			replace(line, description="Umbuchung RE-1 RE-2") for line in pair("PE-1", "RE-1", "190.00")
+		)
+		self.assertEqual([case[0] for case in spike_cases((case_receipt(), second), lines)], [21])
+
+	def test_22_a_row_included_in_the_paid_amount(self):
+		deduct, add = pair("PE-1", "RE-1", "190.00")
+		found = spike_cases((case_receipt(),), (replace(deduct, included_in_paid_amount=True), add))
+		self.assertEqual(found, [(22, "Payment Entry:PE-1", "Kunde A", ("1766", "1776"), None)])
+
+	def test_22_a_row_of_another_charge_type(self):
+		deduct, add = pair("PE-1", "RE-1", "190.00")
+		found = spike_cases((case_receipt(),), (deduct, replace(add, charge_type="On Paid Amount")))
+		self.assertEqual(found, [(22, "Payment Entry:PE-1", "Kunde A", ("1766", "1776"), None)])
+
+	def test_22_a_row_on_an_account_outside_the_pairs(self):
+		stray = TransferLine(
+			"Payment Entry:PE-1", "1770", "Actual", False, "Add", d("5.00"), "Umbuchung RE-1"
+		)
+		found = spike_cases((case_receipt(),), (*pair("PE-1", "RE-1", "190.00"), stray))
+		self.assertEqual(found, [(22, "Payment Entry:PE-1", "Kunde A", ("1770",), None)])
+
+	def test_22_a_deduct_without_its_add(self):
+		deduct, _add = pair("PE-1", "RE-1", "190.00")
+		found = spike_cases((case_receipt(),), (deduct,))
+		self.assertEqual(found, [(22, "Payment Entry:PE-1", "Kunde A", ("1766", "1776"), None)])
+
+	def test_22_a_deduct_and_an_add_that_differ(self):
+		deduct, add = pair("PE-1", "RE-1", "190.00")
+		found = spike_cases((case_receipt(),), (deduct, replace(add, amount=d("189.00"))))
+		self.assertEqual(found, [(22, "Payment Entry:PE-1", "Kunde A", ("1766", "1776"), None)])
+
+	def test_23_an_invoice_with_a_rounding_adjustment(self):
+		self.assertEqual(
+			spike_cases(invoices=(sales_invoice(rounding_adjustment=d("-0.02")),)),
+			[(23, "Sales Invoice:RE-1", "Kunde A", (), d("-0.02"))],
+		)
+
+	def test_24_an_invoice_without_tax_rows_on_a_revenue_account_at_19_percent(self):
+		self.assertEqual(
+			spike_cases(invoices=(sales_invoice(has_taxes=False, accounts=("8400",)),)),
+			[(24, "Sales Invoice:RE-1", "Kunde A", ("8400",), None)],
+		)
+
+	def test_an_invoice_without_tax_rows_in_kz_41_44_49_42_or_21_is_no_case(self):
+		for account in ("8128", "8130", "8135", "8337", "8336"):
+			with self.subTest(account=account):
+				invoice = sales_invoice(has_taxes=False, accounts=(account,))
+				self.assertEqual(spike_cases(invoices=(invoice,), mapping=EU), [])
+
+	def test_an_ordinary_invoice_with_its_taxes_is_no_case(self):
+		self.assertEqual(spike_cases(invoices=(sales_invoice(accounts=("8400",)),)), [])
+
+	def test_the_facts_of_an_invoice_take_decimals_only(self):
+		with self.assertRaises(TypeError):
+			sales_invoice(write_off=0.5)
+		with self.assertRaises(TypeError):
+			sales_invoice(rounding_adjustment=0.02)
+
+
+class CaseNumbersTest(TestCase):
+	def test_the_cases_are_numbered_1_to_24(self):
+		from steuerbote.ustva.receipts import Case
+
+		self.assertEqual([case.value for case in Case], list(range(1, 25)))
