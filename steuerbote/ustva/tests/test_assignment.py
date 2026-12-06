@@ -25,6 +25,7 @@ from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.defaults import SKR03
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side
 from steuerbote.ustva.period import Period
+from steuerbote.ustva.receipts import Receipts
 
 JULY = Period.month(2026, 7)
 AUGUST = Period.month(2026, 8)
@@ -838,7 +839,12 @@ class IstAssignmentTest(TestCase):
 
 	def reported(self, basis: PeriodBasis, period: Period) -> dict[str, Decimal]:
 		lines = self.assignment(basis).lines(ist_bookings(), period)
-		result = calculate(lines, IST_MAPPING.for_year(period.year), statutory_tax=StatutoryTax.FROM_BASE)
+		result = calculate(
+			lines,
+			IST_MAPPING.for_year(period.year),
+			statutory_tax=StatutoryTax.FROM_BASE,
+			receipts=Receipts(),
+		)
 		return {number: value.reported for number, value in result.values.items()}
 
 	def test_the_payment_counts_in_its_own_period_under_both_bases(self):

@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
+from steuerbote.ustva.calculation import LedgerLine, calculate
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side, Taxation, TaxCheck
 from steuerbote.ustva.receipts import (
 	Receipt,
@@ -282,3 +283,59 @@ class DeductRowTest(TestCase):
 			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
 			[("Payment Entry:PE-1", d("190.00"), d("180.00"))],
 		)
+
+
+def payment_lines(payment: str, amount: str, transfer: str) -> list[LedgerLine]:
+	voucher = f"Payment Entry:{payment}"
+	return [
+		LedgerLine("1200", d(amount), d("0"), voucher),
+		LedgerLine("1400", d("0"), d(amount), voucher),
+		LedgerLine("1766", d(transfer), d("0"), voucher),
+		LedgerLine("1776", d("0"), d(transfer), voucher),
+	]
+
+
+class CalculateWithReceiptsTest(TestCase):
+	"""calculate() takes the payments received bei Ist and only then, and their checks join the Verprobungen."""
+
+	def test_bei_ist_the_payments_are_needed(self):
+		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
+			calculate(payment_lines("PE-1", "1190.00", "190.00"), MAPPING)
+
+	def test_under_soll_no_payments_are_given(self):
+		soll = Mapping(
+			"SKR03",
+			(AccountRule("8400", "81", Side.CREDIT),),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",)),),
+		)
+		with self.assertRaisesRegex(ValueError, "the payments received are only for Ist"):
+			calculate([], soll, receipts=Receipts())
+		self.assertEqual(calculate([], soll).receipts, ())
+
+	def test_the_checks_of_the_moves_follow_the_verprobungen_and_the_rows_are_in_the_result(self):
+		receipts = Receipts(
+			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "190.00")
+		)
+		result = calculate(payment_lines("PE-1", "1190.00", "190.00"), MAPPING, receipts=receipts)
+		self.assertEqual(
+			[check.label for check in result.checks],
+			["Umsatzsteuer 19 %", "Umsatzsteuer 7 %", "Umbuchung 19 %", "Umbuchung 7 %"],
+		)
+		self.assertTrue(result.checks[2].passed)
+		self.assertEqual(
+			[(row.payment, row.invoice, row.difference) for row in result.receipts],
+			[("Payment Entry:PE-1", "RE-1", d("0.00"))],
+		)
+		self.assertEqual(result.reported("81"), d("1000"))
+
+	def test_a_move_a_cent_off_holds_the_return_whatever_the_tolerance_per_voucher(self):
+		receipts = Receipts(
+			(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),), pair("PE-1", "RE-1", "189.99")
+		)
+		lines = payment_lines("PE-1", "1190.00", "189.99")
+		result = calculate(lines, MAPPING, receipts=receipts, tolerance=d("0.05"))
+		moves = next(check for check in result.checks if check.label == "Umbuchung 19 %")
+		self.assertEqual(
+			[(dev.voucher, dev.difference) for dev in moves.deviations], [("Payment Entry:PE-1", d("-0.01"))]
+		)
+		self.assertFalse(result.ready)
