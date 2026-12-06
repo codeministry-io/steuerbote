@@ -11,16 +11,22 @@ from steuerbote.patches import set_the_assignment_to_the_voranmeldungszeitraum a
 from steuerbote.tests.helpers import (
 	cancel_voucher,
 	ensure_fiscal_year,
+	ist_year,
 	make_account,
 	make_company,
+	make_customer,
+	make_ist_company,
 	make_mapping,
 	make_settings,
+	post_ist_payment_entry,
+	post_ist_sales_invoice,
 	post_journal_entry,
 	post_ledger,
 )
 from steuerbote.tests.late_documents import ACCOUNTS, delivery_note, filed_return, sales_invoice, set_rule
 from steuerbote.ustva import LedgerLine, Period
 from steuerbote.ustva.assignment import PeriodBasis
+from steuerbote.ustva.kennzahlen import LATEST_YEAR
 from steuerbote.vat_periods import VatLedger, accounts_by_invoice_date, filings
 
 COMPANY = "Steuerbote Test Leistungsdatum GmbH"
@@ -278,3 +284,129 @@ class VatPeriodsTest(IntegrationTestCase):
 		voucher = "Journal Entry:JV-LD-0060"
 		self.assertEqual(self.balances(VatLedger.for_period(COMPANY, NOVEMBER).lines(NOVEMBER), voucher), {})
 		self.assertEqual(self.balances(VatLedger.for_period(COMPANY, DECEMBER).lines(DECEMBER), voucher), {})
+
+
+IST_COMPANY = "Steuerbote Test Leistungsdatum Ist GmbH"
+IST_CUSTOMER = "Steuerbote Leistungsdatum Ist Kunde"
+
+
+class IstVatPeriodsTest(IntegrationTestCase):
+	"""Bei Ist-Versteuerung the tax of a supply falls due with the payment (§ 13 Abs. 1 Nr. 1 Buchst. b UStG, UStAE
+	13.6 Abs. 1 Satz 3), and the Payment Entry moves it from the account not yet due to the due one on its own posting
+	date. It has no date of a supply, so it counts in the period of its posting date under both rules of the
+	settings, the date of the supply of the invoice it pays left aside; a payment booked after the filing of its
+	period is a voucher for a filed period like any other, and one cancelled in its period before the filing leaves no
+	line. The company, its customer and every amount are invented."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = make_ist_company(IST_COMPANY, "STLI")
+		if not frappe.db.exists("Customer", IST_CUSTOMER):
+			make_customer(IST_CUSTOMER, "Germany")
+		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
+			make_settings(IST_COMPANY, [(2026, "monthly", 1)])
+		if not frappe.db.exists("VAT Return Mapping", IST_COMPANY):
+			with ist_year(IST_COMPANY, LATEST_YEAR):
+				make_mapping(IST_COMPANY)
+		ensure_fiscal_year(IST_COMPANY, "2026-01-01")
+		frappe.cache.delete_value("fiscal_years")
+
+	def setUp(self):
+		frappe.db.savepoint("ist_vat_periods_test")
+		self.addCleanup(frappe.db.rollback, save_point="ist_vat_periods_test")
+		self.enterContext(ist_year(IST_COMPANY, 2026))
+
+	def invoice(self, name: str, posting: str, **fields) -> str:
+		return post_ist_sales_invoice(
+			IST_COMPANY,
+			self.accounts,
+			name,
+			IST_CUSTOMER,
+			posting,
+			[("8400", "1000", "1766", "190")],
+			**fields,
+		)
+
+	def payment(self, name: str, posting: str, invoice: str, booked: str | None = None) -> str:
+		"""A Payment Entry of the whole invoice that moves its tax of 190 euros, entered at ``booked`` or now."""
+		post_ist_payment_entry(
+			IST_COMPANY,
+			self.accounts,
+			name,
+			IST_CUSTOMER,
+			posting,
+			[(invoice, "1190")],
+			[(invoice, "1766", "1776", "190")],
+		)
+		if booked:
+			frappe.db.set_value(
+				"GL Entry",
+				{"voucher_type": "Payment Entry", "voucher_no": name},
+				"creation",
+				booked,
+				update_modified=False,
+			)
+		return f"Payment Entry:{name}"
+
+	def balances(self, lines: list[LedgerLine], voucher: str) -> dict[str, object]:
+		found: dict[str, object] = {}
+		for line in lines:
+			if line.voucher == voucher:
+				found[line.account_number] = found.get(line.account_number, 0) + line.debit - line.credit
+		return found
+
+	def test_a_payment_in_the_month_after_the_supply_counts_in_the_month_of_the_payment(self):
+		for index, basis in enumerate(("By Service Date", "By Posting Date")):
+			with self.subTest(basis=basis):
+				set_rule(IST_COMPANY, basis)
+				self.invoice(f"RE-LI-1{index}", "2026-07-20", to_date="2026-07-31")
+				voucher = self.payment(f"ZE-LI-1{index}", "2026-08-14", f"RE-LI-1{index}")
+				ledger = VatLedger.for_period(IST_COMPANY, AUGUST)
+				self.assertEqual(
+					self.balances(ledger.lines(AUGUST), voucher),
+					{"1200": 1190, "1400": -1190, "1766": 190, "1776": -190},
+				)
+				self.assertEqual(self.balances(ledger.lines(JULY), voucher), {})
+
+	def test_a_payment_booked_after_the_filing_of_its_month_needs_a_corrected_return(self):
+		filed_return(IST_COMPANY, SEPTEMBER, "2026-10-10 12:00:00")
+		self.invoice("RE-LI-20", "2026-09-02", to_date="2026-08-31")
+		voucher = self.payment("ZE-LI-20", "2026-09-15", "RE-LI-20", booked="2026-10-20 09:00:00")
+		ledger = VatLedger.for_period(IST_COMPANY, NOVEMBER)
+		(late,) = [placement for placement in ledger.late() if placement.booking.voucher == voucher]
+		self.assertEqual((late.tax_period, late.period), (SEPTEMBER, SEPTEMBER))
+		self.assertTrue(late.needs_correction)
+		self.assertEqual(self.balances(ledger.lines(SEPTEMBER), voucher)["1776"], -190)
+
+	def test_a_payment_cancelled_in_its_month_before_the_filing_leaves_no_line(self):
+		filed_return(IST_COMPANY, AUGUST, "2026-09-10 12:00:00")
+		for index, (ledger_kind, immutable_on) in enumerate(
+			{"without the immutable ledger": None, "with the immutable ledger": "2026-08-20"}.items()
+		):
+			with self.subTest(ledger=ledger_kind):
+				self.invoice(f"RE-LI-3{index}", "2026-08-03")
+				voucher = self.payment(
+					f"ZE-LI-3{index}", "2026-08-14", f"RE-LI-3{index}", "2026-08-14 09:00:00"
+				)
+				cancel_voucher("Payment Entry", f"ZE-LI-3{index}", immutable_on, "2026-08-20 10:00:00")
+				ledger = VatLedger.for_period(IST_COMPANY, NOVEMBER)
+				self.assertEqual(self.balances(ledger.lines(AUGUST), voucher), {})
+				self.assertEqual(self.balances(ledger.lines(SEPTEMBER), voucher), {})
+				self.assertEqual([found for found in ledger.late() if found.booking.voucher == voucher], [])
+
+	def test_a_payment_of_a_filed_month_cancelled_later_needs_a_corrected_return(self):
+		filed_return(IST_COMPANY, JULY, "2026-08-10 12:00:00")
+		for index, (ledger_kind, immutable_on) in enumerate(LEDGERS.items()):
+			with self.subTest(ledger=ledger_kind):
+				self.invoice(f"RE-LI-4{index}", "2026-07-03")
+				voucher = self.payment(
+					f"ZE-LI-4{index}", "2026-07-14", f"RE-LI-4{index}", "2026-07-14 09:00:00"
+				)
+				cancel_voucher("Payment Entry", f"ZE-LI-4{index}", immutable_on, "2026-09-04 10:00:00")
+				ledger = VatLedger.for_period(IST_COMPANY, SEPTEMBER)
+				(late,) = [found for found in ledger.late() if found.booking.voucher == voucher]
+				self.assertTrue(late.booking.cancellation)
+				self.assertEqual((late.tax_period, late.period), (JULY, JULY))
+				self.assertTrue(late.needs_correction)
+				self.assertEqual(self.balances(ledger.lines(SEPTEMBER), voucher), {})
