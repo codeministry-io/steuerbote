@@ -407,22 +407,27 @@ class OpenItemsTest(TestCase):
 		)
 
 	def test_a_month_with_a_missing_move_names_the_settled_invoice(self):
+		"""The deviation names the invoice by its voucher key, as every deviation of the return names its voucher."""
 		invoices = (open_invoice("RE-1", {"1766": "190.00"}, settled=True),)
 		check = open_items(invoices, {"1766": "190.00"})[self.LABEL]
 		self.assertEqual(
 			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
-			[("RE-1", d("0.00"), d("190.00"))],
+			[("Sales Invoice:RE-1", d("0.00"), d("190.00"))],
 		)
 
 	def test_a_settled_invoice_with_a_rest_of_a_cent_is_a_deviation(self):
 		invoices = (open_invoice("RE-1", {"1766": "190.00"}, {"1766": "189.99"}, settled=True),)
 		check = open_items(invoices, {"1766": "0.01"})[self.LABEL]
-		self.assertEqual([(dev.voucher, dev.difference) for dev in check.deviations], [("RE-1", d("0.01"))])
+		self.assertEqual(
+			[(dev.voucher, dev.difference) for dev in check.deviations], [("Sales Invoice:RE-1", d("0.01"))]
+		)
 
 	def test_an_open_invoice_moved_beyond_its_tax_is_a_deviation(self):
 		invoices = (open_invoice("RE-1", {"1766": "190.00"}, {"1766": "200.00"}),)
 		check = open_items(invoices, {"1766": "-10.00"})[self.LABEL]
-		self.assertEqual([(dev.voucher, dev.difference) for dev in check.deviations], [("RE-1", d("-10.00"))])
+		self.assertEqual(
+			[(dev.voucher, dev.difference) for dev in check.deviations], [("Sales Invoice:RE-1", d("-10.00"))]
+		)
 
 	def test_a_difference_of_a_cent_no_invoice_explains_is_a_deviation_without_tolerance(self):
 		invoices = (open_invoice("RE-1", {"1766": "190.00"}),)

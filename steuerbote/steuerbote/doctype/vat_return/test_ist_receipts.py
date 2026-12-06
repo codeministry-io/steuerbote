@@ -87,7 +87,7 @@ class TestIstReceipts(IntegrationTestCase):
 		self.payment("ZE-IV-1", f"{YEAR}-02-05", "RE-IV-1", "595", "95")
 		january = self.calculated(1)
 		self.assertEqual(january.taxation, "Ist")
-		self.assertEqual(money(self.kennzahl(january, "81").reported), 0)
+		self.assertNotIn("81", [row.kennzahl for row in january.kennzahlen])
 		self.assertEqual(january.receipts, [])
 		february = self.calculated(2)
 		self.assertEqual(february.taxation, "Ist")
@@ -113,7 +113,9 @@ class TestIstReceipts(IntegrationTestCase):
 		self.assertEqual((february.ready, february.status), (1, "Bereit"))
 
 	def test_a_move_one_cent_off_holds_the_return_back_from_bereit(self):
-		"""The move is compared without tolerance, whatever the tolerance per voucher of the settings is."""
+		"""The move is compared without tolerance, whatever the tolerance per voucher of the settings is. The payment
+		settles the invoice, so the cent not moved also stays on the account not yet due of an invoice no longer open,
+		and the comparison with the open items names the invoice."""
 		self.invoice("RE-IV-2", f"{YEAR}-03-10", "1000", "190")
 		self.payment("ZE-IV-2", f"{YEAR}-03-20", "RE-IV-2", "1190", "189.99")
 		doc = self.calculated(3)
@@ -122,10 +124,16 @@ class TestIstReceipts(IntegrationTestCase):
 			(money(receipt.expected_transfer), money(receipt.booked_transfer)), (money(190), money("189.99"))
 		)
 		failed = [check for check in doc.checks if not check.passed]
-		self.assertEqual([check.label for check in failed], ["Umbuchung 19 %"])
+		self.assertEqual(
+			[check.label for check in failed],
+			["Umbuchung 19 %", "Nicht fällige Umsatzsteuer 19 % gegen offene Posten"],
+		)
 		self.assertEqual(
 			[(row.check_label, row.voucher_type, row.voucher_no) for row in doc.deviations],
-			[("Umbuchung 19 %", "Payment Entry", "ZE-IV-2")],
+			[
+				("Umbuchung 19 %", "Payment Entry", "ZE-IV-2"),
+				("Nicht fällige Umsatzsteuer 19 % gegen offene Posten", "Sales Invoice", "RE-IV-2"),
+			],
 		)
 		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 
