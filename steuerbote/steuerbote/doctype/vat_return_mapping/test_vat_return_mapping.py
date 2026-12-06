@@ -1,8 +1,12 @@
+import json
 from decimal import Decimal
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from steuerbote.mapping_sync import ACCOUNT
+from steuerbote.mappings import diff
+from steuerbote.steuerbote.doctype.vat_return_mapping.vat_return_mapping import presented
 from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR, AccountRule, Mapping, Side, TaxCheck, WatchedAccount, WatchLevel
 from steuerbote.ustva.mapping import Taxation
@@ -417,3 +421,49 @@ class IntegrationTestIstMapping(IntegrationTestCase):
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "account 1776: base_from_tax is only for Ist"):
 			mapping.save()
+
+	def test_the_file_of_a_mapping_bei_ist_names_its_taxation_and_the_import_takes_it_over(self):
+		mapping = self.new_mapping()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.load_defaults()
+		mapping.insert()
+		text = mapping.export_mapping()["content"]
+		self.assertEqual(json.loads(text)["body"]["taxation"], "Ist")
+		frappe.delete_doc("VAT Return Mapping", IST_COMPANY, force=True)
+		target = self.new_mapping()
+		target.load_defaults()
+		target.insert()
+		self.assertNotIn("taxation", json.loads(target.export_mapping()["content"])["body"])
+		comparison = target.compare_with_file(content=text)
+		self.assertEqual(comparison["taxation"], "Ist")
+		chosen = [difference["id"] for difference in comparison["differences"]]
+		self.assertEqual(target.import_file(content=text, chosen=chosen), len(chosen))
+		stored = frappe.get_doc("VAT Return Mapping", IST_COMPANY)
+		self.assertEqual((stored.taxation, stored.defaults_version), ("Ist", "SKR03 Ist 2026.1"))
+		self.assertEqual(
+			stored.to_mapping(LATEST_YEAR).from_tax("81"),
+			(AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),),
+		)
+
+	def test_a_difference_of_the_base_from_the_tax_reads_in_the_dialog(self):
+		rule = {
+			"place": "rule",
+			"kennzahl": "81",
+			"side": "credit",
+			"tax_rate": None,
+			"also_kennzahl": None,
+			"also_side": None,
+		}
+		difference = diff.Difference(
+			(ACCOUNT, "1776"),
+			diff.Change.CHANGED,
+			diff.Origin.DEFAULTS,
+			rule,
+			{**rule, "base_from_tax": "1"},
+			("base_from_tax",),
+		)
+		shown = presented(difference)
+		self.assertEqual(shown["fields"], "Base from the Tax")
+		self.assertEqual(
+			(shown["current"], shown["proposed"]), ("Kz 81, credit", "Kz 81, credit, base from the tax")
+		)
