@@ -8,8 +8,10 @@ from frappe.tests import IntegrationTestCase
 
 from steuerbote import ustva
 from steuerbote.steuerbote.doctype.vat_return.vat_return import settings_for
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import VATReturnSettings
 from steuerbote.steuerbote.report.ustva_kennzahlen import ustva_kennzahlen as report
 from steuerbote.steuerbote.report.ustva_kennzahlen.ustva_kennzahlen import PARTY_FIELDS, execute
+from steuerbote.tests import helpers
 from steuerbote.tests.helpers import (
 	make_account,
 	make_company,
@@ -440,3 +442,184 @@ class TestUStVAKennzahlen(IntegrationTestCase):
 		)
 		voucher_no = next(column for column in result["columns"] if column["fieldname"] == "voucher_no")
 		self.assertEqual((voucher_no["fieldtype"], voucher_no["options"]), ("Dynamic Link", "voucher_type"))
+
+
+IST_COMPANY = "Steuerbote Test Kennzahlenbericht Ist GmbH"
+IST_ABBR = "STKI"
+IST_CUSTOMER = "Steuerbote Kennzahlenbericht Ist Kunde"
+OTHER_TAXATION = "No comparison with {0}: the VAT Return Mapping is for the taxation Ist, but the VAT Return Settings tax {1} as Soll."
+
+
+def ist_filters(period: int, year: int = 2027, **values) -> dict:
+	return {"company": IST_COMPANY, "year": year, "rhythm": "monthly", "period_index": period, **values}
+
+
+class TestUStVAKennzahlenIst(IntegrationTestCase):
+	"""Bei Ist-Versteuerung (2026 and 2027 made Ist by helpers.ist_year) the report shows behind Kz 81 and 86 the
+	Payment Entries that move the tax of invoices of other periods to the due account, each with its customer and the
+	invoice it pays, and they add up to the Kennzahl and to the ledger; comparisons, Nur Abweichungen and the watched
+	accounts above work as under Soll. The company, its customer, its invoices and every amount are invented."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_ist_company(IST_COMPANY, IST_ABBR)
+		cls.accounts["1760"] = frappe.db.get_value(
+			"Account", {"company": IST_COMPANY, "account_number": "1760"}
+		) or make_account(IST_COMPANY, "1760", "Umsatzsteuer nicht fällig", "Liability")
+		if not frappe.db.exists("Customer", IST_CUSTOMER):
+			helpers.make_customer(IST_CUSTOMER, "Germany")
+		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
+			make_settings(IST_COMPANY, [(2026, "monthly", 1), (2027, "monthly", 1)])
+		if not frappe.db.exists("VAT Return Mapping", IST_COMPANY):
+			with helpers.ist_year(IST_COMPANY, ustva.LATEST_YEAR):
+				make_mapping(IST_COMPANY)
+		for year in (2026, 2027):
+			helpers.ensure_fiscal_year(IST_COMPANY, f"{year}-01-01")
+		frappe.cache.delete_value("fiscal_years")
+		if frappe.db.exists("Sales Invoice", "RE-KI-1"):
+			return
+		for name, day, items in (
+			("RE-KI-6", "2026-01-05", [("8400", "200", "1766", "38")]),
+			("RE-KI-5", "2026-11-10", [("8400", "300", "1766", "57")]),
+			("RE-KI-1", "2026-10-15", [("8400", "1000", "1766", "190")]),
+			("RE-KI-2", "2026-12-10", [("8400", "500", "1766", "95")]),
+			("RE-KI-3", "2026-12-12", [("8300", "200", "1761", "14")]),
+			("RE-KI-4", "2027-01-05", [("8400", "2000", "1766", "380")]),
+		):
+			helpers.post_ist_sales_invoice(IST_COMPANY, cls.accounts, name, IST_CUSTOMER, day, items)
+		for payment, day, allocations, moves in (
+			("ZE-KI-6", "2026-01-20", [("RE-KI-6", "238")], [("RE-KI-6", "1766", "1776", "38")]),
+			("ZE-KI-5", "2026-12-08", [("RE-KI-5", "357")], [("RE-KI-5", "1766", "1776", "57")]),
+			("ZE-KI-1", "2027-01-12", [("RE-KI-1", "1190")], [("RE-KI-1", "1766", "1776", "190")]),
+			(
+				"ZE-KI-2",
+				"2027-01-14",
+				[("RE-KI-2", "595"), ("RE-KI-3", "214")],
+				[("RE-KI-2", "1766", "1776", "95"), ("RE-KI-3", "1761", "1771", "14")],
+			),
+		):
+			helpers.post_ist_payment_entry(
+				IST_COMPANY, cls.accounts, payment, IST_CUSTOMER, day, allocations, moves
+			)
+
+	def setUp(self):
+		frappe.db.savepoint("ustva_kennzahlen_ist_test")
+		self.addCleanup(frappe.db.rollback, save_point="ustva_kennzahlen_ist_test")
+		self.enterContext(helpers.ist_year(IST_COMPANY, 2026))
+		self.enterContext(helpers.ist_year(IST_COMPANY, 2027))
+
+	def rows(self, period: int = 1, **values) -> list[dict]:
+		_columns, rows = execute(ist_filters(period, **values))
+		return rows
+
+	def test_behind_kz_81_and_86_stand_the_payments_with_customer_and_paid_invoice(self):
+		self.assertEqual(
+			[
+				(
+					row["indent"],
+					row["kennzahl"],
+					row["voucher_type"],
+					row["voucher_no"],
+					row["party"],
+					row.get("paid_invoice"),
+					money(row["credit"]),
+					money(row["amount"]),
+				)
+				for row in self.rows()
+				if row["kennzahl"] in ("81", "86")
+			],
+			[
+				(0, "81", None, None, None, None, None, money(1500)),
+				(1, "81", "Payment Entry", "ZE-KI-1", IST_CUSTOMER, "RE-KI-1", money(190), money(1000)),
+				(1, "81", "Payment Entry", "ZE-KI-2", IST_CUSTOMER, "RE-KI-2", money(95), money(500)),
+				(0, "86", None, None, None, None, None, money(200)),
+				(1, "86", "Payment Entry", "ZE-KI-2", IST_CUSTOMER, "RE-KI-3", money(14), money(200)),
+			],
+		)
+
+	def test_the_vouchers_add_up_to_the_kennzahl_and_to_the_ledger(self):
+		rows = self.rows()
+		for kennzahl, account, rate in (("81", "1776", 19), ("86", "1771", 7)):
+			with self.subTest(kennzahl=kennzahl):
+				(total,) = [row for row in rows if row["kennzahl"] == kennzahl and not row["indent"]]
+				vouchers = [row for row in rows if row["kennzahl"] == kennzahl and row["indent"]]
+				self.assertEqual(sum(money(row["amount"]) for row in vouchers), money(total["amount"]))
+				credit = frappe.db.sql(
+					"""select sum(credit) - sum(debit) from `tabGL Entry` where company = %s and account = %s
+					and posting_date between '2027-01-01' and '2027-01-31' and is_cancelled = 0""",
+					(IST_COMPANY, self.accounts[account]),
+				)[0][0]
+				self.assertEqual(money(Decimal(str(credit)) * 100 / rate), money(total["amount"]))
+
+	def test_the_invoices_of_the_month_and_their_revenue_accounts_stand_behind_no_kennzahl(self):
+		vouchers = {row["voucher_no"] for row in self.rows() if row["indent"]}
+		self.assertNotIn("RE-KI-4", vouchers)
+		self.assertFalse(
+			[row for row in self.rows() if row["indent"] and row["account"] == self.accounts["8400"]]
+		)
+
+	def test_compares_with_the_previous_period_and_the_previous_year_as_under_soll(self):
+		self.assertEqual(
+			[
+				(
+					row["kennzahl"],
+					money(row["previous_period"]),
+					money(row["previous_year"]),
+					money(row["difference"]),
+				)
+				for row in self.rows()
+				if row["kennzahl"] in ("81", "86") and not row["indent"]
+			],
+			[("81", money(300), money(200), money(1200)), ("86", money(0), money(0), money(200))],
+		)
+
+	def test_a_compared_year_taxed_otherwise_leaves_its_comparison_empty_with_a_note(self):
+		with patch.object(
+			VATReturnSettings,
+			"taxation_for",
+			lambda settings, year: ustva.Taxation.IST if int(year) == 2027 else ustva.Taxation.SOLL,
+		):
+			rows = self.rows()
+		self.assertEqual(
+			[row["label"] for row in rows[:2]],
+			[OTHER_TAXATION.format("Dezember 2026", 2026), OTHER_TAXATION.format("Januar 2026", 2026)],
+		)
+		self.assertEqual({row["previous_period"] for row in rows}, {None})
+
+	def test_only_deviations_keeps_kz_81_and_86_with_their_payments(self):
+		self.assertEqual(
+			[
+				(row["indent"], row["kennzahl"], row["voucher_no"], row.get("paid_invoice"))
+				for row in self.rows(only_deviations=1)
+				if row["kennzahl"] in ("81", "86")
+			],
+			[
+				(0, "81", None, None),
+				(1, "81", "ZE-KI-1", "RE-KI-1"),
+				(1, "81", "ZE-KI-2", "RE-KI-2"),
+				(0, "86", None, None),
+				(1, "86", "ZE-KI-2", "RE-KI-3"),
+			],
+		)
+
+	def test_a_watched_account_with_a_balance_is_named_above_as_under_soll(self):
+		post_journal_entry(
+			IST_COMPANY, "2027-01-20", [(self.accounts["1200"], 19, 0), (self.accounts["1760"], 0, 19)]
+		)
+		rows = self.rows()
+		notes = [row["label"] for row in rows if row["kennzahl"] is None and row["line"] is None]
+		self.assertTrue([note for note in notes if note.startswith("Konto 1760") and "Sperrt" in note], notes)
+
+	def test_the_columns_name_the_paid_invoice_bei_ist_only(self):
+		columns, _rows = execute(ist_filters(1))
+		fieldnames = [column["fieldname"] for column in columns]
+		self.assertEqual(fieldnames[fieldnames.index("party") + 1], "paid_invoice")
+		paid = next(column for column in columns if column["fieldname"] == "paid_invoice")
+		self.assertEqual((paid["fieldtype"], paid["options"]), ("Link", "Sales Invoice"))
+		self.assertNotIn("paid_invoice", [column["fieldname"] for column in report.get_columns()])
+
+	def test_runs_as_the_installed_tree_report(self):
+		result = run("UStVA Kennzahlen", filters=ist_filters(1), is_tree=True, parent_field="parent_kennzahl")
+		kz81 = next(row for row in result["result"] if row.get("kennzahl") == "81" and not row.get("indent"))
+		self.assertEqual(money(kz81["reported"]), money(1500))
