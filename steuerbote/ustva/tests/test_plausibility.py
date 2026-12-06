@@ -1628,3 +1628,51 @@ class SpikeCaseHintsTest(TestCase):
 			with self.subTest(case=case):
 				(hint,) = ist_case_hints([case], FIGURES)
 				self.assertEqual(hint.text, text + IstCaseHintsTest.HOLDS)
+
+
+class IstOutputTaxWithoutRevenueAccountHintsTest(TestCase):
+	"""Bei Ist the base of a voucher that books output tax beyond its revenue accounts enters Kz 81 or 86 with the
+	payment, through the move of its tax to the due account (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG), not in the
+	period of the voucher; the hint says so."""
+
+	def test_says_the_base_enters_with_the_payment(self):
+		from steuerbote.ustva.mapping import Taxation
+
+		(hint,) = derived_base_hints(
+			[turnover("Sales Invoice:ACC-SINV-2027-00031", "800.00", "152.00", ("0490", "0499", "2310"))],
+			FIGURES,
+			Taxation.IST,
+		)
+		self.assertEqual((hint.code, hint.severity), (Code.OUTPUT_TAX_WITHOUT_REVENUE, Severity.HINT))
+		self.assertEqual(
+			hint.text,
+			"Kz 81: Der Beleg bucht 152,00 € Umsatzsteuer auf „Umsatzsteuer 19 %“, zu der kein Erlöskonto der "
+			"Verprobung gehört. Seine Buchungszeilen auf den Konten 0490, 0499 und 2310 ergeben dazu 800,00 € zu "
+			"19,0 %. Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz 81 ein, über die Umbuchung ihrer Steuer "
+			"auf das fällige Konto, beim Verkauf eines Anlageguts über eine Ausgangsrechnung dessen Verkaufspreis; "
+			"bitte prüfen Sie sie am Beleg.",
+		)
+
+	def test_the_return_hints_take_the_taxation_of_the_mapping(self):
+		from steuerbote.ustva.mapping import AccountRule, Mapping, Side, Taxation, TaxCheck
+
+		ist = Mapping(
+			"SKR03",
+			(
+				AccountRule("8400", "81", Side.CREDIT),
+				AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+			),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",), derived_base="81"),),
+			taxation=Taxation.IST,
+		)
+		comparison = compare(
+			{},
+			EarlierPeriod(Period.month(2026, 10), {}),
+			EarlierPeriod(Period.month(2025, 11), None),
+			KENNZAHLEN,
+			report_rule,
+		)
+		base = turnover("Sales Invoice:RE-9", "800.00", "152.00", ("2310",))
+		found = hints(comparison, [], {}, ist, FIGURES, derived=[base])
+		(hint,) = [hint for hint in found if hint.code is Code.OUTPUT_TAX_WITHOUT_REVENUE]
+		self.assertIn("Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz 81 ein", hint.text)
