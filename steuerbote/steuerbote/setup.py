@@ -48,6 +48,7 @@ from steuerbote.setup.steps import Note, Outcome, Step, StepResult
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.bridge import statutory_tax_of
+from steuerbote.steuerbote.setup_ist import due_template_notes
 from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
@@ -151,7 +152,6 @@ NO_PRIOR_FILINGS = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), a
 TEMPLATES_PLACED = (
 	"Check Tax Templates finds every account of the tax templates of the company placed in the mapping."
 )
-TEMPLATES_ON_DUE_ACCOUNTS = "Bei Ist-Versteuerung Check Tax Templates finds templates of sales taxes that book the tax of a domestic turnover on the due account: {0}. Point each template to the account not yet due, so that its tax is due only with the payment."
 TEMPLATES_UNPLACED = "Check Tax Templates finds accounts of the tax templates without a place in the mapping: {0}. A chart of accounts copied from another company may point a template to another account: correct the template, or give the account its place in the mapping."
 DATENLIEFERANT_MISSING = "Enter the missing parts of the Datenlieferant in the VAT Return Settings, which the file for Mein ELSTER and ERiC need: {0}."
 START_PROPOSED = "Books Start set to {0}: the books of the company begin that day with opening entries only. Check the day; the Voranmeldungen before it count as filed outside Steuerbote."
@@ -194,7 +194,6 @@ MESSAGES = (
 	TEMPLATES_PLACED,
 	TEMPLATES_UNPLACED,
 	DATENLIEFERANT_MISSING,
-	TEMPLATES_ON_DUE_ACCOUNTS,
 )
 
 
@@ -492,20 +491,6 @@ def tax_template_note(mapping) -> Note:
 		for account in unplaced
 	)
 	return Note(TEMPLATES_UNPLACED, (accounts,), open=True)
-
-
-def due_template_notes(mapping) -> list[Note]:
-	"""Bei Ist the templates of sales taxes of the company that book the tax of a domestic turnover on a due account,
-	each account with the account not yet due of the defaults and its templates (mapping.templates_on_due_accounts);
-	none under Soll."""
-	found = mapping.templates_on_due_accounts()
-	if not found:
-		return []
-	accounts = "; ".join(
-		f"{due.account.account_number} → {due.not_due or '?'} ({', '.join(due.account.templates)})"
-		for due in found
-	)
-	return [Note(TEMPLATES_ON_DUE_ACCOUNTS, (accounts,), open=True)]
 
 
 def _basis_note(detection: charts.Detection, company: str) -> Note:
