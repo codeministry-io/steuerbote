@@ -111,7 +111,7 @@ REPLACED = "Ersetzt"
 
 # What Berechnen finds besides the Kennzahlen: the Verprobung, the watched accounts, the hints, the comparison and
 # what changed after the filing of earlier periods.
-FINDINGS = ("checks", "deviations", "unmapped", "hints", "comparison", "late_changes")
+FINDINGS = ("checks", "deviations", "unmapped", "hints", "comparison", "late_changes", "receipts")
 # The reconciliation with the registers, which Berechnen fills and whose explanations a save takes.
 RECONCILIATION = "register_reconciliation"
 CALCULATED_FIELDS = (
@@ -121,6 +121,7 @@ CALCULATED_FIELDS = (
 	"period_basis",
 	"late_treatment",
 	"statutory_tax",
+	"taxation",
 )
 
 # TransferTicketSType in headerbasis_datentypen.xsd of the ELSTER Basisschema.
