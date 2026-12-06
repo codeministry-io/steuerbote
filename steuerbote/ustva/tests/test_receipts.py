@@ -227,3 +227,47 @@ class ValuesTest(TestCase):
 	def test_a_transfer_line_adds_or_deducts(self):
 		with self.assertRaisesRegex(ValueError, "Add or Deduct"):
 			TransferLine("Payment Entry:PE-1", "1766", "Actual", False, "Plus", d("190.00"), "RE-1")
+
+
+class WithoutExpectationTest(TestCase):
+	"""A part payment whose tax share has no whole cents, or that pays an invoice of two rates in part, has no expected
+	move until a Steuerberatung names the rule with its source: it is not compared here but held as a case of its own."""
+
+	def test_a_share_without_whole_cents_has_no_expected_move(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "100.00", {"1766": "190.00"}, settles=False),),
+			pair("PE-1", "RE-1", "15.97"),
+		)
+		self.assertTrue(checks[0].passed)
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", None, d("15.97")),))
+		self.assertEqual(checks[0].computed_tax, d("0.00"))
+		self.assertEqual(checks[0].booked_tax, d("15.97"))
+
+	def test_a_part_payment_of_an_invoice_with_two_rates_has_no_expected_move(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "595.00", {"1766": "95.00", "1761": "7.00"}, settles=False),),
+			pair("PE-1", "RE-1", "95.00"),
+		)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual([transfer.expected for transfer in rows[0].transfers], [None, None])
+
+	def test_a_settling_payment_of_an_invoice_with_two_rates_moves_the_rest_of_each(self):
+		receipts = (receipt("PE-1", "RE-1", "702.00", {"1766": "95.00", "1761": "7.00"}),)
+		transfers = (*pair("PE-1", "RE-1", "95.00"), *pair("PE-1", "RE-1", "7.00", "1761", "1771"))
+		checks, rows = checked(receipts, transfers)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual((rows[0].derived_base, rows[0].received_base), (d("600.00"), d("600.00")))
+
+
+class PairsOfOtherChecksTest(TestCase):
+	def test_a_check_whose_bases_take_no_base_from_tax_has_no_pair(self):
+		mapping = Mapping(
+			"SKR03",
+			(
+				*MAPPING.rules,
+				AccountRule("3123", "46", Side.DEBIT, Decimal("19")),
+			),
+			(*MAPPING.checks, TaxCheck("Umsatzsteuer nach § 13b UStG 19 %", ("3123",), ("1787",))),
+			taxation=Taxation.IST,
+		)
+		self.assertEqual([pair.not_due for pair in transfer_pairs(mapping)], ["1766", "1761"])
