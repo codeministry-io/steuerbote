@@ -16,13 +16,21 @@ Kennzahl, 81 or 86, for the base of a voucher booking more output tax than its r
 of a fixed asset (calculation.py). The defaults for the DATEV charts live in defaults.py; a company
 adjusts them in its settings. ``for_year`` re-validates the same
 rules against another year's form.
+
+A mapping is for one Besteuerung (``Taxation``): Soll, the default, taxes the vereinbarte Entgelte (§ 16 Absatz 1
+Satz 1 UStG), Ist the vereinnahmte Entgelte (§ 20 UStG). Bei Ist the tax of a supply falls due when the consideration is
+received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG), and the books move it then from the account of the output tax not
+yet due to the due one (DATEV Dok.-Nr. 1080673). The base of Kz 81 and 86 („Bemessungsgrundlage ohne Umsatzsteuer“,
+Anleitung USt 1 E 2026 to lines 13 to 16) is therefore the tax that fell due in the period divided by the rate: a rule
+with ``base_from_tax`` maps the due account to the Kennzahl, and the other rules of that Kennzahl, the revenue accounts,
+only take part in the Verprobung against the account not yet due (calculation.py).
 """
 
 from collections.abc import Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
 
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL, LATEST_YEAR, Effect, Kennzahl, catalogue_for
 from steuerbote.ustva.rounding import HUNDRED, ZERO, require_decimal
@@ -30,6 +38,14 @@ from steuerbote.ustva.rounding import HUNDRED, ZERO, require_decimal
 
 class MappingError(ValueError):
 	pass
+
+
+class Taxation(StrEnum):
+	"""Die Besteuerung of the VAT Return Settings: nach vereinbarten Entgelten (Soll, § 16 Absatz 1 Satz 1 UStG) or
+	nach vereinnahmten Entgelten (Ist, § 20 UStG)."""
+
+	SOLL = "Soll"
+	IST = "Ist"
 
 
 class Side(Enum):
@@ -62,6 +78,10 @@ class AccountRule:
 	receivable that became uncollectible, the Anleitung to line 51 (USt 1 E 2026) says „tragen Sie die
 	Minderung der Bemessungsgrundlage bitte zusätzlich in Zeile 51 ein“: a bad-debt account feeds Kz 81
 	on the credit side and Kz 50 on the debit side.
+
+	``base_from_tax`` marks the due output-tax account of a mapping bei Ist: its balance divided by the rate of the
+	Kennzahl, 19 % for Kz 81 and 7 % for Kz 86, is the base of the Kennzahl (see the module). The rate stands once, in
+	the catalogue of the form, so such a rule carries none of its own.
 	"""
 
 	account_number: str
@@ -70,10 +90,17 @@ class AccountRule:
 	tax_rate: Decimal | None = None
 	also_kennzahl: str | None = None
 	also_side: Side | None = None
+	base_from_tax: bool = False
 
 	def __post_init__(self) -> None:
 		if not is_account_number(self.account_number):
 			raise MappingError(f"{self.account_number!r} is not an account number")
+		if not isinstance(self.base_from_tax, bool):
+			raise MappingError(f"account {self.account_number}: base_from_tax must be True or False")
+		if self.base_from_tax and self.tax_rate is not None:
+			raise MappingError(f"account {self.account_number}: base_from_tax takes the rate of its Kennzahl")
+		if self.base_from_tax and self.also_kennzahl is not None:
+			raise MappingError(f"account {self.account_number}: base_from_tax reports to no second Kennzahl")
 		object.__setattr__(self, "side", Side(self.side))
 		if self.tax_rate is not None and not _is_percentage(require_decimal(self.tax_rate)):
 			raise MappingError(
@@ -183,8 +210,10 @@ class Mapping:
 	checks: tuple[TaxCheck, ...] = ()
 	watched: tuple[WatchedAccount, ...] = ()
 	year: int = LATEST_YEAR
+	taxation: Taxation = Taxation.SOLL
 
 	def __post_init__(self) -> None:
+		object.__setattr__(self, "taxation", Taxation(self.taxation))
 		object.__setattr__(self, "rules", tuple(self.rules))
 		object.__setattr__(self, "checks", tuple(self.checks))
 		object.__setattr__(self, "watched", _watched(self.watched))
@@ -202,6 +231,7 @@ class Mapping:
 		self._validate_year()
 		catalogue_for(self.year)
 		self._validate_rules()
+		self._validate_bases_from_tax()
 		self._validate_reported_taxes()
 		self._validate_checks()
 		self._validate_watched()
@@ -334,6 +364,29 @@ class Mapping:
 				raise MappingError(f"{where}: Kennzahl {kennzahl.number} takes no tax rate")
 			if rule.also_kennzahl is not None:
 				self._validate_also_kennzahl(rule, where)
+
+	def _validate_bases_from_tax(self) -> None:
+		"""A base from a tax account exists only bei Ist and only for the bases at a statutory rate, Kz 81 and 86
+		(DERIVED_TURNOVER_KENNZAHLEN), whose rate the catalogue holds. Bei Ist each of them that the mapping feeds needs
+		one: without it the revenue accounts would report the turnover when the invoice is booked, as under Soll, and
+		not when the consideration is received (§ 13 Absatz 1 Nummer 1 Buchstabe b, § 20 UStG)."""
+		for rule in self.rules:
+			if not rule.base_from_tax:
+				continue
+			where = f"account {rule.account_number}"
+			if self.taxation is not Taxation.IST:
+				raise MappingError(f"{where}: base_from_tax is only for Ist")
+			if rule.kennzahl not in DERIVED_TURNOVER_KENNZAHLEN:
+				raise MappingError(f"{where}: Kennzahl {rule.kennzahl} takes no base from a tax account")
+		if self.taxation is not Taxation.IST:
+			return
+		for number in DERIVED_TURNOVER_KENNZAHLEN & {rule.kennzahl for rule in self.rules}:
+			if not self.from_tax(number):
+				raise MappingError(f"Kennzahl {number} bei Ist: no due tax account gives its base")
+
+	def from_tax(self, kennzahl: str) -> tuple[AccountRule, ...]:
+		"""The rules that give the base of the Kennzahl from a due tax account, bei Ist; none under Soll."""
+		return tuple(rule for rule in self.rules if rule.base_from_tax and rule.kennzahl == kennzahl)
 
 	def _validate_also_kennzahl(self, rule: AccountRule, where: str) -> None:
 		"""The second Kennzahl only informs, so it must not change the amount owed nor need a tax.
