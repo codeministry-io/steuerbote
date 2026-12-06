@@ -151,6 +151,19 @@ class TestIstReceipts(IntegrationTestCase):
 			frappe.db.get_value("VAT Return", doc.name, ["docstatus", "status"]), (1, "Abgegeben")
 		)
 
+	def test_a_save_keeps_the_taxation_and_the_payments_berechnen_found(self):
+		"""Frappe keeps no read-only field from a save through its API: a return sent back as Soll and without its
+		payments stays as Berechnen found it."""
+		self.invoice("RE-IV-4", f"{YEAR}-05-10", "1000", "190")
+		self.payment("ZE-IV-4", f"{YEAR}-05-20", "RE-IV-4", "1190", "190")
+		doc = self.calculated(5)
+		doc.taxation = "Soll"
+		doc.set("receipts", [])
+		doc.save()
+		doc.reload()
+		self.assertEqual(doc.taxation, "Ist")
+		self.assertEqual([(row.payment, row.invoice) for row in doc.receipts], [("ZE-IV-4", "RE-IV-4")])
+
 	def test_the_fields_of_ist_are_hidden_under_soll(self):
 		meta = frappe.get_meta("VAT Return")
 		self.assertEqual(meta.get_field("taxation").depends_on, 'eval:doc.taxation == "Ist"')
