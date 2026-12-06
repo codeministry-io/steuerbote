@@ -10,7 +10,8 @@ dates of the period and leave out invoices marked as opening entries. Only the a
 with two queries per kind of invoice, through Frappe's query builder with parameters.
 
 Bei Ist-Versteuerung load_receipts reads the payments received on Sales Invoices and the rows of their tables of taxes
-that move the tax to the due account, as the receipts of steuerbote.ustva.receipts; like everything here it only reads.
+that move the tax to the due account, as the receipts of steuerbote.ustva.receipts, and open_sales_invoices with
+not_due_balances the open items at the end of the period; like everything here they only read.
 """
 
 from collections.abc import Callable, Collection, Iterable
@@ -23,9 +24,10 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import getdate
 
+from steuerbote.ledger import closing_balances
 from steuerbote.ustva.mapping import Taxation
 from steuerbote.ustva.plausibility import AssetSale, AssetSaleCorrection, InvoiceLine
-from steuerbote.ustva.receipts import CreditNote, Receipt, Receipts, TransferLine
+from steuerbote.ustva.receipts import CreditNote, OpenInvoice, Receipt, Receipts, TransferLine
 from steuerbote.ustva.rounding import CENT, ZERO
 from steuerbote.vatid.partners import party_label
 
@@ -423,6 +425,62 @@ def load_receipts(
 	)
 
 
+def open_sales_invoices(
+	company: str, day: date | str, not_due_accounts: Collection[str]
+) -> list[OpenInvoice]:
+	"""Bei Ist-Versteuerung: the company's submitted Sales Invoices posted up to ``day`` with tax on the accounts not
+	yet due (the numbers ``not_due_accounts``) that are open on that day or still have tax on these accounts, by name;
+	it only reads.
+
+	Per invoice its tax per account not yet due after its credit notes up to the day, the tax its payments moved from
+	these accounts up to the day, and whether it is settled on the day (Payment Ledger Entry): the tax stays on
+	„Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr. 1080673), so a settled invoice keeps none."""
+	day = getdate(day)
+	taxes = _not_due_taxes_until(company, day, not_due_accounts)
+	notes = {
+		row.name: row.return_against
+		for rows in _credit_notes_of(sorted(taxes)).values()
+		for row in rows
+		if getdate(row.posting_date) <= day
+	}
+	tax_of: dict[str, dict[str, Decimal]] = {}
+	for voucher in sorted(taxes):
+		if voucher in notes:
+			continue
+		tax_of[voucher] = dict(taxes[voucher])
+	for note, invoice in notes.items():
+		if invoice in tax_of:
+			for account, amount in taxes.get(note, {}).items():
+				if account in tax_of[invoice]:
+					tax_of[invoice][account] += amount
+	invoices = sorted(tax_of)
+	paying = {name: row for name, row in _payments_of(invoices).items() if getdate(row.posting_date) <= day}
+	moved: dict[str, dict[str, Decimal]] = {}
+	for invoice, moves in _moved(paying).items():
+		for _payment, account, amount in moves:
+			moved.setdefault(invoice, {})[account] = moved.get(invoice, {}).get(account, ZERO) + amount
+	ledger = _PaymentLedger(invoices)
+	found = []
+	for invoice in invoices:
+		item = OpenInvoice(
+			invoice=invoice,
+			invoice_tax=tax_of[invoice],
+			transferred=moved.get(invoice, {}),
+			settled=ledger.open_on(invoice, day) <= ZERO,
+		)
+		if not item.settled or any(item.rest(account) for account in item.invoice_tax):
+			found.append(item)
+	return found
+
+
+def not_due_balances(company: str, day: date | str, not_due_accounts: Collection[str]) -> dict[str, Decimal]:
+	"""Bei Ist-Versteuerung: the balance of each account not yet due on ``day``, credit less debit, as the tax not yet
+	due it holds (steuerbote.ledger.closing_balances)."""
+	return {
+		account: -balance for account, balance in closing_balances(company, day, not_due_accounts).items()
+	}
+
+
 def _payments(company: str, from_date: date | str, to_date: date | str) -> list:
 	payment = frappe.qb.DocType(_PAYMENT)
 	return (
@@ -631,6 +689,39 @@ def _not_due_taxes(vouchers: list[str], accounts: Collection[str]) -> dict[str, 
 	return found
 
 
+def _not_due_taxes_until(company: str, day: date, accounts: Collection[str]) -> dict[str, dict[str, Decimal]]:
+	"""Per Sales Invoice of the company posted up to ``day``, credit notes included, the tax it books on the accounts
+	not yet due, credit less debit, without cancelled entries."""
+	if not accounts:
+		return {}
+	gl_entry = frappe.qb.DocType("GL Entry")
+	account = frappe.qb.DocType("Account")
+	rows = (
+		frappe.qb.from_(gl_entry)
+		.inner_join(account)
+		.on(account.name == gl_entry.account)
+		.select(
+			gl_entry.voucher_no,
+			account.account_number,
+			Sum(gl_entry.credit).as_("credit"),
+			Sum(gl_entry.debit).as_("debit"),
+		)
+		.where(gl_entry.company == company)
+		.where(gl_entry.voucher_type == "Sales Invoice")
+		.where(gl_entry.posting_date <= day)
+		.where(gl_entry.is_cancelled == 0)
+		.where(account.account_number.isin(list(accounts)))
+		.groupby(gl_entry.voucher_no, account.account_number)
+		.run(as_dict=True)
+	)
+	found: dict[str, dict[str, Decimal]] = {}
+	for row in rows:
+		found.setdefault(row.voucher_no, {})[row.account_number.strip()] = _cents(row.credit) - _cents(
+			row.debit
+		)
+	return found
+
+
 class _PaymentLedger:
 	"""The Payment Ledger Entries that stand against Sales Invoices: per invoice its own amount, and what its credit
 	notes, payments and Journal Entries take off it."""
@@ -672,6 +763,17 @@ class _PaymentLedger:
 	def open_before(self, invoice: str, when: _Order) -> Decimal:
 		"""The amount of the invoice open before the voucher at ``when``."""
 		return self._sum(invoice, when, None)
+
+	def open_on(self, invoice: str, day: date) -> Decimal:
+		"""The amount of the invoice open at the end of ``day``."""
+		return sum(
+			(
+				_cents(row.amount)
+				for row in self._entries.get(invoice, ())
+				if getdate(row.posting_date) <= day
+			),
+			ZERO,
+		)
 
 	def received_before(self, invoice: str, when: _Order) -> Decimal:
 		"""What Payment Entries and Journal Entries took off the invoice before the voucher at ``when``."""
