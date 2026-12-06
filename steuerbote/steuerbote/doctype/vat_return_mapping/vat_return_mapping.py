@@ -68,6 +68,7 @@ from steuerbote.mapping_sync import (
 	load_items,
 	rows_of_items,
 	rows_to_mapping,
+	taxation_of_file_body,
 )
 from steuerbote.mappings import diff, taking_over, transfer
 from steuerbote.steuerbote import guards
@@ -133,6 +134,9 @@ FIELD_LABELS = {
 	"annual_field": "Annual Return Field",
 	"paragraph": "Paragraph of the Exemption",
 }
+# The field a rule holds only when it gives the base of its Kennzahl from a due tax account, bei Ist
+# (steuerbote.mapping_sync.OPTIONAL_RULE_FIELDS).
+OPTIONAL_FIELD_LABELS = {"base_from_tax": "Base from the Tax"}
 
 
 class VATReturnMapping(Document):
@@ -392,7 +396,7 @@ class VATReturnMapping(Document):
 		today = getdate()
 		text = transfer.write(
 			FILE_FORMAT,
-			file_body(saved.current_items(), saved.defaults_taken_over()),
+			file_body(saved.current_items(), saved.defaults_taken_over(), saved.get_taxation()),
 			app_version=steuerbote.__version__,
 			company=saved.company,
 			chart=saved.chart,
@@ -410,10 +414,11 @@ class VATReturnMapping(Document):
 	@guards.on_stored("read")
 	def compare_with_file(self, file_url: str | None = None, content: str | None = None) -> dict:
 		"""Zuordnung importieren: what the file of a mapping, uploaded privately to this mapping or pasted, would change
-		here, each difference proposed, and what its header says."""
-		header, items, _defaults = self._read_file(file_url, content)
+		here, each difference proposed, what its header says and the taxation of its mapping."""
+		header, items, _defaults, taxation = self._read_file(file_url, content)
 		comparison = diff.compare(self.current_items(), items, None)
 		return {
+			"taxation": taxation.value,
 			"company": header.company,
 			"chart": header.chart,
 			"defaults_version": header.defaults_version,
@@ -430,12 +435,13 @@ class VATReturnMapping(Document):
 	def import_file(
 		self, file_url: str | None = None, content: str | None = None, chosen: list[str] | None = None
 	) -> int:
-		"""Take over the chosen differences of compare_with_file, by their id, keep every other row, note the defaults
-		the file names as taken over, and save. Returns how many differences it took over."""
-		header, items, defaults = self._read_file(file_url, content)
+		"""Take over the chosen differences of compare_with_file, by their id, keep every other row, note the taxation
+		and the defaults the file names as taken over, and save. Returns how many differences it took over."""
+		header, items, defaults, taxation = self._read_file(file_url, content)
 		current = self.current_items()
 		keys = chosen_keys(diff.compare(current, items, None), chosen or [])
 		self._set_items(diff.apply(current, items, keys))
+		self.taxation = taxation.value
 		self.defaults_version = header.defaults_version or None
 		self.defaults_rows = None if defaults is None else dump_items(defaults)
 		self.save()
@@ -443,9 +449,10 @@ class VATReturnMapping(Document):
 
 	def _read_file(
 		self, file_url: str | None, content: str | None
-	) -> tuple[transfer.Header, dict[diff.Key, dict], dict[diff.Key, dict] | None]:
-		"""The header, the rows and the defaults of a file this mapping can take: of its kind, unchanged since the
-		export, of the chart of the mapping, with accounts the company has and rows the core takes."""
+	) -> tuple[transfer.Header, dict[diff.Key, dict], dict[diff.Key, dict] | None, Taxation]:
+		"""The header, the rows, the defaults and the taxation of a file this mapping can take: of its kind, unchanged
+		since the export, of the chart of the mapping, with accounts the company has and rows the core takes for that
+		taxation."""
 		title = _("Import Mapping")
 		try:
 			found = transfer.read(self._file_text(file_url, content), FILE_FORMAT)
@@ -455,13 +462,14 @@ class VATReturnMapping(Document):
 			frappe.throw(_(OTHER_CHART).format(escape_html(found.header.chart), self.chart), title=title)
 		try:
 			items, defaults = items_of_file_body(found.body)
+			taxation = taxation_of_file_body(found.body)
 		except MappingError as error:
 			frappe.throw(_(INVALID_FILE_MAPPING).format(escape_html(str(error))), title=title)
 		if missing := sorted(numbers_of(items) - self._account_names().keys()):
 			frappe.throw(_(MISSING_ACCOUNTS).format(escape_html(", ".join(missing))), title=title)
 		try:
 			rows = rows_of_items(items)
-			rows_to_mapping(self.chart, *rows, LATEST_YEAR)
+			rows_to_mapping(self.chart, *rows, LATEST_YEAR, taxation)
 			check_annual_rows(self.chart, *rows, annual_rows_of_items(items), ANNUAL_YEAR)
 		except (MappingError, UnknownYearError) as error:
 			frappe.throw(_(INVALID_FILE_MAPPING).format(escape_html(str(error))), title=title)
@@ -470,7 +478,7 @@ class VATReturnMapping(Document):
 				_(INVALID_FILE_MAPPING).format(escape_html(_(error.template).format(*error.values))),
 				title=title,
 			)
-		return found.header, items, defaults
+		return found.header, items, defaults, taxation
 
 	def _file_text(self, file_url: str | None, content: str | None) -> str:
 		"""The pasted content, or else the text of the private file at the address, attached to this mapping."""
@@ -655,7 +663,7 @@ def presented(difference: diff.Difference) -> dict:
 		"id": difference_id(difference),
 		"subject": subject(kind, key),
 		"change": _(CHANGES[difference.change]),
-		"fields": ", ".join(_(FIELD_LABELS[name]) for name in difference.fields)
+		"fields": ", ".join(_((FIELD_LABELS | OPTIONAL_FIELD_LABELS)[name]) for name in difference.fields)
 		if difference.change is diff.Change.CHANGED
 		else "",
 		"current": described(kind, difference.current),
@@ -699,6 +707,8 @@ def described(kind: str, fields: dict | None) -> str:
 		text += ", " + _("tax rate {0} %").format(fields["tax_rate"])
 	if fields["also_kennzahl"]:
 		text += ", " + _("also Kz {0}, {1}").format(fields["also_kennzahl"], _(fields["also_side"]))
+	if fields.get("base_from_tax"):
+		text += ", " + _("base from the tax")
 	return text
 
 

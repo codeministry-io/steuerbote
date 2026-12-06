@@ -30,7 +30,8 @@ saving a mapping checks of them.
 Bei Ist-Versteuerung (Taxation.IST) a rule may give the base of Kz 81 or 86 from a due tax account (base_from_tax,
 steuerbote.ustva.mapping), and the rows give the mapping of the taxation they are for. A rule holds base_from_tax as
 row, item and row of the defaults only when it gives such a base, so that the rows, the items and the stored defaults
-of every mapping of Soll read as they did before.
+of every mapping of Soll read as they did before. For the same reason the file of a mapping names its taxation only bei
+Ist (file_body, taxation_of_file_body).
 
 A row holds what Frappe stores: an empty Float field is 0, an empty Data or Select field is "" or None,
 and a rule's account number is the one fetched from its account. The DocType's own validate runs before
@@ -434,21 +435,38 @@ def items_of_body(body: Any) -> dict[Key, Fields]:
 def file_body(
 	items: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]],
 	defaults: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]] | None,
+	taxation: Taxation = Taxation.SOLL,
 ) -> dict[str, Any]:
 	"""The body of the file of a mapping (steuerbote.mappings.transfer): its rows, and the rows of the defaults it took
-	over, None for a mapping that knows none."""
-	return {
+	over, None for a mapping that knows none; bei Ist also the taxation, so that the file of a mapping of Soll stays as
+	it was."""
+	body = {
 		"mapping": body_of_items(items),
 		"defaults": None if defaults is None else body_of_items(defaults),
 	}
+	return body | {"taxation": Taxation.IST.value} if Taxation(taxation) is Taxation.IST else body
 
 
 def items_of_file_body(body: Any) -> tuple[dict[Key, Fields], dict[Key, Fields] | None]:
 	"""The items of the mapping and of its defaults that file_body wrote; raises MappingError for another shape."""
-	if not isinstance(body, dict) or set(body) != {"mapping", "defaults"}:
-		raise MappingError("the body of the file holds mapping and defaults")
+	if not isinstance(body, dict) or not {"mapping", "defaults"} <= set(body) <= {
+		"mapping",
+		"defaults",
+		"taxation",
+	}:
+		raise MappingError("the body of the file holds mapping and defaults, and bei Ist the taxation")
 	defaults = body["defaults"]
 	return items_of_body(body["mapping"]), None if defaults is None else items_of_body(defaults)
+
+
+def taxation_of_file_body(body: ReadOnlyMapping[str, Any]) -> Taxation:
+	"""The taxation of the mapping of a file: Ist where file_body named it, else Soll; raises MappingError for another
+	value."""
+	if "taxation" not in body:
+		return Taxation.SOLL
+	if body["taxation"] != Taxation.IST.value:
+		raise MappingError(f"the taxation of the file is Ist or not named, not {body['taxation']!r}")
+	return Taxation.IST
 
 
 def dump_items(items: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]]) -> str:
