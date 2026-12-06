@@ -638,6 +638,18 @@ IST_CASE_NAMES: MappingProxyType[Case, str] = MappingProxyType(
 		Case.BAD_DEBT: "Forderungsausfall",
 		Case.OVERPAYMENT: "Überzahlung",
 		Case.CREDIT_AFTER_PAYMENT: "Gutschrift nach Zahlung oder Erstattung",
+		Case.PART_PAYMENT_OF_RATES: "Teilzahlung über mehrere Steuersätze",
+		Case.PART_PAYMENT_WITHOUT_CENTS: "Teilzahlung ohne genauen Steueranteil",
+		Case.CANCELLATION: "Storno der Zahlung",
+		Case.PAYMENT_TO_CUSTOMER: "Zahlung an einen Kunden",
+		Case.PAYMENT_IN_INVOICE: "Zahlung in der Rechnung",
+		Case.WRITE_OFF: "Ausbuchung in der Rechnung",
+		Case.UNRECONCILED: "aufgehobene Zuordnung",
+		Case.JOURNAL_PAYMENT: "Zahlung als Journalbuchung",
+		Case.MOVE_WITHOUT_INVOICE: "Umbuchung ohne Rechnung",
+		Case.ROW_OUTSIDE_FORM: "Zeile außerhalb der Form",
+		Case.ROUNDING_ADJUSTMENT: "Rundungsausgleich der Rechnung",
+		Case.INVOICE_WITHOUT_TAXES: "Rechnung ohne Steuerzeilen",
 	}
 )
 IST_CASE_HOLDS = "Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
@@ -684,6 +696,51 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 			return f"Der Zahlungsbeleg erstattet dem Kunden die Gutschrift {facts}."
 		case Case.CREDIT_AFTER_PAYMENT:
 			return f"Die Gutschrift gilt Rechnung {facts}, auf die schon gezahlt ist."
+		case Case.PART_PAYMENT_OF_RATES:
+			return f"Die Zahlung gleicht Rechnung {facts} nicht aus, und die Rechnung hat mehr als einen Steuersatz."
+		case Case.PART_PAYMENT_WITHOUT_CENTS:
+			return (
+				f"Der Steueranteil der Zahlung auf Rechnung {facts} geht nicht auf den Cent auf, und die Zahlung "
+				"gleicht die Rechnung nicht aus."
+			)
+		case Case.CANCELLATION:
+			*invoices, day = case.facts
+			of = f" zu Rechnung {' und '.join(invoices)}" if invoices else ""
+			return (
+				f"Der Zahlungsbeleg{of} ist am {day_label(date.fromisoformat(day))} storniert, außerhalb des "
+				"Zeitraums der Zahlung oder nach dessen Abgabe."
+			)
+		case Case.PAYMENT_TO_CUSTOMER:
+			paid = f"an den Kunden zu Rechnung {facts}" if facts else f"{amount} an den Kunden"
+			return (
+				f"Der Zahlungsbeleg zahlt {paid}, ohne eine Gutschrift zu nennen, etwa eine Rücklastschrift."
+			)
+		case Case.PAYMENT_IN_INVOICE:
+			return "Die Rechnung ist in sich bezahlt (Kassenrechnung)."
+		case Case.WRITE_OFF:
+			return f"Die Rechnung bucht {amount} aus."
+		case Case.UNRECONCILED:
+			return f"Die Zuordnung des Zahlungsbelegs zu Rechnung {facts} ist aufgehoben."
+		case Case.JOURNAL_PAYMENT:
+			return f"Die Journalbuchung ist Rechnung {facts} als Zahlung zugeordnet."
+		case Case.MOVE_WITHOUT_INVOICE:
+			return (
+				f"Die Zeile „{facts}“ der Steuertabelle nennt nicht genau eine der Rechnungen des Zahlungsbelegs als "
+				"eigenes Wort."
+			)
+		case Case.ROW_OUTSIDE_FORM:
+			return (
+				f"Die Steuertabelle des Zahlungsbelegs hat auf Konto {facts} Zeilen, die nicht der Form der Umbuchung "
+				"entsprechen: Art „Actual“, nicht im gezahlten Betrag enthalten, Deduct auf dem nicht fälligen und "
+				"Add in derselben Höhe auf dem fälligen Konto."
+			)
+		case Case.ROUNDING_ADJUSTMENT:
+			return f"Die Rechnung hat einen Rundungsausgleich von {amount}."
+		case Case.INVOICE_WITHOUT_TAXES:
+			return (
+				f"Die Rechnung bucht auf Konto {facts} ohne Steuerzeilen, obwohl ihre Steuer bis zur Zahlung auf einem "
+				"nicht fälligen Konto steht."
+			)
 	return f"{posts}."
 
 

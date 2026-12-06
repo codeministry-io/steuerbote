@@ -55,6 +55,28 @@ none is computed silently. The list is closed:
 11. an overpayment: an amount allocated above the rest of the invoice;
 12. a credit note on an invoice already paid, or a refund to a customer.
 
+Trial bookings of the move in ERPNext 16 showed more cases outside the first scope, numbered on:
+
+13. a part payment of an invoice with more than one rate: the amount received does not say its rate;
+14. a part payment whose tax share has no whole cents and that does not settle the invoice: no rounding is sourced;
+15. the cancellation of a Payment Entry on a day outside the period of the payment, or after that period is filed,
+    whether it is filed or not; a cancellation in the period of the payment before it is filed leaves nothing, as every
+    cancelled voucher;
+16. a payment to a customer that names no credit note, such as a returned direct debit;
+17. a payment in the invoice itself (is_pos);
+18. a write-off in the invoice (write_off_amount);
+19. an allocation undone (Unreconcile Payment), also while the Payment Entry and its move stand and only the reference
+    is gone;
+20. a payment booked as a Journal Entry on a Sales Invoice;
+21. a row of a move that names not exactly one of the invoices the payment references as a word of its own;
+22. a row of the table of taxes outside the form of a move (another charge type, included in the paid amount, an
+    account outside the pairs, Deduct on a due account or Add on one not yet due), and a Deduct and Add of one invoice
+    and rate that differ;
+23. a Sales Invoice with a rounding adjustment;
+24. a Sales Invoice without tax rows on a revenue account of Kz 81 or 86 whose tax stands on an account not yet due
+    until the payment; one whose revenue goes to Kz 41, 44, 49, 42 or 21 only is none, their time does not follow the
+    payment (§ 18b Satz 1 to 3 UStG).
+
 The tax falls due with the consideration received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG); what is received in
 these cases, and in which period, is the open question.
 
@@ -71,6 +93,7 @@ from types import MappingProxyType
 
 from steuerbote.ustva.calculation import CheckResult, Deviation, require_cents
 from steuerbote.ustva.mapping import Mapping, Taxation
+from steuerbote.ustva.period import Period
 from steuerbote.ustva.rounding import (
 	CENT,
 	ZERO,
@@ -101,6 +124,18 @@ class Case(IntEnum):
 	BAD_DEBT = 10
 	OVERPAYMENT = 11
 	CREDIT_AFTER_PAYMENT = 12
+	PART_PAYMENT_OF_RATES = 13
+	PART_PAYMENT_WITHOUT_CENTS = 14
+	CANCELLATION = 15
+	PAYMENT_TO_CUSTOMER = 16
+	PAYMENT_IN_INVOICE = 17
+	WRITE_OFF = 18
+	UNRECONCILED = 19
+	JOURNAL_PAYMENT = 20
+	MOVE_WITHOUT_INVOICE = 21
+	ROW_OUTSIDE_FORM = 22
+	ROUNDING_ADJUSTMENT = 23
+	INVOICE_WITHOUT_TAXES = 24
 
 
 # The Kennzahlen whose accounts make a case of every posting: other rates (Kz 35, 36) and the turnover without output
@@ -112,6 +147,9 @@ CASE_KENNZAHLEN: ReadOnlyMapping[str, Case] = MappingProxyType(
 		**dict.fromkeys(("87", "76", "77", "43", "48", "60", "45"), Case.TURNOVER_WITHOUT_DUE_TAX),
 	}
 )
+# The Kennzahlen of the turnover at 19 and 7 % whose tax stands on an account not yet due until the payment.
+NOT_DUE_KENNZAHLEN = ("81", "86")
+JOURNAL_ENTRY = "Journal Entry:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +185,8 @@ class Receipt:
 	the company's, the amount of the payment not allocated, the deductions of the payment, the rest of the invoice
 	before this payment where known, the taxation of the year of the invoice, whether the invoice is dated before the
 	start of the books or is an opening invoice, whether the payment goes to the customer and whether the invoice it
-	names is a credit note."""
+	names is a credit note; the day the payment was cancelled with the period of its posting date and the day that
+	period was filed, and the invoices whose allocation to the payment was undone."""
 
 	payment: str
 	posting_date: date
@@ -165,8 +204,15 @@ class Receipt:
 	invoice_before_start: bool = False
 	to_customer: bool = False
 	invoice_is_return: bool = False
+	cancelled_on: date | None = None
+	period: Period | None = None
+	period_filed_on: date | None = None
+	unreconciled: tuple[str, ...] = ()
 
 	def __post_init__(self) -> None:
+		if self.cancelled_on is not None and self.period is None:
+			raise ValueError("a cancelled payment needs the period of the payment")
+		object.__setattr__(self, "unreconciled", tuple(self.unreconciled))
 		require_cents(self.allocated)
 		require_cents(self.unallocated)
 		require_cents(self.deductions)
@@ -177,8 +223,22 @@ class Receipt:
 
 	@property
 	def received(self) -> bool:
-		"""Whether the payment is received on an invoice, rather than naming none or going to the customer."""
-		return bool(self.invoice) and not self.to_customer
+		"""Whether the payment is received on an invoice by a Payment Entry that stands, rather than naming none, going
+		to the customer, being cancelled or being a Journal Entry."""
+		return (
+			bool(self.invoice)
+			and not self.to_customer
+			and self.cancelled_on is None
+			and not self.payment.startswith(JOURNAL_ENTRY)
+		)
+
+	@property
+	def cancelled_outside(self) -> bool:
+		"""Whether the payment was cancelled outside its period, or after that period was filed."""
+		if self.cancelled_on is None or self.period is None:
+			return False
+		filed = self.period_filed_on is not None and self.cancelled_on >= self.period_filed_on
+		return filed or not self.period.contains(self.cancelled_on)
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +252,25 @@ class CreditNote:
 
 	def __post_init__(self) -> None:
 		require_cents(self.received_before)
+
+
+@dataclass(frozen=True, slots=True)
+class SalesInvoice:
+	"""A Sales Invoice of the period with the facts of the cases: a payment in the invoice (is_pos), its write-off and
+	rounding adjustment in company currency, whether it has tax rows, and the revenue accounts of its items."""
+
+	invoice: str
+	party: str = ""
+	is_pos: bool = False
+	write_off: Decimal = ZERO
+	rounding_adjustment: Decimal = ZERO
+	has_taxes: bool = True
+	accounts: tuple[str, ...] = ()
+
+	def __post_init__(self) -> None:
+		require_cents(self.write_off)
+		require_cents(self.rounding_adjustment)
+		object.__setattr__(self, "accounts", tuple(self.accounts))
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +315,7 @@ class Receipts:
 	not_due_balances: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
 	credit_notes: tuple[CreditNote, ...] = ()
 	case_accounts: ReadOnlyMapping[str, Case] = field(default_factory=dict)
+	invoices: tuple[SalesInvoice, ...] = ()
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "receipts", tuple(self.receipts))
@@ -244,6 +324,7 @@ class Receipts:
 		object.__setattr__(self, "not_due_balances", _amounts(self.not_due_balances))
 		object.__setattr__(self, "credit_notes", tuple(self.credit_notes))
 		object.__setattr__(self, "case_accounts", MappingProxyType(dict(self.case_accounts)))
+		object.__setattr__(self, "invoices", tuple(self.invoices))
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,8 +434,12 @@ def find_cases(
 	``postings`` names per account the vouchers that post on it in the period, None for lines without a voucher.
 	"""
 	found = _Cases()
+	pairs = transfer_pairs(mapping)
 	for receipt in receipts.receipts:
-		_receipt_cases(receipt, found)
+		_receipt_cases(receipt, found, pairs)
+	_transfer_cases(receipts, pairs, found)
+	for invoice in receipts.invoices:
+		_invoice_cases(invoice, mapping, pairs, found)
 	for note in receipts.credit_notes:
 		if note.received_before:
 			found.name(Case.CREDIT_AFTER_PAYMENT, note.credit_note, note.party, (note.invoice,))
@@ -396,10 +481,17 @@ class _Cases:
 		return tuple(sorted(self._found.values(), key=lambda found: found.case))
 
 
-def _receipt_cases(receipt: Receipt, found: _Cases) -> None:
+def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, ...]) -> None:
 	payment, party = receipt.payment, receipt.party
-	if receipt.unallocated:
+	named = (receipt.invoice,) if receipt.invoice else ()
+	if receipt.to_customer and not receipt.invoice_is_return:
+		found.name(Case.PAYMENT_TO_CUSTOMER, payment, party, named, None if named else receipt.unallocated)
+	elif receipt.unallocated:
 		found.name(Case.ADVANCE, payment, party, amount=receipt.unallocated)
+	if receipt.unreconciled:
+		found.name(Case.UNRECONCILED, payment, party, receipt.unreconciled)
+	if receipt.cancelled_outside:
+		found.name(Case.CANCELLATION, payment, party, (*named, str(receipt.cancelled_on)))
 	if receipt.currency:
 		found.name(Case.FOREIGN_CURRENCY, payment, party, (receipt.currency,))
 	if receipt.deductions:
@@ -407,6 +499,10 @@ def _receipt_cases(receipt: Receipt, found: _Cases) -> None:
 	if not receipt.invoice:
 		return
 	invoice = (receipt.invoice,)
+	if receipt.payment.startswith(JOURNAL_ENTRY):
+		found.name(Case.JOURNAL_PAYMENT, payment, party, invoice)
+	if receipt.received and not receipt.settles:
+		_part_payment_cases(receipt, found, pairs)
 	if receipt.to_customer and receipt.invoice_is_return:
 		found.name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
 	if receipt.invoice_taxation is Taxation.SOLL:
@@ -416,6 +512,80 @@ def _receipt_cases(receipt: Receipt, found: _Cases) -> None:
 	if receipt.outstanding is not None and receipt.allocated > receipt.outstanding:
 		above = to_cents(receipt.allocated - receipt.outstanding)
 		found.name(Case.OVERPAYMENT, payment, party, invoice, above, adds=True)
+
+
+def _part_payment_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, ...]) -> None:
+	"""A part payment of an invoice of two rates, or one whose tax share has no whole cents."""
+	invoice = (receipt.invoice,)
+	if len(receipt.invoice_tax) > 1:
+		found.name(Case.PART_PAYMENT_OF_RATES, receipt.payment, receipt.party, invoice)
+		return
+	rates = [pair.rate for pair in pairs if pair.not_due in receipt.invoice_tax]
+	if rates and tax_share_of_payment(receipt.allocated, rates[0]) is None:
+		found.name(Case.PART_PAYMENT_WITHOUT_CENTS, receipt.payment, receipt.party, invoice)
+
+
+def _transfer_cases(receipts: Receipts, pairs: tuple[TransferPair, ...], found: _Cases) -> None:
+	"""The rows of moves that belong to no invoice of their payment or are outside the form of a move, and the moves
+	of one invoice and rate whose Deduct and Add differ."""
+	referenced: dict[str, set[str]] = {}
+	undone: dict[str, set[str]] = {}
+	parties: dict[str, str] = {}
+	for receipt in receipts.receipts:
+		if receipt.invoice:
+			referenced.setdefault(receipt.payment, set()).add(receipt.invoice)
+		undone.setdefault(receipt.payment, set()).update(receipt.unreconciled)
+		parties.setdefault(receipt.payment, receipt.party)
+	not_due = {pair.not_due: pair for pair in pairs}
+	due = {account: pair for pair in pairs for account in pair.due}
+	sums: dict[tuple[str, str, str], list[Decimal]] = {}
+	for line in receipts.transfers:
+		party = parties.get(line.payment, "")
+		words = set(line.description.split())
+		named = referenced.get(line.payment, set()) & words
+		if len(named) != 1:
+			if not words & undone.get(line.payment, set()):
+				found.name(Case.MOVE_WITHOUT_INVOICE, line.payment, party, (line.description,))
+			continue
+		pair = not_due.get(line.account) if line.add_deduct == DEDUCT else due.get(line.account)
+		if not line.moves or pair is None:
+			found.name(Case.ROW_OUTSIDE_FORM, line.payment, party, (line.account,))
+			continue
+		moved = sums.setdefault((line.payment, named.pop(), pair.not_due), [ZERO, ZERO])
+		moved[line.add_deduct == ADD] += line.amount
+	for (payment, _invoice, account), (deducted, added) in sums.items():
+		if deducted != added:
+			facts = (account, *not_due[account].due)
+			found.name(Case.ROW_OUTSIDE_FORM, payment, parties.get(payment, ""), facts)
+
+
+def _invoice_cases(
+	invoice: SalesInvoice, mapping: Mapping, pairs: tuple[TransferPair, ...], found: _Cases
+) -> None:
+	name, party = invoice.invoice, invoice.party
+	if invoice.is_pos:
+		found.name(Case.PAYMENT_IN_INVOICE, name, party)
+	if invoice.write_off:
+		found.name(Case.WRITE_OFF, name, party, amount=invoice.write_off)
+	if invoice.rounding_adjustment:
+		found.name(Case.ROUNDING_ADJUSTMENT, name, party, amount=invoice.rounding_adjustment)
+	if not invoice.has_taxes:
+		not_due = {pair.not_due for pair in pairs}
+		bases = {
+			base
+			for check in mapping.checks
+			if not_due & set(check.tax_accounts)
+			for base in check.base_accounts
+		}
+		untaxed = tuple(
+			account
+			for account in invoice.accounts
+			if account in bases
+			and (rule := mapping.rule_for(account))
+			and rule.kennzahl in NOT_DUE_KENNZAHLEN
+		)
+		if untaxed:
+			found.name(Case.INVOICE_WITHOUT_TAXES, name, party, untaxed)
 
 
 def _kennzahl_case(mapping: Mapping, account: str) -> Case | None:
