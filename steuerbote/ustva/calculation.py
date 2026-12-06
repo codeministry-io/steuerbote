@@ -79,6 +79,18 @@ as booked like every other part of its voucher (StatutoryTax).
 A balance on a watched account never enters a Kennzahl. At the blocking level it holds the return
 (``unmapped``); at the hint level the result carries the account's debits and credits (``hinted``) for a
 hint, and the return stays ready.
+
+Bei Ist-Versteuerung (``Mapping.taxation``, § 20 UStG) the tax of a supply falls due in the period in which the
+consideration is received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG). An invoice books its tax on the account of the
+output tax not yet due, and the payment moves the tax of the amount received to the due account (DATEV Dok.-Nr.
+1080673). The form asks for the base without the tax (Anleitung USt 1 E 2026 to lines 13 to 16), so the base of Kz 81
+and 86 is the balance of their due accounts in the period (the rules with ``base_from_tax``) divided by the rate of the
+Kennzahl, to cents through rounding.base_from_tax. The other rules of these Kennzahlen, the revenue accounts, and the
+bases derived for them only take part in the Verprobung, against the account not yet due, and feed no Kennzahl: they
+show the invoice, not the payment. As booked (StatutoryTax.AS_BOOKED) the tax of Kz 81 and 86 is the balance of their
+due accounts, per voucher; from the base in full euros it is computed as for every base at a statutory rate. Every
+other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of § 13b UStG among them, is computed as
+under Soll.
 """
 
 from collections.abc import Iterable
@@ -537,6 +549,7 @@ def _booked(
 	catalogue = mapping.catalogue
 	found: list[BookedTax] = []
 	checked: set[str] = set()
+	from_tax = _from_tax(mapping)
 	for check in mapping.checks:
 		checked.update(check.base_accounts)
 		parts: dict[str | None, list[_Part]] = {}
@@ -561,11 +574,20 @@ def _booked(
 			for voucher, total in ledger.vouchers(account).items():
 				_add(booked, voucher, total.balance(check.side))
 		for voucher in sorted(parts.keys() | booked.keys(), key=ledger.first_line):
-			found.extend(_shares(voucher, parts.get(voucher, []), booked.get(voucher, ZERO), own, catalogue))
+			shares = _shares(voucher, parts.get(voucher, []), booked.get(voucher, ZERO), own, catalogue)
+			found.extend(share for share in shares if share.kennzahl not in from_tax)
 	loose: dict[tuple[str, str | None], list[_Part]] = {}
 	for account in ledger.accounts:
 		rule = mapping.rule_for(account)
-		if rule is None or account in checked or not catalogue[rule.kennzahl].derives_tax:
+		if rule is None:
+			continue
+		if rule.base_from_tax:
+			found.extend(
+				BookedTax(rule.kennzahl, voucher, account, total.balance(rule.side))
+				for voucher, total in ledger.vouchers(account).items()
+			)
+			continue
+		if account in checked or not catalogue[rule.kennzahl].derives_tax or rule.kennzahl in from_tax:
 			continue
 		rate = mapping.rate_for(rule)
 		for voucher, total in ledger.vouchers(account).items():
@@ -806,17 +828,28 @@ def _acquisition_findings(voucher: str, facts: Voucher | None) -> list[Finding]:
 	]
 
 
+def _from_tax(mapping: Mapping) -> frozenset[str]:
+	"""The Kennzahlen whose base comes from their due tax accounts, bei Ist; none under Soll (mapping.py)."""
+	return frozenset(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+
+
 def _amounts_by_kennzahl(
 	ledger: _Ledger, mapping: Mapping, derived: ReadOnlyMapping[str, tuple[DerivedBase, ...]]
 ) -> dict[str, Decimal]:
 	amounts: dict[str, Decimal] = {}
 	derived_bases: dict[tuple[str, Decimal, str | None], Decimal] = {}
+	from_tax = _from_tax(mapping)
+	due: dict[str, Decimal] = {}
 	for account_number in ledger.accounts:
 		rule = mapping.rule_for(account_number)
 		if rule is None:
 			continue
 		vouchers = ledger.vouchers(account_number)
-		_add(amounts, rule.kennzahl, sum((total.balance(rule.side) for total in vouchers.values()), ZERO))
+		balance = sum((total.balance(rule.side) for total in vouchers.values()), ZERO)
+		if rule.base_from_tax:
+			_add(due, rule.kennzahl, balance)
+		elif rule.kennzahl not in from_tax:
+			_add(amounts, rule.kennzahl, balance)
 		if rule.also_kennzahl is not None:
 			also = sum((total.balance(rule.also_side) for total in vouchers.values()), ZERO)
 			_add(amounts, rule.also_kennzahl, also)
@@ -825,8 +858,12 @@ def _amounts_by_kennzahl(
 			for voucher, total in vouchers.items():
 				key = (tax_kennzahl, rule.tax_rate, voucher)
 				derived_bases[key] = derived_bases.get(key, ZERO) + total.balance(rule.side)
+	for number, tax in due.items():
+		_add(amounts, number, base_from_tax(tax, mapping.catalogue[number].rate))
 	for bases in derived.values():
 		for base in bases:
+			if base.kennzahl in from_tax:
+				continue
 			_add(amounts, base.kennzahl, base.base)
 			tax_kennzahl = mapping.catalogue[base.kennzahl].tax_kennzahl
 			if tax_kennzahl is not None:
