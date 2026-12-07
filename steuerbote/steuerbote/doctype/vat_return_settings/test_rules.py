@@ -23,6 +23,7 @@ from steuerbote.steuerbote.doctype.vat_return_settings.rules import (
 	zm_rule,
 )
 from steuerbote.ustva import Period, Rhythm
+from steuerbote.ustva.mapping import Taxation
 from steuerbote.zm import rhythm as zm_rhythm
 
 MONTHLY, QUARTERLY = Rhythm.MONTHLY, Rhythm.QUARTERLY
@@ -308,3 +309,61 @@ class SettingsErrorTest(TestCase):
 			if name.isupper() and isinstance(value, str) and "{0}" in value
 		]
 		self.assertCountEqual(MESSAGES, templates)
+
+
+class TaxationYearTest(TestCase):
+	"""The Besteuerung of a calendar year: Soll taxes the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG), Ist the
+	vereinnahmten (§ 20 UStG)."""
+
+	YEARS = (rules_module.TaxationYear(2027, "Ist"), rules_module.TaxationYear(2028, Taxation.SOLL))
+
+	def test_takes_the_values_of_the_select_field(self):
+		self.assertIs(rules_module.TaxationYear(2027, "Ist").taxation, Taxation.IST)
+		self.assertIs(rules_module.TaxationYear(2027, "Soll").taxation, Taxation.SOLL)
+		self.assertIs(rules_module.TaxationYear(2027, Taxation.IST).taxation, Taxation.IST)
+
+	def test_refuses_other_taxations(self):
+		for taxation in ("ist", "Ist-Versteuerung", "", None, 1):
+			with (
+				self.subTest(taxation=taxation),
+				self.assertRaisesRegex(SettingsError, r"is not a taxation: choose Soll or Ist\.$"),
+			):
+				rules_module.TaxationYear(2027, taxation)  # type: ignore[arg-type]
+
+	def test_the_year_has_four_digits(self):
+		for year in (27, True, "2027", None):
+			with self.subTest(year=year), self.assertRaisesRegex(SettingsError, "is not a four-digit year"):
+				rules_module.TaxationYear(year, "Ist")  # type: ignore[arg-type]
+
+	def test_is_frozen(self):
+		with self.assertRaises(FrozenInstanceError):
+			self.YEARS[0].taxation = Taxation.SOLL  # type: ignore[misc]
+
+	def test_a_year_with_a_row_has_the_taxation_of_its_row(self):
+		self.assertIs(rules_module.taxation_of(self.YEARS, 2027, Taxation.SOLL), Taxation.IST)
+		self.assertIs(rules_module.taxation_of(self.YEARS, 2028, Taxation.SOLL), Taxation.SOLL)
+
+	def test_a_year_without_a_row_has_the_taxation_of_the_years_without_one(self):
+		"""Unlike the Dauerfristverlängerung, the taxation of a year is never carried from the year before: the
+		permission covers the calendar year it is given for (UStAE 20.1 Abs. 1 Satz 4), and a year without a row
+		has the taxation the settings give every such year."""
+		for year in (2026, 2029):
+			with self.subTest(year=year):
+				self.assertIs(rules_module.taxation_of(self.YEARS, year, Taxation.SOLL), Taxation.SOLL)
+		self.assertIs(rules_module.taxation_of((), 2027, Taxation.SOLL), Taxation.SOLL)
+
+	def test_a_year_has_one_row_for_its_taxation(self):
+		"""The permission „erstreckt sich wegen des Prinzips der Abschnittsbesteuerung stets auf das volle
+		Kalenderjahr“ (UStAE 20.1 Abs. 1 Satz 4): two rows of one year would split it."""
+		rules_module.check_taxation_years(self.YEARS)
+		rules_module.check_taxation_years(())
+		with self.assertRaisesRegex(
+			SettingsError,
+			r"^The taxation of 2027 is entered twice: it holds for the whole calendar year\.$",
+		):
+			rules_module.check_taxation_years((*self.YEARS, rules_module.TaxationYear(2027, Taxation.SOLL)))
+
+	def test_the_templates_are_messages_of_the_module(self):
+		for name in ("NOT_A_TAXATION", "DUPLICATE_TAXATION_YEAR"):
+			with self.subTest(name=name):
+				self.assertIn(getattr(rules_module, name), MESSAGES)
