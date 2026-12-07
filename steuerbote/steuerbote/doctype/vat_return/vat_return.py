@@ -592,25 +592,34 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 	def _check_fit_for_filing(self) -> None:
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before submitting it."))
-		self._require_mapping_of_the_taxation()
+		self._require_the_taxation_of_the_year()
 		if not self.ready and not (self.remarks or "").strip():
 			frappe.throw(self._not_ready())
 		self._require_explained_differences()
 
-	def _require_mapping_of_the_taxation(self) -> None:
-		"""A return calculated before the mapping of its company changed to another taxation than that of its year is
-		neither filed nor made into a file (require_mapping_of_the_taxation)."""
-		if not (
-			frappe.db.exists(MAPPING_DOCTYPE, self.company)
-			and frappe.db.exists(SETTINGS_DOCTYPE, self.company)
-		):
+	def _require_the_taxation_of_the_year(self) -> None:
+		"""A return goes to the Finanzamt, through ERiC or into a file only with the taxation its year has in the VAT
+		Return Settings now: its mapping is for that taxation (require_mapping_of_the_taxation), and Berechnen computed
+		its Kennzahlen under it (the field taxation). After a change of the taxation of the year its Kennzahlen hold the
+		turnover of the other taxation, the vereinbarten instead of the vereinnahmten Entgelte or the other way round
+		(§ 16 Abs. 1 Satz 1, § 20 UStG), even once Vorgaben laden made the mapping fit the year again, so the return is
+		calculated again first."""
+		if not frappe.db.exists(SETTINGS_DOCTYPE, self.company):
 			return
-		taxation = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
-		require_mapping_of_the_taxation(
-			frappe.get_doc(SETTINGS_DOCTYPE, self.company),
-			ustva.Taxation(taxation or ustva.Taxation.SOLL),
-			cint(self.year),
-		)
+		settings = frappe.get_doc(SETTINGS_DOCTYPE, self.company)
+		year = cint(self.year)
+		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
+			taxation = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
+			require_mapping_of_the_taxation(settings, ustva.Taxation(taxation or ustva.Taxation.SOLL), year)
+		calculated_under = ustva.Taxation(self.taxation or ustva.Taxation.SOLL)
+		of_the_year = settings.taxation_for(year)
+		if calculated_under is not of_the_year:
+			frappe.throw(
+				_(
+					"{0} was calculated under the taxation {1}, but the VAT Return Settings tax {2} as {3}: calculate it again, so that its Kennzahlen follow the taxation of the year."
+				).format(self.name, calculated_under.value, year, of_the_year.value),
+				title=_("VAT Return"),
+			)
 
 	def _not_ready(self) -> str:
 		"""Why a return that is not ready is filed with remarks only: the forms of a provisional year, a period that had
@@ -657,6 +666,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			)
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before transmitting it."))
+		self._require_the_taxation_of_the_year()
 		self.refuse_while_confirming()
 		self._require_amounts_as_stored(self)
 		self._require_explained_differences()
@@ -915,7 +925,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			)
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before making the file for Mein ELSTER."))
-		self._require_mapping_of_the_taxation()
+		self._require_the_taxation_of_the_year()
 		self._refuse_sent_return()
 		self._refuse_second_filing()
 		if not self.ready and not (self.remarks or "").strip():
