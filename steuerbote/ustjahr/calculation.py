@@ -18,7 +18,9 @@ A base the Voranmeldung derives for a voucher that books the tax of a Verprobung
 of the mapping) has no account the split could assign. The run over the year derives it as each Voranmeldung does,
 and it goes to the default line of its Kennzahl, its tax, rounded per voucher, to the default line of the tax
 Kennzahl. A base of § 13b UStG goes to Kz 46 or 84 by the supplier of its voucher, as in the Voranmeldung
-(steuerbote/ustva/residence.py), when the caller gives what it knows of the vouchers.
+(steuerbote/ustva/residence.py), when the caller gives what it knows of the vouchers. Bei Ist a base derived for Kz 81
+or 86 feeds no line, as it feeds no Kennzahl of the Voranmeldung: their base is the tax the payments received moved to
+the due accounts.
 
 The accounts only the annual return reads add their balance, and the lines by hand their amount.
 
@@ -376,9 +378,16 @@ def _add_run(
 
 
 def _add_derived(amounts: dict[str, Decimal], split: Split, year: UstvaResult) -> None:
-	"""The bases the run over the year derives, and their tax, on the default lines of their Kennzahlen."""
+	"""The bases the run over the year derives, and their tax, on the default lines of their Kennzahlen.
+
+	Bei Ist a base derived for Kz 81 or 86, whose base comes from their due accounts (Mapping.from_tax), shows the
+	invoice, not the payment: it takes part in the Verprobung and feeds no line, as it feeds no Kennzahl of the
+	Voranmeldung (steuerbote/ustva/calculation.py), since the tax falls due with the Entgelt received (§ 13 Absatz 1
+	Nummer 1 Buchstabe b UStG)."""
 	catalogue = split.catalogue
 	for derived in year.derived:
+		if split.mapping.from_tax(derived.kennzahl):
+			continue
 		_add_to_line(amounts, catalogue, derived.kennzahl, derived.base)
 		tax_kennzahl = split.mapping.catalogue[derived.kennzahl].tax_kennzahl
 		if tax_kennzahl is not None:
