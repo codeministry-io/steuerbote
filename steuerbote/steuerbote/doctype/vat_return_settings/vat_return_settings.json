@@ -50,6 +50,8 @@
   "books_start",
   "period_rules_section",
   "period_rules",
+  "taxation_years_section",
+  "taxation_years",
   "prepayments_section",
   "prepayments",
   "zm_rules_section",
@@ -85,11 +87,12 @@
   },
   {
    "default": "Soll",
-   "description": "Ist-Versteuerung is not supported yet.",
+   "description": "The taxation of every year without a row under Taxation per Year: Soll, the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG).",
    "fieldname": "taxation_type",
    "fieldtype": "Select",
    "label": "Taxation",
    "options": "Soll",
+   "read_only": 1,
    "reqd": 1
   },
   {
@@ -365,6 +368,17 @@
    "reqd": 1
   },
   {
+   "fieldname": "taxation_years_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "description": "One row per calendar year: Ist for a year the Finanzamt permitted to tax the vereinnahmten Entgelte (§ 20 UStG), which always covers the whole calendar year (UStAE 20.1 Abs. 1 Satz 4). A year without a row has the taxation above.",
+   "fieldname": "taxation_years",
+   "fieldtype": "Table",
+   "label": "Taxation per Year",
+   "options": "VAT Return Taxation Year"
+  },
+  {
    "fieldname": "prepayments_section",
    "fieldtype": "Section Break"
   },
@@ -413,7 +427,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-07 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Settings",

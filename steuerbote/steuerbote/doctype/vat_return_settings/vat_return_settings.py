@@ -40,6 +40,9 @@ class VATReturnSettings(Document):
 		from steuerbote.steuerbote.doctype.vat_return_prepayment.vat_return_prepayment import (
 			VATReturnPrepayment,
 		)
+		from steuerbote.steuerbote.doctype.vat_return_taxation_year.vat_return_taxation_year import (
+			VATReturnTaxationYear,
+		)
 		from steuerbote.steuerbote.doctype.zm_rule.zm_rule import ZMRule
 
 		books_start: DF.Date | None
@@ -84,6 +87,7 @@ class VATReturnSettings(Document):
 		tax_number: DF.Data
 		tax_office: DF.Data | None
 		taxation_type: DF.Literal["Soll"]
+		taxation_years: DF.Table[VATReturnTaxationYear]
 		teilnehmernummer: DF.Data | None
 		tolerance: DF.Currency
 		ust_idnr: DF.Data | None
@@ -110,9 +114,11 @@ class VATReturnSettings(Document):
 		self.set_teilnehmernummer()
 		self.sort_period_rules()
 		self.sort_zm_rules()
+		self.sort_taxation_years()
 		with settings_errors():
 			rules.check_period_rules(self.get_period_rules())
 			rules.check_prepayments(self.get_prepayments())
+			rules.check_taxation_years(self.get_taxation_years())
 			rules.check_zm_rules(self.get_zm_rules())
 		self.check_books_start()
 		self.check_reminder()
@@ -235,6 +241,11 @@ class VATReturnSettings(Document):
 		for index, row in enumerate(self.zm_rules, start=1):
 			row.idx = index
 
+	def sort_taxation_years(self) -> None:
+		self.taxation_years.sort(key=lambda row: cint(row.year))
+		for index, row in enumerate(self.taxation_years, start=1):
+			row.idx = index
+
 	def rhythm_for(self, year: int, month: int) -> Rhythm:
 		"""The Voranmeldungszeitraum of a month."""
 		with settings_errors():
@@ -250,10 +261,12 @@ class VATReturnSettings(Document):
 		vereinnahmten (§ 20 UStG). The permission to tax the vereinnahmten Entgelte always covers a whole calendar
 		year (UStAE 20.1 Abs. 1 Satz 4), so the year decides.
 
-		The one reader of the Besteuerung: every place that needs it passes the year of its period. The settings
-		offer only Soll, the taxation of every year.
+		The one reader of the Besteuerung: every place that needs it passes the year of its period. A year has the
+		taxation of its row under Taxation per Year, else that of the years without a row (taxation_type), which is
+		always Soll.
 		"""
-		return Taxation(self.taxation_type)
+		with settings_errors():
+			return rules.taxation_of(self.get_taxation_years(), cint(year), Taxation(self.taxation_type))
 
 	def sondervorauszahlung(self, year: int) -> Decimal:
 		"""The Sondervorauszahlung of the year, deducted in Kz 39 of its last Voranmeldung."""
@@ -275,6 +288,9 @@ class VATReturnSettings(Document):
 				)
 				for row in self.zm_rules
 			]
+
+	def get_taxation_years(self) -> list[rules.TaxationYear]:
+		return [rules.TaxationYear(cint(row.year), row.taxation) for row in self.taxation_years]
 
 	def get_prepayments(self) -> list[rules.Prepayment]:
 		return [
