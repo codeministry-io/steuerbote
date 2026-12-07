@@ -746,6 +746,35 @@ class SpikeCaseTest(TestCase):
 		self.assertEqual(spike_cases((cancelled(date(2027, 1, 20)),)), [])
 		self.assertEqual(check_receipts(receipts, CASES)[1], ())
 
+	def test_a_cancellation_in_the_period_of_the_payment_before_it_is_filed_leaves_none_of_its_facts(self):
+		"""The cancelled payment leaves nothing, as every cancelled voucher: none of the facts it had while it stood, an
+		amount not allocated, a currency, a deduction, an invoice of a year under Soll or before the start, an
+		overpayment, a payment to the customer, an allocation undone, names a case for it."""
+		facts = {
+			"unallocated": {"unallocated": d("100.00")},
+			"currency": {"currency": "USD"},
+			"deductions": {"deductions": d("23.80")},
+			"invoice_taxation": {"invoice_taxation": Taxation.SOLL},
+			"invoice_before_start": {"invoice_before_start": True},
+			"outstanding": {"outstanding": d("1000.00")},
+			"to_customer": {"to_customer": True},
+			"refund": {"to_customer": True, "invoice_is_return": True},
+			"unreconciled": {"unreconciled": ("RE-1",)},
+			"no_invoice": {
+				"invoice": "",
+				"allocated": d("0.00"),
+				"invoice_tax": {},
+				"unallocated": d("500.00"),
+			},
+		}
+		for name, given in facts.items():
+			with self.subTest(name):
+				self.assertEqual(spike_cases((replace(cancelled(date(2027, 1, 20)), **given),)), [])
+
+	def test_15_a_cancellation_outside_its_period_keeps_the_facts_of_the_payment(self):
+		cancelled_late = replace(cancelled(date(2027, 2, 3)), deductions=d("23.80"))
+		self.assertEqual([case[0] for case in spike_cases((cancelled_late,))], [9, 15])
+
 	def test_15_a_cancellation_needs_the_period_of_the_payment(self):
 		with self.assertRaisesRegex(ValueError, "period of the payment"):
 			case_receipt(cancelled_on=date(2027, 2, 3))
