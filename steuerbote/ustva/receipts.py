@@ -39,7 +39,10 @@ Some cases need a treatment that no source read for this module settles. Until a
 source, each of them is named with its number, its voucher and its facts (find_cases), and holds the return, so that
 none is computed silently. The list is closed:
 
-1. a payment before the invoice: a Payment Entry of a customer that names no invoice or leaves an amount not allocated;
+1. a payment before the invoice: a Payment Entry of a customer that names no invoice or leaves an amount allocated to
+   no invoice, also one allocated to a Sales Order, which ERPNext counts as allocated, and a Journal Entry that credits
+   a customer with money received or as an advance without naming an invoice; the tax of an amount received before the
+   supply falls due in the period it is received (§ 13 Absatz 1 Nummer 1 Buchstabe a Satz 4 UStG);
 2. a payment or an invoice in a currency other than the company's;
 3. a turnover at a rate other than 19 and 7 %, Kz 35 and 36 (USt 1 A 2026 line 16);
 4. a posting on an account of output tax that no move pairs with a due account: SKR03 1760, 1762 and 1764, SKR04 3810,
@@ -190,7 +193,8 @@ class Receipt:
 	payment settles the invoice. A payment that names no invoice has an empty ``invoice``.
 
 	The facts of the cases (see the module): the customer, the currency of the payment or the invoice when it is not
-	the company's, the amount of the payment not allocated, the deductions of the payment, the rest of the invoice
+	the company's, the amount of the payment allocated to no invoice with the vouchers other than invoices it is
+	allocated to (``other_references``, such as "Sales Order:<name>"), the deductions of the payment, the rest of the invoice
 	before this payment where known, the taxation of the year of the invoice, whether the invoice is dated before the
 	start of the books or is an opening invoice, whether the payment goes to the customer and whether the invoice it
 	names is a credit note; the day the payment was cancelled with the period of its posting date and the day that
@@ -216,11 +220,13 @@ class Receipt:
 	period: Period | None = None
 	period_filed_on: date | None = None
 	unreconciled: tuple[str, ...] = ()
+	other_references: tuple[str, ...] = ()
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
 			raise ValueError("a cancelled payment needs the period of the payment")
 		object.__setattr__(self, "unreconciled", tuple(self.unreconciled))
+		object.__setattr__(self, "other_references", tuple(self.other_references))
 		require_cents(self.allocated)
 		require_cents(self.unallocated)
 		require_cents(self.deductions)
@@ -502,8 +508,8 @@ def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, .
 	named = (receipt.invoice,) if receipt.invoice else ()
 	if receipt.to_customer and not receipt.invoice_is_return:
 		found.name(Case.PAYMENT_TO_CUSTOMER, payment, party, named, None if named else receipt.unallocated)
-	elif receipt.unallocated:
-		found.name(Case.ADVANCE, payment, party, amount=receipt.unallocated)
+	elif receipt.unallocated or not receipt.invoice:
+		found.name(Case.ADVANCE, payment, party, receipt.other_references, receipt.unallocated)
 	if receipt.unreconciled:
 		found.name(Case.UNRECONCILED, payment, party, receipt.unreconciled)
 	if receipt.cancelled_outside:

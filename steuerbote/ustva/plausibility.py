@@ -690,6 +690,8 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 	amount = None if case.amount is None else figures.money(case.amount)
 	posts = f"Der Beleg bucht auf Konto {facts}"
 	match case.case:
+		case Case.ADVANCE if case.facts:
+			return f"Der Zahlungsbeleg ordnet {amount} keiner Rechnung zu; er nennt {facts}."
 		case Case.ADVANCE:
 			return f"Der Zahlungsbeleg nennt keine Rechnung oder lässt {amount} ohne Zuordnung."
 		case Case.FOREIGN_CURRENCY:

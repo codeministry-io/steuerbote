@@ -370,7 +370,16 @@ RECEIPT_FIELDS = MappingProxyType(
 		"Unreconcile Payment": ("company", "voucher_type", "voucher_no"),
 		"Unreconcile Payment Entries": ("reference_doctype", "reference_name"),
 		"Journal Entry": ("company", "posting_date"),
-		"Journal Entry Account": ("reference_type", "reference_name", "party_type", "party", "credit"),
+		"Journal Entry Account": (
+			"reference_type",
+			"reference_name",
+			"party_type",
+			"party",
+			"credit",
+			"is_advance",
+			"account",
+		),
+		"Account": ("account_type",),
 		"GL Entry": ("company", "voucher_type", "voucher_no", "remarks"),
 	}
 )
@@ -401,9 +410,14 @@ def load_receipts(
 	before the payment (Payment Ledger Entry) and whether the payment settles it, and the taxation of the year of the
 	invoice by ``taxation_for``. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 	1080673), so the ledger of the invoice and its credit notes on these accounts is its tax not yet due. A Payment
-	Entry that names no invoice is one receipt without an invoice.
+	Entry that names no invoice is one receipt without an invoice, and so is each Journal Entry that credits a customer
+	without naming a Sales Invoice and either posts on a bank or cash account or marks the row as an advance („Is
+	Advance“, which ERPNext 16 asks for on such a row and requires on one that names a Sales Order).
 
-	With them the facts of the cases that hold the return: the amount not allocated, the deductions, a currency other
+	With them the facts of the cases that hold the return: the amount allocated to no invoice, which is the amount not
+	allocated together with the amounts allocated to other vouchers, such as a Sales Order, that ERPNext counts as
+	allocated (Payment Entry set_unallocated_amount), with these vouchers, and for such a Journal Entry its credit to
+	the customer with the vouchers its rows name; the deductions, a currency other
 	than the company's, a payment to the customer and whether the invoice it names is a credit note, an invoice that is
 	an opening entry or dated before ``books_start``, the invoices whose allocation an Unreconcile Payment undid, and
 	for a cancelled Payment Entry, posted or cancelled in the time, the day of its cancellation (when its reversal was
@@ -421,7 +435,12 @@ def load_receipts(
 	reported = reported or _by_posting_date(from_date, to_date)
 	payments = _payments(company, reported)
 	journals = _journal_receipts(company, reported)
-	references = _references(payments)
+	allocated = _references(payments)
+	references = [row for row in allocated if row.reference_doctype == _SALES_INVOICE]
+	elsewhere: dict[str, list] = {}
+	for row in allocated:
+		if row.reference_doctype != _SALES_INVOICE:
+			elsewhere.setdefault(row.parent, []).append(row)
 	invoices = sorted({row.reference_name for row in (*references, *journals)})
 	paying = _payments_of(invoices)
 	notes_of = _credit_notes_of(invoices)
@@ -468,10 +487,13 @@ def load_receipts(
 
 	receipts = []
 	for payment in payments:
+		others = elsewhere.get(payment.name, ())
 		known = {
 			"payment": f"{_PAYMENT}:{payment.name}",
 			"party": party_label(payment.party, payment.party_name),
-			"unallocated": _cents(payment.unallocated_amount),
+			"unallocated": _cents(payment.unallocated_amount)
+			+ sum((_cents(row.allocated_amount) for row in others), ZERO),
+			"other_references": tuple(f"{row.reference_doctype}:{row.reference_name}" for row in others),
 			"deductions": deductions.get(payment.name, ZERO),
 			"to_customer": payment.payment_type == "Pay",
 			"unreconciled": undone.get(payment.name, ()),
@@ -510,6 +532,21 @@ def load_receipts(
 			"party": party_label(journal.party, journal.party_name),
 		}
 		receipts.append(receipt(journal, journal.reference_name, _cents(journal.credit), **known))
+	for journal in _journal_advances(company, reported):
+		receipts.append(
+			Receipt(
+				payment=f"{_JOURNAL}:{journal.name}",
+				posting_date=getdate(journal.posting_date),
+				invoice="",
+				allocated=ZERO,
+				invoice_tax={},
+				transferred_before={},
+				settles=False,
+				party=party_label(journal.party, journal.party_name),
+				unallocated=journal.credit,
+				other_references=journal.references,
+			)
+		)
 	return Receipts(
 		receipts=receipts,
 		transfers=[
@@ -698,6 +735,81 @@ def _journal_receipts(company: str, reported: Reported) -> list:
 	return _in_time(reported, _JOURNAL, rows)
 
 
+def _journal_advances(company: str, reported: Reported) -> list[frappe._dict]:
+	"""The submitted Journal Entries in the time (Reported.reads) that credit a customer without naming a Sales Invoice
+	and either post on an account of the type Bank or Cash or mark the row as an advance („Is Advance“), each once with
+	its first customer, its credit to customers on these rows and the vouchers they name, in the order of the rows."""
+	journal = frappe.qb.DocType(_JOURNAL)
+	row = frappe.qb.DocType("Journal Entry Account")
+	customer = frappe.qb.DocType("Customer")
+	rows = (
+		frappe.qb.from_(row)
+		.inner_join(journal)
+		.on(journal.name == row.parent)
+		.left_join(customer)
+		.on(customer.name == row.party)
+		.select(
+			journal.name,
+			journal.posting_date,
+			row.party,
+			customer.customer_name.as_("party_name"),
+			row.credit,
+			row.is_advance,
+			row.reference_type,
+			row.reference_name,
+		)
+		.where(row.parenttype == _JOURNAL)
+		.where(journal.company == company)
+		.where(journal.docstatus == 1)
+		.where(
+			journal.posting_date.between(reported.start, reported.end)
+			| journal.name.isin(reported.names(_JOURNAL) or [""])
+		)
+		.where(Coalesce(row.reference_type, "") != _SALES_INVOICE)
+		.where(row.party_type == "Customer")
+		.where(row.credit > 0)
+		.orderby(journal.posting_date)
+		.orderby(journal.name)
+		.orderby(row.idx)
+		.run(as_dict=True)
+	)
+	rows = _in_time(reported, _JOURNAL, rows)
+	if not rows:
+		return []
+	account = frappe.qb.DocType("Account")
+	money = set(
+		frappe.qb.from_(row)
+		.inner_join(account)
+		.on(account.name == row.account)
+		.select(row.parent)
+		.where(row.parenttype == _JOURNAL)
+		.where(row.parent.isin(sorted({found.name for found in rows})))
+		.where(account.account_type.isin(["Bank", "Cash"]))
+		.run(pluck=True)
+	)
+	found: dict[str, frappe._dict] = {}
+	for entry in rows:
+		if entry.name not in money and entry.is_advance != "Yes":
+			continue
+		known = found.setdefault(
+			entry.name,
+			frappe._dict(
+				name=entry.name,
+				posting_date=entry.posting_date,
+				party=entry.party,
+				party_name=entry.party_name,
+				credit=ZERO,
+				references=(),
+			),
+		)
+		known.credit += _cents(entry.credit)
+		if entry.reference_type and entry.reference_name:
+			reference = f"{entry.reference_type}:{entry.reference_name}"
+			if reference not in known.references:
+				known.references += (reference,)
+	return list(found.values())
+
+
 def _deductions(payments: list) -> dict[str, Decimal]:
 	"""The sum of the table of deductions of each payment."""
 	if not payments:
@@ -807,16 +919,21 @@ def _invoices_of_period(company: str, reported: Reported) -> list[SalesInvoice]:
 
 
 def _references(payments: list) -> list:
-	"""The Sales Invoices the payments are allocated to, in the order of the payments' rows."""
+	"""The vouchers the payments are allocated to, Sales Invoices and others such as a Sales Order, in the order of the
+	payments' rows."""
 	if not payments:
 		return []
 	reference = frappe.qb.DocType("Payment Entry Reference")
 	return (
 		frappe.qb.from_(reference)
-		.select(reference.parent, reference.reference_name, reference.allocated_amount)
+		.select(
+			reference.parent,
+			reference.reference_doctype,
+			reference.reference_name,
+			reference.allocated_amount,
+		)
 		.where(reference.parenttype == _PAYMENT)
 		.where(reference.parent.isin([payment.name for payment in payments]))
-		.where(reference.reference_doctype == "Sales Invoice")
 		.orderby(reference.parent)
 		.orderby(reference.idx)
 		.run(as_dict=True)

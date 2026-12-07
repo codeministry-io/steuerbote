@@ -1577,7 +1577,7 @@ Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf ausl
 
 | Nr. | Fall |
 |---|---|
-| 1 | Anzahlung vor der Rechnung: Zahlungsbeleg eines Kunden ohne zugeordnete Rechnung oder mit nicht zugeordnetem Betrag, oder eine Buchung auf einem Konto erhaltener Anzahlungen |
+| 1 | Anzahlung vor der Rechnung: Zahlungsbeleg eines Kunden ohne zugeordnete Rechnung oder mit einem Betrag, den er keiner Rechnung zuordnet, auch einem Auftrag (Sales Order), den ERPNext als zugeordnet zählt; eine Journalbuchung, die einem Kunden ohne Ausgangsrechnung Geld gutschreibt, über ein Bank- oder Kassenkonto oder als Anzahlung („Is Advance“); oder eine Buchung auf einem Konto erhaltener Anzahlungen. Die Steuer einer vor der Leistung vereinnahmten Anzahlung entsteht mit ihrer Vereinnahmung (§ 13 Abs. 1 Nr. 1 Buchst. a Satz 4 UStG) |
 | 2 | Ausgangsrechnung oder Zahlung in fremder Währung |
 | 3 | Umsatz zu einem anderen Steuersatz als 19 und 7 % (Kz 35, 36) |
 | 4 | Buchung auf 1760, 1762 oder 1764 (SKR04 3810, 3812, 3814) oder auf einem Konto der im Inland steuerpflichtigen EU-Lieferungen |
