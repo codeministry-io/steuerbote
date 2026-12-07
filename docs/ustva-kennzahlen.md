@@ -1386,7 +1386,7 @@ Bei der Soll-Versteuerung entsteht die Steuer „mit Ablauf des Voranmeldungszei
 | Anzahlung vor der Leistung | Ablauf des Zeitraums, in dem sie vereinnahmt wird | § 13 Abs. 1 Nr. 1 Buchst. a Satz 4 UStG [Z1]; UStAE 13.5 [Z7] | Zahlung (Payment Entry) mit ihrer Steuer nach Buchungsdatum |
 | Unentgeltliche Wertabgabe | Ablauf des Zeitraums der Ausführung | § 13 Abs. 1 Nr. 2 UStG [Z1] | Journalbuchung nach Buchungsdatum |
 | Gutschrift, Preisnachlass, Rückgabe, Forderungsausfall | „Die Berichtigungen … sind für den Besteuerungszeitraum vorzunehmen, in dem die Änderung der Bemessungsgrundlage eingetreten ist“ | § 17 Abs. 1 Satz 8 und Abs. 2 UStG [Z3] | Gutschrift (`is_return`) und Belastungsanzeige (`is_debit_note`) nach Buchungsdatum, auch mit Leistungszeitraum |
-| Ist-Versteuerung | Ablauf des Zeitraums der Vereinnahmung | § 13 Abs. 1 Nr. 1 Buchst. b, § 20 UStG [Z1] | nicht unterstützt, siehe [Ist-Versteuerung](#ist-versteuerung) |
+| Ist-Versteuerung | Ablauf des Zeitraums der Vereinnahmung | § 13 Abs. 1 Nr. 1 Buchst. b, § 20 UStG [Z1] | Umbuchung im Zahlungsbeleg nach dessen Buchungsdatum, unter beiden Werten der Einstellung, siehe [Ist-Versteuerung](#ist-versteuerung) |
 | Vorsteuer | der Zeitraum, in dem Leistung und Rechnung erstmals beide vorliegen; bei einer Anzahlung Rechnung und Zahlung | § 15 Abs. 1 Satz 1 Nr. 1 UStG [Z4]; UStAE 15.2 Abs. 2 Sätze 5 und 6 [Z7] | Eingangsrechnung nach Buchungsdatum: Sie wird gebucht, wenn die Rechnung da ist, nie vor ihrem Datum |
 | Steuer nach § 13b Abs. 1 UStG: sonstige Leistung eines im übrigen Gemeinschaftsgebiet ansässigen Unternehmers (Kz 46/47) | Ablauf des Zeitraums der Ausführung | § 13b Abs. 1 und 4 UStG [Z5]; UStAE 13b.12 Abs. 1 Nr. 1 [Z7] | Eingangsrechnung nach Buchungsdatum, siehe [Offen zur Zuordnung](#offen-zur-zuordnung) |
 | Steuer nach § 13b Abs. 2 UStG, etwa Werklieferungen ausländischer Unternehmer oder Bauleistungen (Kz 84/85) | mit Ausstellung der Rechnung, spätestens mit Ablauf des Monats nach der Ausführung | § 13b Abs. 2 UStG [Z5]; UStAE 13b.12 Abs. 1 Nr. 2 [Z7] | Eingangsrechnung nach Buchungsdatum |
@@ -1406,7 +1406,7 @@ Bei der Soll-Versteuerung entsteht die Steuer „mit Ablauf des Voranmeldungszei
 | nach Leistungsdatum (gesetzlicher Regelfall), Vorgabe | Eine Ausgangsrechnung zählt im Zeitraum ihres Leistungsdatums, jede andere Buchung an ihrem Buchungsdatum |
 | nach Buchungsdatum | Jede Buchung zählt an ihrem Buchungsdatum, wie Steuerbote bis Version 0.13 gerechnet hat. Das passt zu Büchern, deren Buchungsdatum schon den Zeitraum trägt, etwa übernommenen Journalbuchungen aus einer Buchhaltung, die nach Buchungsperioden bucht |
 
-Mehr Werte gibt es nicht. Ein Wert „nach Rechnungsdatum“ fiele mit „nach Buchungsdatum“ zusammen, denn das Buchungsdatum einer Ausgangsrechnung ist ihr Datum. Die Ist-Versteuerung ist keine Frage der Zuordnung, sondern der Bemessungsgrundlage, und bleibt ein eigenes Paket.
+Mehr Werte gibt es nicht. Ein Wert „nach Rechnungsdatum“ fiele mit „nach Buchungsdatum“ zusammen, denn das Buchungsdatum einer Ausgangsrechnung ist ihr Datum. Die Ist-Versteuerung ist keine Frage der Zuordnung, sondern der Bemessungsgrundlage: Bei Ist zählt die Umbuchung im Zeitraum des Buchungsdatums des Zahlungsbelegs, gleich welcher Wert hier steht, siehe [Ist-Versteuerung](#ist-versteuerung).
 
 #### Rangfolge der Daten
 
@@ -1492,9 +1492,7 @@ Mit der Vorgabe „nach Leistungsdatum“ ändert sich nur etwas für Ausgangsre
 
 ## Ist-Versteuerung
 
-Steuerbote rechnet die Voranmeldung nach vereinbarten Entgelten (§ 16 Abs. 1 Satz 1 UStG, Soll-Versteuerung); in den Einstellungen kennt „Besteuerung“ (`taxation_type`) nur „Soll“. Dieser Abschnitt schätzt ein, was die Berechnung nach vereinnahmten Entgelten (Ist-Versteuerung) ändert, wie eine Buchhaltung sie buchen müsste, was ERPNext 16 dafür mitbringt und was Steuerbote bräuchte. Umgesetzt ist davon nichts. Die Quellen stehen am Ende des Abschnitts als [I1] bis [I12], alle am 20. November 2026 gelesen; was sie nicht belegen, steht unter [Offen zur Ist-Versteuerung](#offen-zur-ist-versteuerung).
-
-**Heute ist Steuerbote für Ist-Versteuerer nicht geeignet.** Bucht ein Unternehmen die Steuer seiner Rechnungen auf die nicht fälligen Konten, wie es die Ist-Versteuerung verlangt, hält die Meldung an, denn die Vorgaben beobachten diese Konten (siehe [Beobachtete Konten](#beobachtete-konten)). Bucht es sie gleich auf die fälligen Konten, meldet Steuerbote die Umsätze im Zeitraum der Rechnung statt der Zahlung, ohne es zu bemerken.
+Steuerbote rechnet die Voranmeldung nach vereinbarten Entgelten (§ 16 Abs. 1 Satz 1 UStG, Soll-Versteuerung) und für ein Kalenderjahr, für das das Finanzamt es gestattet hat, nach vereinnahmten Entgelten (§ 20 UStG, Ist-Versteuerung). Dieser Abschnitt beschreibt, was § 20 UStG ändert, wie die Bücher die Ist-Versteuerung in ERPNext buchen, wie Steuerbote sie rechnet und prüft und welche Fälle die Meldung anhalten, bis ihre Behandlung mit Quelle feststeht. Die Quellen stehen am Ende des Abschnitts als [I1] bis [I12], alle am 20. November 2026 gelesen; was sie nicht belegen, steht unter [Offen zur Ist-Versteuerung](#offen-zur-ist-versteuerung).
 
 ### Was § 20 UStG ändert
 
@@ -1537,39 +1535,89 @@ Ein Beispiel in SKR03: eine Rechnung über 1.000 € zuzüglich 19 % vom 20. Nov
 
 Zahlt der Kunde am 8. Januar nur 595 €, werden 95 € umgebucht (595 × 19/119), und Kz 81 erhält 500 €.
 
-**In ERPNext** bucht eine Vorlage für Verkaufssteuern und -abgaben (Sales Taxes and Charges Template) mit dem nicht fälligen Konto statt 1776 die Steuer jeder Ausgangsrechnung so, wie DATEV es tut, denn ERPNext bucht die Steuer einer Rechnung auf das Konto ihrer Steuerzeile [I11]. Dabei ist zu beachten: Die Vorlage SKR03 von ERPNext enthält keine nicht fälligen Konten, die Vorlage SKR04 enthält 3810, 3811, 3812, 3814 und 3816 ohne Kontoart, und als Konto einer Steuerzeile bietet ERPNext nur Konten der Arten Tax, Chargeable und Expense Account an [I11]; die Konten sind also anzulegen oder als Tax zu kennzeichnen. Die Umbuchung bei Zahlung macht ERPNext nicht, siehe unten; ohne sie bleibt eine Journalbuchung je Zahlung von Hand. Für ein Skonto bucht ERPNext mit der Einstellung „Book tax loss on early payment discount“ (`book_tax_discount_loss`) den Steueranteil auf das Steuerkonto der Rechnung [I11], bei Ist-Versteuerung also auf das nicht fällige Konto.
+**In ERPNext** bucht eine Vorlage für Verkaufssteuern und -abgaben (Sales Taxes and Charges Template) mit dem nicht fälligen Konto statt 1776 die Steuer jeder Ausgangsrechnung so, wie DATEV es tut, denn ERPNext bucht die Steuer einer Rechnung auf das Konto ihrer Steuerzeile [I11]. Dabei ist zu beachten: Die Vorlage SKR03 von ERPNext enthält keine nicht fälligen Konten, die Vorlage SKR04 enthält 3810, 3811, 3812, 3814 und 3816 ohne Kontoart, und als Konto einer Steuerzeile bietet ERPNext nur Konten der Arten Tax, Chargeable und Expense Account an [I11]; die Konten sind also anzulegen oder als Tax zu kennzeichnen, und „Steuerbote einrichten“ nennt das als offenen Punkt (siehe [Einrichtung](einrichtung.md)). Die Umbuchung bei Zahlung macht ERPNext nicht von selbst. Sie steht im Zahlungsbeleg (Payment Entry) selbst: je bezahlter Rechnung und Satz zwei Zeilen seiner Tabelle „Advance Taxes and Charges“ mit der Art „Actual“, nicht im Zahlbetrag enthalten, „Deduct“ auf dem nicht fälligen und „Add“ auf dem fälligen Konto desselben Paars, mit demselben Betrag und dem Namen der Rechnung in der Beschreibung. Für das Beispiel oben trägt der Zahlungsbeleg vom 8. Januar die Zeilen 1766 „Deduct“ 190,00 und 1776 „Add“ 190,00 mit dem Namen der Rechnung, etwa „RE-1“, in beiden Beschreibungen. Für ein Skonto bucht ERPNext mit der Einstellung „Book tax loss on early payment discount“ (`book_tax_discount_loss`) den Steueranteil auf das Steuerkonto der Rechnung [I11], bei Ist-Versteuerung also auf das nicht fällige Konto; Steuerbote hält ein Skonto als Fall an (siehe unten).
 
 ### Was ERPNext 16 mitbringt
 
 Keine Ist-Versteuerung. Geprüft im Quelltext von ERPNext 16.60.0 und des Frappe Framework 16.60.0 und in der App erpnext_germany (Zweig version-16) [I11]:
 
 - Eine Ausgangsrechnung bucht ihre Steuer beim Buchen auf das Konto ihrer Steuerzeile (`sales_invoice.py`, Zeile 2009). Der Abgleich von Zahlungen mit Rechnungen (`reconcile_against_document` in `erpnext/accounts/utils.py`) bucht keine Steuer um. Die Buchhaltungseinstellungen haben kein Feld, das die Steuer an die Zahlung bindet; ihre Steuerfelder betreffen Steuerkategorie und Steuervorlagen, Rundung, Druck und den Steueranteil am Skonto.
-- Die Zahlung (Payment Entry) hat eine Tabelle „Advance Taxes and Charges“. Ihre Beträge rechnet ERPNext aus dem Zahlbetrag (`current_tax_amount = (tax_rate / 100.0) * self.paid_amount_after_tax`, Zeile 2056), nicht aus den bezahlten Rechnungen; keine Zeile verweist auf eine Rechnung, und nichts bucht sie später zurück. Zwei Zeilen mit festem Betrag, „Deduct“ auf dem nicht fälligen und „Add“ auf dem fälligen Konto, ergäben nach dem Code (`add_tax_gl_entries`, ab Zeile 1818) die Umbuchung, wenn jemand den Betrag je Zahlung von Hand einträgt.
-- Über den Hook `regional_overrides` lässt sich ERPNext je Land erweitern, etwa um `add_regional_gl_entries` der Zahlung (Zeile 3855, aufgerufen in Zeile 1504). Für Deutschland trägt ERPNext keinen ein, erpnext_germany auch nicht. Über diesen Hook könnte eine App die Umbuchung in die Buchungen der Zahlung selbst schreiben.
+- Die Zahlung (Payment Entry) hat eine Tabelle „Advance Taxes and Charges“. Ihre Beträge rechnet ERPNext aus dem Zahlbetrag (`current_tax_amount = (tax_rate / 100.0) * self.paid_amount_after_tax`, Zeile 2056), nicht aus den bezahlten Rechnungen; keine Zeile verweist auf eine Rechnung, und nichts bucht sie später zurück. Zwei Zeilen mit festem Betrag, „Deduct“ auf dem nicht fälligen und „Add“ auf dem fälligen Konto, ergeben nach dem Code (`add_tax_gl_entries`, ab Zeile 1818) die Umbuchung, wenn die Buchhaltung den Betrag je Zahlung einträgt; so liest Steuerbote die Umbuchung.
+- Über den Hook `regional_overrides` lässt sich ERPNext je Land erweitern, etwa um `add_regional_gl_entries` der Zahlung (Zeile 3855, aufgerufen in Zeile 1504). Für Deutschland trägt ERPNext keinen ein, erpnext_germany auch nicht. Über diesen Hook könnte eine App die Umbuchung in die Buchungen der Zahlung selbst schreiben; Steuerbote bucht nichts und nutzt ihn nicht.
 - Bei ERPNext sind die Issues #42843 „Incorrect Taxes on Advance Payment“ und #34467 „Invoice on Account/Advance Invoice“ offen; der Pull Request #54921 „feat(PE): carry advance tax through invoice consumption“ wurde am 31. Oktober 2026 ohne Merge geschlossen, und #56063 bringt Berichte zur Gewinnermittlung nach Zahlungen, keine Umsatzsteuer [I12].
 
-### Was Steuerbote bräuchte
+### So rechnet Steuerbote bei Ist
 
-1. **Besteuerung je Jahr.** „Ist“ als zweite Möglichkeit in den Einstellungen, je Unternehmen und Kalenderjahr, weil die Gestattung immer für ein ganzes Jahr gilt [I5].
-2. **Vorgaben je Besteuerungsart.** Die nicht fälligen Konten 1760, 1761, 1762, 1764 und 1766 (SKR04 3810, 3811, 3812, 3814 und 3816) bleiben bei Soll beobachtet. Bei Ist tragen sie planmäßig die Steuer der offenen Rechnungen: Sie gehen in keine Kennzahl ein und halten die Meldung nicht an.
-3. **Kz 81 und 86 aus den fälligen Konten.** Bei Ist buchen die Erlöskonten (8400 und die übrigen Grundlagen von Kz 81 und 86) mit der Rechnung und dürfen deshalb nicht mehr in Kz 81 und 86 eingehen. An ihre Stelle tritt die Steuer, die im Zeitraum fällig wird: Kz 81 ist der Saldo im Haben von 1776 (SKR04 3806) im Zeitraum geteilt durch 19 %, Kz 86 der von 1771 (3801) geteilt durch 7 %. Das erfasst die Umbuchungen bei Zahlung ebenso wie Umsätze, deren Steuer gleich auf das fällige Konto gebucht wird, etwa unentgeltliche Wertabgaben. Der Kern bräuchte dafür eine Regel, die die Grundlage aus einem Steuerkonto ableitet, das Gegenstück zum Steuersatz einer Regel heute (`AccountRule.tax_rate`). Weil die Steuer jeder Zahlung auf Cent gerundet ist, weicht die abgeleitete Grundlage je Zahlung um wenige Cent von der vereinnahmten ab. Genau wäre die Grundlage aus den Zahlungen selbst, Zahlbetrag abzüglich Steueranteil je bezahlter Rechnung; die bezahlten Rechnungen einer Zahlung liest die Frappe-Schicht schon heute für die Zusammenfassende Meldung (`zm_sources.py`). Steuerfreie inländische Umsätze haben kein fälliges Konto; sind sie bei Ist erst mit der Zahlung zu melden, wie DATEV es tut [I9], geht es für sie nur über die Zahlungen.
-4. **Verprobung bei Ist.** Heute vergleicht sie je Beleg die gebuchte Steuer mit der Steuer auf die Grundlagen. Bei Ist wäre je Zahlung zu prüfen, ob die Umbuchung dem Steueranteil des Zahlbetrags entspricht, und am Ende des Zeitraums, ob der Saldo der nicht fälligen Konten zum Steueranteil der offenen Posten passt.
-5. **Die Umbuchung.** Entweder bucht sie die Buchhaltung von Hand und Steuerbote prüft sie, oder Steuerbote bucht sie selbst, etwa über `add_regional_gl_entries` in der Zahlung. Steuerbote würde damit zum ersten Mal selbst buchen, und Zahlungen, die erst später über den Zahlungsabgleich oder als Journalbuchung einer Rechnung zugeordnet werden, bräuchten einen eigenen Weg.
-6. **Wechsel.** Rechnungen, die vor dem Wechsel zu Ist schon nach Soll gemeldet sind, dürfen bei Zahlung nicht noch einmal in Kz 81 eingehen, und umgekehrt [I5]; DATEV unterbindet dafür die erneute Umbuchung und bucht Forderungsausfälle solcher Rechnungen über das Verrechnungskonto [I10]. In den Vorgaben stehen 1390 (SKR03) und 1490 (SKR04) heute als bewusst ohne Kennzahl.
-7. **Tests.** Wie bei der Soll-Versteuerung ein an echten Buchungen geprüfter Monat (siehe [Beispiel](#beispiel)) und Frappe-Tests für Teilzahlung, Skonto, Gutschrift, Erstattung und Stornierung mit unveränderlichem Hauptbuch.
+**Besteuerung je Jahr.** Die Einstellungen Umsatzsteuer-Voranmeldung führen die Besteuerung je Kalenderjahr in der Tabelle „Besteuerung je Jahr“ (`taxation_years`) mit „Soll“ oder „Ist“, ein Jahr höchstens einmal, weil die Gestattung „sich wegen des Prinzips der Abschnittsbesteuerung stets auf das volle Kalenderjahr“ erstreckt [I5]. Ein Jahr ohne Zeile hat die Besteuerung des Felds „Besteuerung“ (`taxation_type`), nur lesbar und immer „Soll“ (§ 16 Abs. 1 Satz 1 UStG). Es gibt einen Schalter je Unternehmen und Jahr; die Besteuerung eines Zeitraums ist die seines Jahres. Die Voranmeldung hält sie im Feld „Besteuerung“ fest, das nur bei Ist sichtbar ist.
 
-### Empfehlung für die Roadmap
+**Vorgaben bei Ist.** Für SKR03 und SKR04 hält [`defaults.py`](../steuerbote/ustva/defaults.py) neben den Vorgaben der Soll-Versteuerung je eine für die Ist-Versteuerung mit eigenem Stand, etwa „SKR03 Ist 2026.1“. Sie entsteht Rolle für Rolle aus der Vorgabe der Soll-Versteuerung und ändert nur, was der Zeitpunkt der Steuer ändert:
 
-1. **Nicht in Stufe 2.** „Besteuerung“ bleibt bei „Soll“, bis die Ist-Versteuerung vollständig ist; Ist-Versteuerer können Steuerbote bis dahin nicht einsetzen.
-2. **Ein eigenes Paket „Ist-Versteuerung“ nach der echten Übermittlung**, sobald ein Unternehmen mit Ist-Versteuerung Steuerbote einsetzen will, in dieser Reihenfolge: die Buchungsweise wie bei DATEV mit einer Steuerberatung festlegen; im Kern die Besteuerung je Jahr, Vorgaben je Besteuerungsart und die Grundlage aus den fälligen Konten oder aus den Zahlungen; der Abgleich der nicht fälligen Konten mit den offenen Posten; die Umbuchung zuerst von Hand mit Prüfung durch Steuerbote, eine automatische Umbuchung erst nach Erprobung des Hooks; zuletzt der Wechsel zwischen Soll und Ist.
-3. **Unabhängig davon bis Ende 2027** die Vorsteuer aus Rechnungen Ist-versteuernder Lieferanten: Für ihre Rechnungen ab 2028 hängt Kz 66 an der Zahlung [I7]. Das betrifft jedes Unternehmen und gehört in die Vorbereitung des Jahreswechsels 2028.
+| Was | SKR03 | SKR04 | bei Ist |
+|---|---|---|---|
+| Grundlage von Kz 81 | 1776 | 3806 | Saldo im Haben im Zeitraum geteilt durch 19 % („Grundlage aus der Steuer“, `base_from_tax`) |
+| Grundlage von Kz 86 | 1771 | 3801 | Saldo im Haben im Zeitraum geteilt durch 7 % |
+| Erlöskonten von Kz 81 und 86 | etwa 8400, 8300 | etwa 4400, 4300 | in keiner Kennzahl, nur in der Verprobung je Rechnung |
+| Steuer der offenen Rechnungen | 1766, 1761 | 3816, 3811 | ohne Kennzahl und ohne Sperre, Gegenstand der Verprobungen „Umsatzsteuer nicht fällig 19 %“ und „7 %“ |
+| Nicht fällige Konten ohne Paar | 1760, 1762, 1764 | 3810, 3812, 3814 | beobachtet, jede Buchung ist Fall 4 |
+| Verrechnungskonto Ist-Versteuerung | 1390 | 1490 | beobachtet, jede Buchung ist Fall 8 |
+
+Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf auslöst (`IST_CASE_ACCOUNTS`): erhaltene Anzahlungen (Fall 1), Skonti und Erlösschmälerungen (Fall 9), Forderungsverluste (Fall 10) und unentgeltliche Wertabgaben (Fall 25). „Vorgaben laden“ und „Vorgaben aktualisieren“ nehmen die Vorgaben bei Ist, wenn die Einstellungen das Jahr des neuesten Vordrucks als Ist führen; die Kontenzuordnung zeigt dann im Feld „Besteuerung“, für welche Besteuerung ihre Zeilen gelten. Passt die Besteuerung der Kontenzuordnung nicht zu der des Jahres der Meldung, lehnt „Berechnen“ die Meldung ab und nennt beide, und eine früher berechnete Meldung wird weder abgegeben noch zur Datei für Mein ELSTER.
+
+**Berechnung.** Kz 81 ist der Saldo im Haben der fälligen Konten zu 19 % im Zeitraum geteilt durch 19 %, Kz 86 der der fälligen Konten zu 7 % geteilt durch 7 % (§ 13 Abs. 1 Nr. 1 Buchst. b, § 20 UStG [I1, I2]; Anleitung zu den Zeilen 13 bis 16 [I6]; [I9]): Steuer ÷ Satz, auf Cent kaufmännisch gerundet (`rounding.base_from_tax`), dann wie jede Bemessungsgrundlage auf volle Euro (siehe [Rundung](#rundung)). Die Umbuchung zählt im Zeitraum des Buchungsdatums des Zahlungsbelegs, gleich welches Leistungsdatum die Rechnung trägt und welcher Wert unter [Zuordnung zum Voranmeldungszeitraum](#die-einstellung-zuordnung-zum-voranmeldungszeitraum) steht. Für das Beispiel oben ist Kz 81 im November 0 und im Januar 1.000, bei einer Teilzahlung von 595 € am 8. Januar 500. Alle anderen Kennzahlen rechnet Steuerbote wie bei Soll: den innergemeinschaftlichen Erwerb, die Steuer nach § 13b UStG, die Vorsteuer und Kz 41, 44, 49, 42 und 21, deren Zeitpunkt nicht an der Zahlung hängt [I2, I3, I5]. Die Tabelle „Zahlungen“ der Meldung zeigt je Zahlung, bezahlter Rechnung und Satz die erwartete und die gebuchte Umbuchung, die Grundlage aus der Umbuchung und das vereinnahmte Entgelt. Steuerbote bucht dabei nichts: Die Umbuchung bucht die Buchhaltung im Zahlungsbeleg.
+
+**Prüfungen.** Bei Ist kommen zu den Prüfungen der Soll-Versteuerung diese hinzu, jede eine Abweichung, die die Meldung vor „Bereit“ anhält und den Beleg nennt:
+
+- **Verprobung je Rechnung.** Die Steuer einer Ausgangsrechnung auf dem nicht fälligen Konto gegen die Steuer auf ihre Erlöskonten zum Satz der Kennzahl (§ 12 Abs. 1 und 2 UStG, [I9]), mit der Toleranz je Beleg der Einstellungen wie bei Soll. Eine Rechnung, die die Steuer eines Inlandsumsatzes zu 19 oder 7 % gleich auf das fällige Konto bucht, weicht ab.
+- **Umbuchung je Zahlung** („Umbuchung 19 %“ und „Umbuchung 7 %“). Je Zahlung, bezahlter Rechnung und Satz muss die Umbuchung auf den Cent der erwarteten entsprechen: bei einer Zahlung, die die Rechnung nicht ausgleicht, dem Steueranteil des zugeordneten Betrags (Betrag × Satz / (100 + Satz), bei 595 € also 95,00 €), bei der Zahlung, die sie ausgleicht, dem Rest ihrer noch nicht fälligen Steuer, so dass die Umbuchungen einer Rechnung zusammen ihre Steuer ergeben [I9]. Verglichen wird ohne Toleranz und ohne Rundung, bis eine Rundung mit Quelle feststeht.
+- **Nicht fällige Konten gegen offene Posten** („Nicht fällige Umsatzsteuer 19 % gegen offene Posten“ und dasselbe für 7 %). Zum Ende des Zeitraums muss der Saldo jedes nicht fälligen Kontos der noch nicht fälligen Steuer der an diesem Tag offenen Ausgangsrechnungen entsprechen, ebenfalls ohne Toleranz; auch eine ausgeglichene Rechnung mit einem Rest auf dem nicht fälligen Konto weicht ab.
+- **Steuervorlagen.** Eine Vorlage für Verkaufssteuern und -abgaben, die auf das fällige Konto von Kz 81 oder 86 bucht, gibt die Warnung `STEUERVORLAGE-FAELLIGES-KONTO` mit Vorlage, fälligem und nicht fälligem Konto, siehe [Prüfung der Steuervorlagen](#prüfung-der-steuervorlagen).
+- **Abgleich mit den Registern.** Für Kz 81 und 86 vergleicht er die Erlöskonten und die nicht fälligen Konten mit dem Sales Register; Kz 81 und 86 selbst stehen ohne Vergleich, weil sie aus den Umbuchungen des Zeitraums kommen, siehe [Abgleich mit den Registern](#abgleich-mit-den-registern).
+
+**Fälle, die anhalten.** Manche Fälle brauchen eine Behandlung, die keine der gelesenen Quellen festlegt. Bis eine Steuerberatung sie mit Quelle nennt, rechnet Steuerbote sie nicht still, sondern hält die Meldung mit dem Fehler `IST-FALL-OFFEN` an, der Fall, Nummer, Beleg und Partei nennt. Die Liste in [`receipts.py`](../steuerbote/ustva/receipts.py) ist abschließend:
+
+| Nr. | Fall |
+|---|---|
+| 1 | Anzahlung vor der Rechnung: Zahlungsbeleg eines Kunden ohne zugeordnete Rechnung oder mit nicht zugeordnetem Betrag, oder eine Buchung auf einem Konto erhaltener Anzahlungen |
+| 2 | Ausgangsrechnung oder Zahlung in fremder Währung |
+| 3 | Umsatz zu einem anderen Steuersatz als 19 und 7 % (Kz 35, 36) |
+| 4 | Buchung auf 1760, 1762 oder 1764 (SKR04 3810, 3812, 3814) oder auf einem Konto der im Inland steuerpflichtigen EU-Lieferungen |
+| 5 | Umsatz in Kz 87, 76, 77, 43, 48, 60 oder 45 |
+| 6 | Zahlung auf eine Rechnung aus einem Jahr mit Soll |
+| 7 | Zahlung auf eine Rechnung vor „Bücher in ERPNext ab“ oder auf eine Eröffnungsrechnung |
+| 8 | Buchung auf 1390 (SKR04 1490) |
+| 9 | Skonto oder Erlösschmälerung: Abzug im Zahlungsbeleg oder Buchung auf einem solchen Konto |
+| 10 | Forderungsverlust |
+| 11 | Überzahlung einer Rechnung |
+| 12 | Gutschrift auf eine schon bezahlte Rechnung oder Erstattung an einen Kunden |
+| 13 | Teilzahlung auf eine Rechnung mit mehr als einem Steuersatz |
+| 14 | Teilzahlung, deren Steueranteil nicht auf den Cent aufgeht und die die Rechnung nicht ausgleicht |
+| 15 | Storno eines Zahlungsbelegs an einem Tag außerhalb des Zeitraums der Zahlung oder nach dessen Abgabe |
+| 16 | Zahlung an einen Kunden ohne Gutschrift, etwa eine zurückgegebene Lastschrift |
+| 17 | Zahlung in der Rechnung selbst (`is_pos`) |
+| 18 | Ausbuchung in der Rechnung (`write_off_amount`) |
+| 19 | aufgehobene Zuordnung (Unreconcile Payment) |
+| 20 | Zahlung als Journalbuchung auf eine Ausgangsrechnung |
+| 21 | Zeile einer Umbuchung, die nicht genau eine der Rechnungen des Zahlungsbelegs als eigenes Wort nennt |
+| 22 | Zeile der Steuertabelle eines Zahlungsbelegs außerhalb der Form der Umbuchung, oder „Deduct“ und „Add“ einer Rechnung und eines Satzes mit verschiedenen Beträgen |
+| 23 | Ausgangsrechnung mit Rundungsausgleich |
+| 24 | Ausgangsrechnung ohne Steuerzeilen auf einem Erlöskonto von Kz 81 oder 86 |
+| 25 | Buchung auf einem Konto der unentgeltlichen Wertabgaben oder der Sachbezüge (§ 3 Abs. 1b und 9a UStG) |
+
+**Was gleich bleibt.** Korrekturen, Zeilen von Hand, der Vorperiodenvergleich, die Folgerichtigkeit der Kennzahlen, die beobachteten Konten und die Hinweise, die nicht an der Zahlung hängen, arbeiten bei Ist wie bei Soll. Der Vordruck USt 1 A hat keine Angabe zur Art der Besteuerung; Datei für Mein ELSTER, Übermittlung über ERiC, Berichtigung (Kz 10) und Druckformat bleiben, wie sie sind. Die Zusammenfassende Meldung und die USt-IdNr.-Prüfung folgen § 18a Abs. 8 und § 18b UStG [I3], Dauerfristverlängerung, Sondervorauszahlung und Fristen § 18 UStG und §§ 46 bis 48 UStDV, die nicht nach der Art der Besteuerung unterscheiden. Die Umsatzsteuererklärung eines Jahres mit Ist gibt Kz 133 mit 2 an, siehe [Umsatzsteuererklärung](umsatzsteuererklaerung.md). Der Bericht „UStVA Kennzahlen“ zeigt hinter Kz 81 und 86 je Zahlungsbeleg und bezahlter Rechnung den Betrag, den er beiträgt.
 
 ### Offen zur Ist-Versteuerung
 
-- Ob das Finanzamt Kz 81 und 86 aus der gerundeten Steuer der Zahlungen gelten lässt oder die vereinnahmten Entgelte auf den Cent verlangt, sagt keine der Quellen; das klärt die Steuerberatung.
-- Steuerfreie inländische Umsätze (etwa Kz 43 und 48) meldet DATEV bei Ist-Versteuerung erst mit der Zahlung [I9]; eine Vorschrift oder Verwaltungsanweisung dazu steht in den gelesenen Quellen nicht.
+Jeder dieser Punkte steht als Frage in der [Prüfliste für die Steuerberatung](pruefliste-steuerberatung.md); bis zur Antwort gilt, was hier steht.
+
+- **Grundlage aus der gerundeten Steuer.** Ob das Finanzamt Kz 81 und 86 aus der auf Cent gerundeten Steuer der Umbuchungen gelten lässt oder die vereinnahmten Entgelte auf den Cent verlangt, sagt keine der Quellen. Steuerbote rechnet die Grundlage aus der Steuer und zeigt das vereinnahmte Entgelt je Zahlung daneben.
+- **Rundung des Steueranteils.** Wie ein Steueranteil einer Teilzahlung zu runden ist, der nicht auf den Cent aufgeht, sagt keine der Quellen; die Zahlung ist Fall 14, und die Umbuchung wird ohne Toleranz verglichen.
+- **Tag der Vereinnahmung.** Steuerbote nimmt das Buchungsdatum des Zahlungsbelegs. Ob es den Tag der Gutschrift trifft (UStAE 13.6 Abs. 1 Satz 3 [I5]), wenn Buchungstag und Wertstellung auseinanderfallen oder eine Zahlung erst später über den Zahlungsabgleich zugeordnet wird, klärt die Steuerberatung.
+- **Unentgeltliche Wertabgaben.** Ob ihre Steuer bei Ist auf das nicht fällige oder gleich auf das fällige Konto gebucht wird, nennt keine der gelesenen Quellen; jede Buchung auf ihren Konten ist Fall 25.
+- **Die Fälle 1 bis 25.** Ihre Behandlung legt die Steuerberatung fest, darunter der Rundungsausgleich einer Rechnung (Fall 23), der Storno einer Zahlung in einem anderen Zeitraum (Fall 15) und der Zeitpunkt von Kz 44 und 49, die Steuerbote wie bei Soll zuordnet.
+- **Steuerfreie inländische Umsätze** (etwa Kz 43 und 48) meldet DATEV bei Ist-Versteuerung erst mit der Zahlung [I9]; eine Vorschrift oder Verwaltungsanweisung dazu steht in den gelesenen Quellen nicht. Steuerbote hält sie als Fall 5 an.
+- **Wechsel zwischen Soll und Ist.** Rechnungen, die vor dem Wechsel nach Soll gemeldet sind, dürfen bei Zahlung nicht noch einmal eingehen, und umgekehrt [I1, I5]; Steuerbote hält eine Zahlung auf eine Rechnung eines Soll-Jahres als Fall 6 an und jede Buchung auf dem Verrechnungskonto als Fall 8.
 - Für 1762 und 1764 (SKR04 3812 und 3814) nennen die gelesenen DATEV-Dokumente kein Gegenkonto der Umbuchung.
-- Die Umbuchung über zwei Zeilen „Advance Taxes and Charges“ und über `add_regional_gl_entries` ist nur aus dem Quelltext gelesen, nicht an einer Site erprobt.
+- Die Umbuchung über `add_regional_gl_entries` ist nur aus dem Quelltext gelesen; Steuerbote nutzt sie nicht.
 - Gesetze, die nach Mitte Oktober 2026 verkündet wurden, sind nicht darauf geprüft, ob sie die Änderungen des Jahressteuergesetzes 2024 zum 1. Januar 2028 verschieben oder ändern.
 
 ### Quellen zur Ist-Versteuerung
