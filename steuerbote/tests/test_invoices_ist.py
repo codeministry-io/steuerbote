@@ -104,6 +104,14 @@ class LoadReceiptsTest(IntegrationTestCase):
 		invoice("RE-IST-6", "2026-12-15", ("8400", "100.00", "1766", "19.00"))
 		payment("ZE-IST-6", "2027-02-25", [("RE-IST-6", "119.00")], [("RE-IST-6", "1766", "1776", "19.00")])
 
+		invoice("RE-IST-7", "2027-01-25", ("8400", "1000.00", "1766", "190.00"))
+		payment(
+			"ZE-IST-7",
+			"2027-02-26",
+			[("RE-IST-7", "595.00"), ("RE-IST-7", "595.00")],
+			[("RE-IST-7", "1766", "1776", "190.00")],
+		)
+
 	def test_a_full_payment_is_received_on_its_invoice_with_its_move(self):
 		found = receipts_of(FEBRUARY)
 		self.assertEqual(
@@ -173,6 +181,26 @@ class LoadReceiptsTest(IntegrationTestCase):
 				("1776", "Add", d("95.00")),
 				("1761", "Deduct", d("14.00")),
 				("1771", "Add", d("14.00")),
+			],
+		)
+
+	def test_a_payment_with_a_row_per_payment_term_of_one_invoice_is_one_receipt(self):
+		"""ERPNext 16 gives a Payment Entry a row of its references per payment term of an invoice whose Payment Terms
+		Template allocates by payment terms: the payment receives their sum on the invoice once and settles it."""
+		self.assertEqual(
+			paid_by(receipts_of(FEBRUARY), "ZE-IST-7"),
+			[
+				Receipt(
+					payment="Payment Entry:ZE-IST-7",
+					posting_date=date(2027, 2, 26),
+					invoice="RE-IST-7",
+					allocated=d("1190.00"),
+					invoice_tax={"1766": d("190.00")},
+					transferred_before={},
+					settles=True,
+					party=CUSTOMER,
+					outstanding=d("1190.00"),
+				)
 			],
 		)
 
