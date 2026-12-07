@@ -261,6 +261,36 @@ class WithoutExpectationTest(TestCase):
 		self.assertTrue(all(check.passed for check in checks))
 		self.assertEqual([transfer.expected for transfer in rows[0].transfers], [None, None])
 
+	def test_a_part_payment_of_an_invoice_with_a_part_without_tax_not_yet_due_has_no_expected_move(self):
+		"""RE-1: 1,000.00 at 19 % on 8400 with 190.00 on 1766, and 500.00 tax-free on 8120. The 1,190.00 received do not
+		say how much of them is the Entgelt at 19 %."""
+		part = replace(
+			receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}, settles=False),
+			invoice_accounts=("1766", "8120", "8400"),
+		)
+		for moved in ("190.00", "133.79"):
+			with self.subTest(moved=moved):
+				checks, rows = check_receipts(Receipts((part,), pair("PE-1", "RE-1", moved)), CASES)
+				self.assertTrue(all(check.passed for check in checks))
+				self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", None, d(moved)),))
+
+	def test_a_part_payment_of_an_invoice_whose_accounts_all_take_its_rate_keeps_its_share(self):
+		part = replace(
+			receipt("PE-1", "RE-1", "595.00", {"1766": "190.00"}, settles=False),
+			invoice_accounts=("1766", "8400"),
+		)
+		checks, rows = checked((part,), pair("PE-1", "RE-1", "95.00"))
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("95.00"), d("95.00")),))
+
+	def test_a_settling_payment_of_an_invoice_with_a_part_without_tax_not_yet_due_moves_the_rest(self):
+		paid = replace(
+			receipt("PE-1", "RE-1", "1690.00", {"1766": "190.00"}), invoice_accounts=("1766", "8120", "8400")
+		)
+		checks, rows = check_receipts(Receipts((paid,), pair("PE-1", "RE-1", "190.00")), CASES)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("190.00"), d("190.00")),))
+
 	def test_a_settling_payment_of_an_invoice_with_two_rates_moves_the_rest_of_each(self):
 		receipts = (receipt("PE-1", "RE-1", "702.00", {"1766": "95.00", "1761": "7.00"}),)
 		transfers = (*pair("PE-1", "RE-1", "95.00"), *pair("PE-1", "RE-1", "7.00", "1761", "1771"))
@@ -331,13 +361,15 @@ class CalculateWithReceiptsTest(TestCase):
 			[
 				"Umsatzsteuer 19 %",
 				"Umsatzsteuer 7 %",
+				"Fällige Umsatzsteuer 19 %",
+				"Fällige Umsatzsteuer 7 %",
 				"Umbuchung 19 %",
 				"Umbuchung 7 %",
 				"Nicht fällige Umsatzsteuer 19 % gegen offene Posten",
 				"Nicht fällige Umsatzsteuer 7 % gegen offene Posten",
 			],
 		)
-		self.assertTrue(result.checks[2].passed)
+		self.assertTrue(result.checks[4].passed)
 		self.assertEqual(
 			[(row.payment, row.invoice, row.difference) for row in result.receipts],
 			[("Payment Entry:PE-1", "RE-1", d("0.00"))],
@@ -741,6 +773,64 @@ class SpikeCaseTest(TestCase):
 			allocated=d("500.00"), invoice_tax={"1766": d("95.00"), "1761": d("7.00")}, settles=False
 		)
 		self.assertEqual(spike_cases((part,)), [(13, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)])
+
+	def test_13_a_part_payment_of_an_invoice_with_a_part_without_tax_not_yet_due(self):
+		"""RE-1: 1,000.00 at 19 % on 8400 with 190.00 on 1766, and 500.00 tax-free on 8120 (Kz 43), 1,690.00; a part
+		payment of 1,190.00 in a later month. A move of the whole tax of the invoice passes the check of the moves, so
+		only the case keeps the return from Bereit."""
+		part = case_receipt(
+			allocated=d("1190.00"),
+			settles=False,
+			outstanding=d("1690.00"),
+			invoice_accounts=("1766", "8120", "8400"),
+		)
+		self.assertEqual(
+			spike_cases((part,), pair("PE-1", "RE-1", "190.00")),
+			[(13, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)],
+		)
+		lines = [
+			LedgerLine("1200", d("1190.00"), d("0"), "Payment Entry:PE-1"),
+			LedgerLine("1400", d("0"), d("1190.00"), "Payment Entry:PE-1"),
+			LedgerLine("1766", d("190.00"), d("0"), "Payment Entry:PE-1"),
+			LedgerLine("1776", d("0"), d("190.00"), "Payment Entry:PE-1"),
+		]
+		result = calculate(lines, CASES, receipts=Receipts((part,), pair("PE-1", "RE-1", "190.00")))
+		self.assertTrue(all(check.passed for check in result.checks))
+		self.assertFalse(result.ready)
+
+	def test_13_a_part_payment_with_any_account_beside_the_rate_of_its_invoice(self):
+		"""Any account the invoice credits beside the base accounts of the Verprobung of its one account not yet due is
+		such a part, of whichever Kennzahl or none (here 8125 and the unmapped 8999); an invoice whose accounts all take
+		that rate is none, and so is one whose accounts the caller does not give."""
+		for accounts, found in (
+			(("1766", "8125", "8400"), True),
+			(("1766", "8400", "8999"), True),
+			(("1766", "8400"), False),
+			((), False),
+		):
+			with self.subTest(accounts=accounts):
+				part = case_receipt(allocated=d("595.00"), settles=False, invoice_accounts=accounts)
+				cases = spike_cases((part,), pair("PE-1", "RE-1", "95.00"))
+				self.assertEqual(
+					cases, [(13, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)] if found else []
+				)
+
+	def test_13_asks_for_the_accounts_only_of_an_invoice_with_its_tax_on_one_account_of_a_pair(self):
+		"""An invoice without tax not yet due, or with it on 1760, which no move pairs with a due account (case 4 of its
+		postings), has no rate whose share a part payment would take."""
+		for tax in ({}, {"1760": d("95.00")}):
+			with self.subTest(tax=tax):
+				part = case_receipt(
+					allocated=d("595.00"),
+					settles=False,
+					invoice_tax=tax,
+					invoice_accounts=(*tax, "8120", "8400"),
+				)
+				self.assertEqual(spike_cases((part,)), [])
+
+	def test_13_a_settling_payment_of_an_invoice_with_a_part_without_tax_not_yet_due_is_no_case(self):
+		paid = case_receipt(allocated=d("1690.00"), invoice_accounts=("1766", "8120", "8400"))
+		self.assertEqual(spike_cases((paid,), pair("PE-1", "RE-1", "190.00")), [])
 
 	def test_14_a_part_payment_whose_share_has_no_whole_cents(self):
 		part = case_receipt(allocated=d("100.00"), settles=False)

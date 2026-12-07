@@ -1583,7 +1583,8 @@ class SpikeCaseHintsTest(TestCase):
 		cases = {
 			ist_case(13, "Payment Entry:PE-1", facts=("RE-1",)): (
 				"Fall 13, Teilzahlung über mehrere Steuersätze: Die Zahlung gleicht Rechnung RE-1 nicht aus, und die "
-				"Rechnung hat mehr als einen Steuersatz."
+				"Rechnung hat mehr als einen Steuersatz oder neben ihrem Steuersatz einen Teil ohne nicht fällige "
+				"Steuer, etwa einen steuerfreien."
 			),
 			ist_case(14, "Payment Entry:PE-1", facts=("RE-1",)): (
 				"Fall 14, Teilzahlung ohne genauen Steueranteil: Der Steueranteil der Zahlung auf Rechnung RE-1 geht "

@@ -1756,6 +1756,123 @@ class IstInvoiceCheckTest(TestCase):
 		)
 
 
+class IstDueAccountCheckTest(TestCase):
+	"""Bei Ist the due accounts carry the tax the payments received move there (DATEV Dok.-Nr. 1080673), and Kz 81 and 86
+	take their base from them. Every other voucher on a due account is checked as under Soll, where the Verprobung of the
+	output tax checks the due account: against the tax of its accounts of the Kennzahl that no Verprobung of the invoices
+	takes, such as an unentgeltliche Wertabgabe (§ 3 Absatz 1b and 9a UStG), with the tolerance per voucher."""
+
+	def check(self, lines: list[LedgerLine], label: str = "Fällige Umsatzsteuer 19 %", mapping=None):
+		result = calculate_ist(lines, mapping or ist_mapping(), tolerance=d("0.01"))
+		return next(check for check in result.checks if check.label == label), result
+
+	def test_a_journal_entry_that_books_only_on_the_due_account_is_a_deviation_naming_it(self):
+		lines = [
+			line("1200", "19.00", voucher="Journal Entry:JV-1"),
+			line("1776", credit="19.00", voucher="Journal Entry:JV-1"),
+		]
+		check, result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("Journal Entry:JV-1", d("0.00"), d("19.00"))],
+		)
+		self.assertEqual((check.base_accounts, check.tax_accounts), (("8910",), ("1776",)))
+		self.assertFalse(result.ready)
+
+	def test_a_journal_entry_that_clears_the_due_account_is_a_deviation_naming_it(self):
+		"""Clearing the due account against the tax office is left out of the ledger by the caller (ledger.py); one that
+		stays in would lower Kz 81 by its amount divided by the rate."""
+		lines = [
+			line("1776", "19.00", voucher="Journal Entry:JV-2"),
+			line("1780", credit="19.00", voucher="Journal Entry:JV-2"),
+		]
+		check, result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.booked_tax) for dev in check.deviations], [("Journal Entry:JV-2", d("-19.00"))]
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_payment_entry_that_moves_the_tax_is_not_a_voucher_of_it(self):
+		check, result = self.check(payment("Payment Entry:PE-1", "1190.00", "190.00"))
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax, check.postings), (d("0.00"), d("0.00"), 0))
+		self.assertTrue(result.ready)
+		self.assertEqual(result.reported("81"), d("1000"))
+
+	def test_a_wertabgabe_whose_tax_stands_on_the_due_account_passes_as_under_soll(self):
+		lines = [
+			line("1880", "119.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="19.00", voucher="WA-1"),
+		]
+		check, _result = self.check(lines)
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("19.00"), d("19.00")))
+
+	def test_a_wertabgabe_with_a_wrong_tax_is_a_deviation_beyond_the_tolerance(self):
+		lines = [
+			line("1880", "118.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="18.00", voucher="WA-1"),
+		]
+		check, _result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("WA-1", d("19.00"), d("18.00"))],
+		)
+
+	def test_an_invoice_that_books_its_tax_on_the_due_account_is_a_deviation_of_it_too(self):
+		check, _result = self.check(invoice("SINV-1", "1000.00", "190.00", not_due="1776"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("0.00"), d("190.00"))],
+		)
+
+	def test_the_due_account_at_7_percent_has_its_own_check(self):
+		lines = [
+			line("1200", "7.00", voucher="Journal Entry:JV-3"),
+			line("1771", credit="7.00", voucher="Journal Entry:JV-3"),
+		]
+		check, result = self.check(lines, "Fällige Umsatzsteuer 7 %")
+		self.assertEqual((check.base_accounts, check.tax_accounts), ((), ("1771",)))
+		self.assertEqual([dev.voucher for dev in check.deviations], ["Journal Entry:JV-3"])
+		self.assertFalse(result.ready)
+
+	def test_the_checks_follow_the_verprobungen_of_the_mapping(self):
+		result = calculate_ist([], ist_mapping())
+		self.assertEqual(
+			[check.label for check in result.checks][:4],
+			[
+				"Umsatzsteuer 19 %",
+				"Umsatzsteuer 7 %",
+				"Fällige Umsatzsteuer 19 %",
+				"Fällige Umsatzsteuer 7 %",
+			],
+		)
+
+	def test_the_defaults_hold_a_journal_entry_on_the_due_account(self):
+		"""The defaults bei Ist of SKR03 and SKR04 (defaults.py): the due accounts 1776 and 3806, and an unentgeltliche
+		Wertabgabe at 19 % among the base accounts of their check."""
+		from steuerbote.ustva.defaults import IST_SKR03, IST_SKR04
+
+		for mapping, due, withdrawal in ((IST_SKR03, "1776", "8910"), (IST_SKR04, "3806", "4620")):
+			with self.subTest(chart=mapping.chart):
+				lines = [
+					line("1200", "19.00", voucher="Journal Entry:JV-1"),
+					line(due, credit="19.00", voucher="Journal Entry:JV-1"),
+				]
+				check, result = self.check(lines, mapping=mapping)
+				self.assertEqual([dev.voucher for dev in check.deviations], ["Journal Entry:JV-1"])
+				self.assertEqual(check.tax_accounts, (due,))
+				self.assertIn(withdrawal, check.base_accounts)
+				self.assertFalse(result.ready)
+
+	def test_under_soll_there_is_no_such_check(self):
+		labels = [check.label for check in calculate([], SKR03).checks]
+		self.assertNotIn("Fällige Umsatzsteuer 19 %", labels)
+		self.assertEqual(labels, [check.label for check in SKR03.checks])
+
+
 class IstPaymentIsNoAdvanceTest(TestCase):
 	"""Bei Ist a Payment Entry that moves the tax of the invoices it pays is the receipt of their consideration (§ 13
 	Absatz 1 Nummer 1 Buchstabe b UStG; DATEV Dok.-Nr. 1080673): no advance whose base the lines of the voucher would

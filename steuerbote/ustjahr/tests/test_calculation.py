@@ -887,6 +887,21 @@ class IstTest(TestCase):
 		self.assertEqual(result.unmapped, ())
 		self.assertFalse(result.ready)
 
+	def test_a_journal_entry_on_the_due_account_holds_the_year(self):
+		"""A voucher other than the move of a payment that books on the due account feeds Kz 81 with its tax divided by
+		the rate; it is a deviation of the check of the due account and holds the annual return as under Soll."""
+		journal = (
+			line("1200", debit="19.00", voucher="Journal Entry:JV-1"),
+			line("1776", credit="19.00", voucher="Journal Entry:JV-1"),
+		)
+		result = calculate((*self.LINES, *journal), IST_SPLIT, receipts=self.RECEIPTS)
+		failed = [check for check in result.checks if not check.passed]
+		self.assertEqual(
+			[(check.label, [dev.voucher for dev in check.deviations]) for check in failed],
+			[("Fällige Umsatzsteuer 19 %", ["Journal Entry:JV-1"])],
+		)
+		self.assertFalse(result.ready)
+
 	def test_bei_ist_the_payments_received_are_needed(self):
 		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
 			calculate(self.LINES, IST_SPLIT)

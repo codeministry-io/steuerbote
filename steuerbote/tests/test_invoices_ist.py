@@ -17,6 +17,7 @@ from steuerbote.invoices import RECEIPT_FIELDS, load_receipts, not_due_balances,
 from steuerbote.tests.helpers import (
 	cancel_ist_payment,
 	insert_record,
+	make_account,
 	make_customer,
 	make_ist_company,
 	post_customer_journal_entry,
@@ -66,6 +67,9 @@ class LoadReceiptsTest(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		accounts = make_ist_company(COMPANY, ABBR)
+		accounts["8120"] = frappe.db.get_value(
+			"Account", {"company": COMPANY, "account_number": "8120"}
+		) or make_account(COMPANY, "8120", "Steuerfreie Umsätze § 4 Nr. 1a UStG", "Income")
 		if not frappe.db.exists("Customer", CUSTOMER):
 			make_customer(CUSTOMER, "Germany")
 
@@ -112,6 +116,14 @@ class LoadReceiptsTest(IntegrationTestCase):
 			[("RE-IST-7", "1766", "1776", "190.00")],
 		)
 
+		invoice(
+			"RE-IST-8",
+			"2027-01-27",
+			("8400", "1000.00", "1766", "190.00"),
+			("8120", "500.00", "1766", "0.00"),
+		)
+		payment("ZE-IST-8", "2027-02-27", [("RE-IST-8", "1190.00")], [("RE-IST-8", "1766", "1776", "190.00")])
+
 	def test_a_full_payment_is_received_on_its_invoice_with_its_move(self):
 		found = receipts_of(FEBRUARY)
 		self.assertEqual(
@@ -127,6 +139,7 @@ class LoadReceiptsTest(IntegrationTestCase):
 					settles=True,
 					party=CUSTOMER,
 					outstanding=d("1190.00"),
+					invoice_accounts=("1766", "8400"),
 				)
 			],
 		)
@@ -200,8 +213,26 @@ class LoadReceiptsTest(IntegrationTestCase):
 					settles=True,
 					party=CUSTOMER,
 					outstanding=d("1190.00"),
+					invoice_accounts=("1766", "8400"),
 				)
 			],
+		)
+
+	def test_a_part_payment_of_an_invoice_with_a_part_without_tax_not_yet_due_names_its_accounts(self):
+		"""RE-IST-8: 1,000.00 at 19 % on 8400 with 190.00 on 1766, and 500.00 tax-free on 8120. The reader gives the
+		accounts the invoice credits in the ledger, so that the part payment of 1,190.00 is case 13: the amount received
+		does not say how much of it is the Entgelt at 19 %."""
+		from steuerbote.ustva.defaults import IST_SKR03
+		from steuerbote.ustva.receipts import Case, Receipts, find_cases
+
+		(receipt,) = paid_by(receipts_of(FEBRUARY), "ZE-IST-8")
+		self.assertEqual(receipt.invoice_accounts, ("1766", "8120", "8400"))
+		self.assertEqual(
+			(receipt.allocated, receipt.outstanding, receipt.settles), (d("1190.00"), d("1690.00"), False)
+		)
+		self.assertEqual(
+			[(case.case, case.voucher) for case in find_cases(Receipts((receipt,)), IST_SKR03, {})],
+			[(Case.PART_PAYMENT_OF_RATES, "Payment Entry:ZE-IST-8")],
 		)
 
 	def test_a_credit_note_before_the_payment_lowers_the_tax_of_the_invoice(self):
