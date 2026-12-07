@@ -12,7 +12,7 @@ Each run checks that it is what it says, so that a run that stays at Soll cannot
 every amount are invented."""
 
 from contextlib import ExitStack
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -25,6 +25,7 @@ from steuerbote.steuerbote.report.offene_fristen.offene_fristen import execute
 from steuerbote.tests import helpers
 from steuerbote.tests.annual_deadlines import make_annual_company
 from steuerbote.ustva import LATEST_YEAR, Taxation
+from steuerbote.ustva.period import next_working_day
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "VAT Return"]
 
@@ -33,7 +34,7 @@ ABBR = "STFZ"
 EU_CUSTOMER = "Steuerbote Fristen-Zwilling EU-Kunde"
 YEAR = LATEST_YEAR
 PRIOR_YEAR = LATEST_YEAR - 1
-# Wednesday, 20 January of the year: within the horizon lie the Sondervorauszahlung, the Voranmeldungen from January,
+# 20 January of the year: within the horizon lie the Sondervorauszahlung, the Voranmeldungen from January,
 # the Zusammenfassende Meldung for January and the Erklärungen of the previous year.
 TODAY = f"{YEAR}-01-20 06:00:00"
 HORIZON = 200
@@ -74,8 +75,10 @@ FORM_FIELDS = (
 
 def holiday_and_moved_due(year: int) -> tuple[date, date]:
 	"""A holiday of the company on the day the Sondervorauszahlung of ``year`` falls due, and the day it moves the
-	Sondervorauszahlung to."""
-	return date(year, 2, 10), date(year, 2, 11)
+	Sondervorauszahlung to. It falls due on 10 February (§ 48 Absatz 2 UStDV) or, when that is a Saturday or a
+	Sunday, on the next working day (§ 108 Absatz 3 AO); a holiday on that day moves it to the working day after."""
+	due = next_working_day(date(year, 2, 10))
+	return due, next_working_day(due + timedelta(days=1))
 
 
 HOLIDAY, MOVED_DUE = holiday_and_moved_due(YEAR)
