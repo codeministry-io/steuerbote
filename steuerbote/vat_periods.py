@@ -7,9 +7,9 @@ records that file its returns (transmission.filings: a Senden that ELSTER accept
 or the note of a filing outside Steuerbote), the first and the latest of them by the time they were recorded.
 
 VatLedger reads the bookings of a time once (ledger.load_bookings) and gives the ledger lines of each period in
-it, the late bookings and, for a filed period, which Kennzahlen the ledger gives other amounts today than the
-return filed for it. The Voranmeldung, its report UStVA Kennzahlen and the Umsatzsteuererklärung read their lines
-here, so a year is the sum of its periods under the same rule.
+it, the late bookings, the vouchers a period reports (reported_between) and, for a filed period, which Kennzahlen the
+ledger gives other amounts today than the return filed for it. The Voranmeldung, its report UStVA Kennzahlen and the
+Umsatzsteuererklärung read their lines here, so a year is the sum of its periods under the same rule.
 
 A company whose books in ERPNext start in the middle of its life (books_start of the settings, steuerbote/setup/start.py)
 filed the periods before the start outside Steuerbote, from other books, and records them as VAT Return Prior Filings.
@@ -19,6 +19,7 @@ period was filed, or goes to the period open when it was booked; it never lands 
 """
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -51,6 +52,31 @@ SETTINGS = "VAT Return Settings"
 MAPPING = "VAT Return Mapping"
 MAPPING_RULE = "VAT Return Mapping Rule"
 FILED = "Abgegeben"
+
+
+@dataclass(frozen=True, slots=True)
+class Reported:
+	"""The vouchers a time reports, by voucher key such as „Payment Entry:ZE-1“, as VatLedger.reported_between gives
+	them: ``vouchers`` with a booking that is no cancellation placed in the time, ``held`` every voucher of the ledger.
+	The reader of the payments received bei Ist-Versteuerung takes the vouchers of a period by them
+	(invoices.load_receipts), so that it checks exactly the payments whose move the ledger lines of the period hold."""
+
+	start: date
+	end: date
+	vouchers: frozenset[str]
+	held: frozenset[str]
+
+	def reads(self, voucher: str, posting_date: date) -> bool:
+		"""Whether the time reports the voucher: as the ledger placed it, or by its posting date for a voucher the ledger
+		does not hold, which books on no account with a number."""
+		if voucher in self.held:
+			return voucher in self.vouchers
+		return self.start <= posting_date <= self.end
+
+	def names(self, doctype: str) -> list[str]:
+		"""The names of the vouchers of ``doctype`` the time reports."""
+		prefix = f"{doctype}:"
+		return sorted(voucher.removeprefix(prefix) for voucher in self.vouchers if voucher.startswith(prefix))
 
 
 def basis_of(settings: Document | None) -> PeriodBasis:
@@ -147,6 +173,17 @@ class VatLedger:
 		"""The ledger lines of a time without a voucher that its cancellation takes back in it (assignment.settled)."""
 		placed = (placement for placement in self.placements if start <= placement.date <= end)
 		return [placement.booking.line() for placement in settled(placed)]
+
+	def reported_between(self, start: date, end: date) -> Reported:
+		"""The vouchers the time from ``start`` to ``end`` reports by the placements made once: a voucher booked after the
+		filing of its period counts where Assignment placed it, in the period open then with „Belege für abgegebene
+		Zeiträume“ = Current Period, and a cancellation leaves the voucher where its own bookings are."""
+		vouchers = frozenset(
+			placement.booking.voucher
+			for placement in self.placements
+			if not placement.booking.cancellation and start <= placement.date <= end
+		)
+		return Reported(start, end, vouchers, frozenset(booking.voucher for booking in self.bookings))
 
 	def posting_dates(self, period: Period) -> dict[str, date]:
 		"""The first posting date of each voucher reported in ``period``, by voucher key."""

@@ -11,7 +11,9 @@ with two queries per kind of invoice, through Frappe's query builder with parame
 
 Bei Ist-Versteuerung load_receipts reads the payments received on Sales Invoices and the rows of their tables of taxes
 that move the tax to the due account, as the receipts of steuerbote.ustva.receipts, and open_sales_invoices with
-not_due_balances the open items at the end of the period; like everything here they only read.
+not_due_balances the open items at the end of the period; like everything here they only read. Unlike the invoice
+lines, the vouchers of a period bei Ist are those its ledger lines hold (vat_periods.Reported), so that every move the
+Kennzahlen take is checked in the period that reports it, a payment booked after the filing of its period included.
 """
 
 from collections.abc import Callable, Collection, Iterable
@@ -37,6 +39,7 @@ from steuerbote.ustva.receipts import (
 	TransferLine,
 )
 from steuerbote.ustva.rounding import CENT, ZERO
+from steuerbote.vat_periods import Reported
 from steuerbote.vatid.partners import party_label
 
 
@@ -373,6 +376,7 @@ RECEIPT_FIELDS = MappingProxyType(
 )
 _PAYMENT = "Payment Entry"
 _JOURNAL = "Journal Entry"
+_SALES_INVOICE = "Sales Invoice"
 _RECEIVED_BY = (_PAYMENT, _JOURNAL)
 
 type _Order = tuple[date, datetime, str]
@@ -386,6 +390,7 @@ def load_receipts(
 	taxation_for: Callable[[int], Taxation],
 	period_of: Callable[[date], tuple[Period, date | None]],
 	books_start: date | None = None,
+	reported: Reported | None = None,
 ) -> Receipts:
 	"""Bei Ist-Versteuerung: the payments of the company's customers from ``from_date`` to ``to_date``, both included,
 	as steuerbote.ustva.receipts reads them; it only reads.
@@ -406,10 +411,16 @@ def load_receipts(
 	them every row of the tables of taxes of the Payment Entries that stand, the credit notes of the period with the
 	amount received on their invoice before them, and the Sales Invoices of the period with the facts of their cases.
 	One voucher is earlier than another on an invoice by the posting date of its Payment Ledger Entry against the
-	invoice, then by the time that entry was made."""
+	invoice, then by the time that entry was made.
+
+	With ``reported``, the vouchers of the period of the Voranmeldung (VatLedger.reported_between): a voucher is in the
+	time when the ledger places one of its bookings there, so a payment booked after the filing of its period counts
+	where its move counts, in the period open then with „Belege für abgegebene Zeiträume“ = Current Period
+	(steuerbote.ustva.assignment), and is checked there; without it, by its posting date."""
 	currency = frappe.db.get_value("Company", company, "default_currency")
-	payments = _payments(company, from_date, to_date)
-	journals = _journal_receipts(company, from_date, to_date)
+	reported = reported or _by_posting_date(from_date, to_date)
+	payments = _payments(company, reported)
+	journals = _journal_receipts(company, reported)
 	references = _references(payments)
 	invoices = sorted({row.reference_name for row in (*references, *journals)})
 	paying = _payments_of(invoices)
@@ -513,8 +524,8 @@ def load_receipts(
 			)
 			for row in _tax_rows([payment.name for payment in payments if payment.cancelled_on is None])
 		],
-		credit_notes=_received_before_notes(company, from_date, to_date),
-		invoices=_invoices_of_period(company, from_date, to_date),
+		credit_notes=_received_before_notes(company, reported),
+		invoices=_invoices_of_period(company, reported),
 	)
 
 
@@ -574,14 +585,26 @@ def not_due_balances(company: str, day: date | str, not_due_accounts: Collection
 	}
 
 
-def _payments(company: str, from_date: date | str, to_date: date | str) -> list:
-	"""The Payment Entries of customers, received or paid to them: those that stand, posted in the time, and those
-	cancelled, posted or cancelled in the time, each with the day of its cancellation or None; a cancelled one without
-	reversing entries is taken as cancelled on the day it was last changed."""
+def _by_posting_date(from_date: date | str, to_date: date | str) -> Reported:
+	"""The vouchers of a time by their posting dates alone, for a reader without the ledger of the period."""
+	return Reported(getdate(from_date), getdate(to_date), frozenset(), frozenset())
+
+
+def _in_time(reported: Reported, doctype: str, rows: list) -> list:
+	"""The rows of vouchers of ``doctype`` that the time reports (Reported.reads)."""
+	return [row for row in rows if reported.reads(f"{doctype}:{row.name}", getdate(row.posting_date))]
+
+
+def _payments(company: str, reported: Reported) -> list:
+	"""The Payment Entries of customers, received or paid to them: those that stand, in the time (Reported.reads), and
+	those cancelled, in the time or cancelled in it, each with the day of its cancellation or None; a cancelled one
+	without reversing entries is taken as cancelled on the day it was last changed."""
 	cancelled = _cancelled_on(company)
-	in_time = {name for name, day in cancelled.items() if getdate(from_date) <= day <= getdate(to_date)}
+	in_time = {name for name, day in cancelled.items() if reported.start <= day <= reported.end}
 	payment = frappe.qb.DocType(_PAYMENT)
-	posted = payment.posting_date.between(from_date, to_date)
+	placed = payment.posting_date.between(reported.start, reported.end) | payment.name.isin(
+		reported.names(_PAYMENT) or [""]
+	)
 	rows = (
 		frappe.qb.from_(payment)
 		.select(
@@ -601,14 +624,20 @@ def _payments(company: str, from_date: date | str, to_date: date | str) -> list:
 		.where(payment.party_type == "Customer")
 		.where(payment.payment_type.isin(["Receive", "Pay"]))
 		.where(
-			((payment.docstatus == 1) & posted)
-			| ((payment.docstatus == 2) & (posted | payment.name.isin(sorted(in_time) or [""])))
+			((payment.docstatus == 1) & placed)
+			| ((payment.docstatus == 2) & (placed | payment.name.isin(sorted(in_time) or [""])))
 		)
 		.orderby(payment.posting_date)
 		.orderby(payment.creation)
 		.orderby(payment.name)
 		.run(as_dict=True)
 	)
+	rows = [
+		row
+		for row in rows
+		if (row.docstatus == 2 and row.name in in_time)
+		or reported.reads(f"{_PAYMENT}:{row.name}", getdate(row.posting_date))
+	]
 	for row in rows:
 		row.cancelled_on = (cancelled.get(row.name) or getdate(row.modified)) if row.docstatus == 2 else None
 	return rows
@@ -630,12 +659,13 @@ def _cancelled_on(company: str) -> dict[str, date]:
 	return {row.voucher_no: getdate(row.entered) for row in rows}
 
 
-def _journal_receipts(company: str, from_date: date | str, to_date: date | str) -> list:
-	"""The rows of submitted Journal Entries posted in the time that take an amount off a customer's Sales Invoice."""
+def _journal_receipts(company: str, reported: Reported) -> list:
+	"""The rows of submitted Journal Entries in the time (Reported.reads) that take an amount off a customer's Sales
+	Invoice."""
 	journal = frappe.qb.DocType(_JOURNAL)
 	row = frappe.qb.DocType("Journal Entry Account")
 	customer = frappe.qb.DocType("Customer")
-	return (
+	rows = (
 		frappe.qb.from_(row)
 		.inner_join(journal)
 		.on(journal.name == row.parent)
@@ -653,7 +683,10 @@ def _journal_receipts(company: str, from_date: date | str, to_date: date | str) 
 		.where(row.parenttype == _JOURNAL)
 		.where(journal.company == company)
 		.where(journal.docstatus == 1)
-		.where(journal.posting_date.between(from_date, to_date))
+		.where(
+			journal.posting_date.between(reported.start, reported.end)
+			| journal.name.isin(reported.names(_JOURNAL) or [""])
+		)
 		.where(row.reference_type == "Sales Invoice")
 		.where(row.party_type == "Customer")
 		.where(row.credit > 0)
@@ -662,6 +695,7 @@ def _journal_receipts(company: str, from_date: date | str, to_date: date | str) 
 		.orderby(row.idx)
 		.run(as_dict=True)
 	)
+	return _in_time(reported, _JOURNAL, rows)
 
 
 def _deductions(payments: list) -> dict[str, Decimal]:
@@ -708,9 +742,9 @@ def _unreconciled(company: str, payments: list) -> dict[str, tuple[str, ...]]:
 	return {payment: tuple(names) for payment, names in found.items()}
 
 
-def _invoices_of_period(company: str, from_date: date | str, to_date: date | str) -> list[SalesInvoice]:
-	"""The company's submitted Sales Invoices posted in the time with the facts of their cases: a payment in the
-	invoice, the write-off and rounding adjustment in company currency, whether it has tax rows, and the numbers of
+def _invoices_of_period(company: str, reported: Reported) -> list[SalesInvoice]:
+	"""The company's submitted Sales Invoices in the time (Reported.reads) with the facts of their cases: a payment in
+	the invoice, the write-off and rounding adjustment in company currency, whether it has tax rows, and the numbers of
 	the revenue accounts of its items."""
 	invoice = frappe.qb.DocType("Sales Invoice")
 	rows = (
@@ -722,14 +756,19 @@ def _invoices_of_period(company: str, from_date: date | str, to_date: date | str
 			invoice.is_pos,
 			invoice.base_write_off_amount,
 			invoice.base_rounding_adjustment,
+			invoice.posting_date,
 		)
 		.where(invoice.company == company)
 		.where(invoice.docstatus == 1)
-		.where(invoice.posting_date.between(from_date, to_date))
+		.where(
+			invoice.posting_date.between(reported.start, reported.end)
+			| invoice.name.isin(reported.names(_SALES_INVOICE) or [""])
+		)
 		.orderby(invoice.posting_date)
 		.orderby(invoice.name)
 		.run(as_dict=True)
 	)
+	rows = _in_time(reported, _SALES_INVOICE, rows)
 	names = [row.name for row in rows]
 	if not names:
 		return []
@@ -908,19 +947,24 @@ def _credit_notes_of(invoices: list[str]) -> dict[str, list]:
 	return found
 
 
-def _credit_notes_between(company: str, from_date: date | str, to_date: date | str) -> list:
+def _credit_notes_between(company: str, reported: Reported) -> list:
+	"""The credit notes in the time (Reported.reads)."""
 	query, invoice = _credit_notes_query()
-	return (
+	rows = (
 		query.where(invoice.company == company)
-		.where(invoice.posting_date.between(from_date, to_date))
+		.where(
+			invoice.posting_date.between(reported.start, reported.end)
+			| invoice.name.isin(reported.names(_SALES_INVOICE) or [""])
+		)
 		.run(as_dict=True)
 	)
+	return _in_time(reported, _SALES_INVOICE, rows)
 
 
-def _received_before_notes(company: str, from_date: date | str, to_date: date | str) -> list[CreditNote]:
+def _received_before_notes(company: str, reported: Reported) -> list[CreditNote]:
 	"""The credit notes of the period, each with the amount received on its invoice before it: what Payment Entries and
 	Journal Entries took off the invoice in the Payment Ledger Entry."""
-	notes = _credit_notes_between(company, from_date, to_date)
+	notes = _credit_notes_between(company, reported)
 	ledger = _PaymentLedger(sorted({note.return_against for note in notes}))
 	return [
 		CreditNote(

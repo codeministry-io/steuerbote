@@ -1069,8 +1069,11 @@ def payments_received(
 	which reads none.
 
 	The tax of an invoice stays on „Umsatzsteuer nicht fällig“ until its payment (DATEV Dok.-Nr. 1080673), so the
-	accounts not yet due are those whose tax the mapping moves to a due account (receipts.transfer_pairs). A
-	cancelled payment takes its period and the day that period was first filed from the ledger
+	accounts not yet due are those whose tax the mapping moves to a due account (receipts.transfer_pairs). The payments,
+	credit notes and invoices of the period are those whose bookings the ledger places in it (VatLedger
+	.reported_between), so that the Verprobung per payment and the cases check every move its Kennzahlen take, also of
+	a payment booked after the filing of its period that „Belege für abgegebene Zeiträume“ = Current Period moves into
+	it. A cancelled payment takes its period and the day that period was first filed from the ledger
 	(VatLedger.period_of)."""
 	return payments_received_between(settings, mapping, period.year, period.start, period.end, ledger)
 
@@ -1092,6 +1095,7 @@ def payments_received_between(
 		settings.taxation_for,
 		ledger.period_of,
 		prior_filings.books_start(company),
+		ledger.reported_between(start, end),
 	)
 	return replace(
 		read,
