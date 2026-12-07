@@ -380,7 +380,16 @@ RECEIPT_FIELDS = MappingProxyType(
 			"account",
 		),
 		"Account": ("account_type",),
-		"GL Entry": ("company", "voucher_type", "voucher_no", "remarks"),
+		"GL Entry": (
+			"company",
+			"voucher_type",
+			"voucher_no",
+			"remarks",
+			"account",
+			"credit",
+			"debit",
+			"is_cancelled",
+		),
 	}
 )
 _PAYMENT = "Payment Entry"
@@ -408,8 +417,9 @@ def load_receipts(
 	amount allocated, of a Payment Entry the sum of its rows on the invoice, which ERPNext 16 gives one per payment term
 	when the Payment Terms Template of the invoice allocates by payment terms, the tax of the invoice per account not yet due (the numbers ``not_due_accounts``) after its credit
 	notes up to the payment, the tax earlier Payment Entries moved from these accounts, the open amount of the invoice
-	before the payment (Payment Ledger Entry) and whether the payment settles it, and the taxation of the year of the
-	invoice by ``taxation_for``. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
+	before the payment (Payment Ledger Entry) and whether the payment settles it, the taxation of the year of the
+	invoice by ``taxation_for``, and the numbers of the accounts the invoice credits in the ledger, credit greater than
+	debit, so that a part payment of an invoice with a part beside its rate that has no tax not yet due is told. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 	1080673), so the ledger of the invoice and its credit notes on these accounts is its tax not yet due. A Payment
 	Entry that names no invoice is one receipt without an invoice, and so is each Journal Entry that credits a customer
 	without naming a Sales Invoice and either posts on a bank or cash account or marks the row as an advance („Is
@@ -451,6 +461,7 @@ def load_receipts(
 	ledger = _PaymentLedger(invoices)
 	moves = _moved(paying)
 	facts = {row.name: row for row in _sales_invoices(invoices)}
+	credited = _credited_accounts(invoices)
 	deductions = _deductions(payments)
 	undone = _unreconciled(company, payments)
 
@@ -483,6 +494,7 @@ def load_receipts(
 			invoice_before_start=invoice_facts.is_opening == "Yes"
 			or (books_start is not None and getdate(invoice_facts.posting_date) < books_start),
 			invoice_is_return=bool(invoice_facts.is_return),
+			invoice_accounts=credited.get(invoice, ()),
 			**{"currency": invoice_currency, **known},
 		)
 
@@ -1127,6 +1139,37 @@ def _not_due_taxes(vouchers: list[str], accounts: Collection[str]) -> dict[str, 
 			row.debit
 		)
 	return found
+
+
+def _credited_accounts(invoices: list[str]) -> dict[str, tuple[str, ...]]:
+	"""Per Sales Invoice the numbers of the accounts it credits, credit greater than debit, without cancelled entries:
+	its revenue, its charges and its tax, by number."""
+	if not invoices:
+		return {}
+	gl_entry = frappe.qb.DocType("GL Entry")
+	account = frappe.qb.DocType("Account")
+	rows = (
+		frappe.qb.from_(gl_entry)
+		.inner_join(account)
+		.on(account.name == gl_entry.account)
+		.select(
+			gl_entry.voucher_no,
+			account.account_number,
+			account.name,
+			Sum(gl_entry.credit).as_("credit"),
+			Sum(gl_entry.debit).as_("debit"),
+		)
+		.where(gl_entry.voucher_type == _SALES_INVOICE)
+		.where(gl_entry.voucher_no.isin(invoices))
+		.where(gl_entry.is_cancelled == 0)
+		.groupby(gl_entry.voucher_no, account.name, account.account_number)
+		.run(as_dict=True)
+	)
+	found: dict[str, set[str]] = {}
+	for row in rows:
+		if _cents(row.credit) > _cents(row.debit):
+			found.setdefault(row.voucher_no, set()).add((row.account_number or row.name).strip())
+	return {invoice: tuple(sorted(accounts)) for invoice, accounts in found.items()}
 
 
 def _not_due_taxes_until(company: str, day: date, accounts: Collection[str]) -> dict[str, dict[str, Decimal]]:

@@ -89,8 +89,18 @@ Kennzahl, to cents through rounding.base_from_tax. The other rules of these Kenn
 bases derived for them only take part in the Verprobung, against the account not yet due at the rate of their
 Kennzahl (§ 12 Absatz 1 and 2 UStG) with the tolerance per voucher as under Soll, and feed no Kennzahl: they show the
 invoice, not the payment. An invoice that books the tax of such a turnover on the due account at once is a deviation
-of that Verprobung, and the Payment Entries that move the tax are left to the check per payment (receipts.py). As booked (StatutoryTax.AS_BOOKED) the tax of Kz 81 and 86 is the balance of their
-due accounts, per voucher; from the base in full euros it is computed as for every base at a statutory rate. Every
+of that Verprobung, and the Payment Entries that move the tax are left to the check per payment (receipts.py). DATEV
+posts only the move derived at the payment on the due account; the base of Kz 81 and 86 takes every voucher on it,
+though. So, as under Soll, where the Verprobung of the output tax at 19 and 7 % checks the due accounts 1776 and 1771,
+every other voucher on a due account is checked: per Kennzahl that takes its base from due accounts, „Fällige
+Umsatzsteuer 19 %“ and „Fällige Umsatzsteuer 7 %“, the due accounts against the accounts of the Kennzahl that no
+Verprobung of the mapping takes, such as the unentgeltlichen Wertabgaben, whose tax falls due with the supply (§ 13
+Absatz 1 Nummer 2 UStG), at the rate of the Kennzahl and with the tolerance per voucher. The Payment Entries that move
+the tax are not its vouchers either. A Journal Entry that books only on a due account, such as a clearing that stays
+in the ledger, an invoice that books its tax there at once, and a voucher of another account of the same Kennzahl
+whose tax does not fit are deviations, and the return stays back from Bereit. As booked (StatutoryTax.AS_BOOKED) the
+tax of Kz 81 and 86 is the balance of their due accounts, per voucher; from the base in full euros it is computed as
+for every base at a statutory rate. Every
 other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of § 13b UStG among them, is computed as
 under Soll.
 """
@@ -453,6 +463,7 @@ def calculate(
 		_check(check, mapping, ledger, tolerance, derived.get(check.label, ()), moving)
 		for check in mapping.checks
 	)
+	checks += tuple(_check(check, mapping, ledger, tolerance, (), moving) for check in _due_checks(mapping))
 	checks += receipt_checks
 	return UstvaResult(
 		values=MappingProxyType(values),
@@ -876,6 +887,24 @@ def _acquisition_findings(voucher: str, facts: Voucher | None) -> list[Finding]:
 def _from_tax(mapping: Mapping) -> frozenset[str]:
 	"""The Kennzahlen whose base comes from their due tax accounts, bei Ist; none under Soll (mapping.py)."""
 	return frozenset(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+
+
+def _due_checks(mapping: Mapping) -> tuple[TaxCheck, ...]:
+	"""Bei Ist a Verprobung per Kennzahl whose base comes from its due accounts: these accounts against the accounts of
+	the Kennzahl that no Verprobung of the mapping takes, see the module; none under Soll."""
+	checked = {account for check in mapping.checks for account in check.base_accounts}
+	return tuple(
+		TaxCheck(
+			f"Fällige Umsatzsteuer {mapping.catalogue[kennzahl].rate} %",
+			tuple(
+				rule.account_number
+				for rule in mapping.rules
+				if rule.kennzahl == kennzahl and not rule.base_from_tax and rule.account_number not in checked
+			),
+			tuple(rule.account_number for rule in mapping.from_tax(kennzahl)),
+		)
+		for kennzahl in dict.fromkeys(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+	)
 
 
 def _amounts_by_kennzahl(

@@ -724,7 +724,10 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 		case Case.CREDIT_AFTER_PAYMENT:
 			return f"Die Gutschrift gilt Rechnung {facts}, auf die schon gezahlt ist."
 		case Case.PART_PAYMENT_OF_RATES:
-			return f"Die Zahlung gleicht Rechnung {facts} nicht aus, und die Rechnung hat mehr als einen Steuersatz."
+			return (
+				f"Die Zahlung gleicht Rechnung {facts} nicht aus, und die Rechnung hat mehr als einen Steuersatz oder "
+				"neben ihrem Steuersatz einen Teil ohne nicht fällige Steuer, etwa einen steuerfreien."
+			)
 		case Case.PART_PAYMENT_WITHOUT_CENTS:
 			return (
 				f"Der Steueranteil der Zahlung auf Rechnung {facts} geht nicht auf den Cent auf, und die Zahlung "

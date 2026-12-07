@@ -20,12 +20,15 @@ The move expected per payment, invoice and rate:
   after its credit notes less its earlier moves, so that the moves of an invoice add up to its tax on the cent.
 
 They are compared on the cent, without tolerance and without rounding, whatever the tolerance per voucher of the
-settings: no source read for this module names a rounding of the share, and any tolerance would assume one. A part
-payment whose share has no whole cents and one that pays an invoice of two rates in part have no expected move; they
-are not compared here (``Transfer.expected`` is None) and are held as cases of their own. The result is one ordinary
-CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung 7 %“, with tolerance 0 and a Deviation per payment whose move
-differs, and per payment and invoice the base derived from the move next to the consideration received, the amount
-allocated less the moves.
+settings: no source read for this module names a rounding of the share, and any tolerance would assume one. The share
+takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an invoice whose every part
+carries that rate: every account the invoice credits in the ledger (``Receipt.invoice_accounts``) is its account not
+yet due or a base account of the Verprobung of that account. A part payment whose share has no whole cents, one that
+pays an invoice of two rates in part and one that pays in part an invoice with a part beside its rate that has no tax
+not yet due, such as a tax-free item, have no expected move; they are not compared here (``Transfer.expected`` is None)
+and are held as cases of their own. The result is one ordinary CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung
+7 %“, with tolerance 0 and a Deviation per payment whose move differs, and per payment and invoice the base derived
+from the move next to the consideration received, the amount allocated less the moves.
 
 At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
 Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
@@ -60,7 +63,9 @@ none is computed silently. The list is closed:
 
 Trial bookings of the move in ERPNext 16 showed more cases outside the first scope, numbered on:
 
-13. a part payment of an invoice with more than one rate: the amount received does not say its rate;
+13. a part payment of an invoice with more than one rate, or with a part beside its rate that has no tax not yet due
+    (tax-free, not taxable or of another Kennzahl such as Kz 41 or 21, on any account the invoice credits beside its
+    account not yet due and the base accounts of its Verprobung): the amount received does not say its rate;
 14. a part payment whose tax share has no whole cents and that does not settle the invoice: no rounding is sourced;
 15. the cancellation of a Payment Entry on a day outside the period of the payment, or after that period is filed,
     whether it is filed or not; a cancellation in the period of the payment before it is filed leaves nothing, as every
@@ -198,7 +203,9 @@ class Receipt:
 	before this payment where known, the taxation of the year of the invoice, whether the invoice is dated before the
 	start of the books or is an opening invoice, whether the payment goes to the customer and whether the invoice it
 	names is a credit note; the day the payment was cancelled with the period of its posting date and the day that
-	period was filed, and the invoices whose allocation to the payment was undone."""
+	period was filed, the invoices whose allocation to the payment was undone, and the numbers of the accounts the
+	invoice credits in the ledger (``invoice_accounts``, credit greater than debit), its revenue and its tax among
+	them."""
 
 	payment: str
 	posting_date: date
@@ -221,12 +228,14 @@ class Receipt:
 	period_filed_on: date | None = None
 	unreconciled: tuple[str, ...] = ()
 	other_references: tuple[str, ...] = ()
+	invoice_accounts: tuple[str, ...] = ()
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
 			raise ValueError("a cancelled payment needs the period of the payment")
 		object.__setattr__(self, "unreconciled", tuple(self.unreconciled))
 		object.__setattr__(self, "other_references", tuple(self.other_references))
+		object.__setattr__(self, "invoice_accounts", tuple(self.invoice_accounts))
 		require_cents(self.allocated)
 		require_cents(self.unallocated)
 		require_cents(self.deductions)
@@ -411,6 +420,7 @@ def check_receipts(
 ) -> tuple[tuple[CheckResult, ...], tuple[ReceiptCheck, ...]]:
 	"""The checks of the moves per rate and the moves per payment and invoice, see the module."""
 	pairs = transfer_pairs(mapping)
+	bases = _bases(mapping, pairs)
 	lines = _lines_by_invoice(receipts)
 	rows: list[ReceiptCheck] = []
 	found: dict[Decimal, list[tuple[TransferPair, Receipt, Transfer, Decimal]]] = {
@@ -428,7 +438,7 @@ def check_receipts(
 				line for line in own if line.account == pair.not_due and line.add_deduct == DEDUCT
 			)
 			added = _sum(line for line in own if line.account in pair.due and line.add_deduct == ADD)
-			transfer = Transfer(pair.rate, pair.not_due, _expected(receipt, pair), added)
+			transfer = Transfer(pair.rate, pair.not_due, _expected(receipt, pair, bases), added)
 			transfers.append(transfer)
 			found[pair.rate].append((pair, receipt, transfer, deducted))
 		moved = _sum_amounts(transfer.booked for transfer in transfers)
@@ -455,8 +465,9 @@ def find_cases(
 	"""
 	found = _Cases()
 	pairs = transfer_pairs(mapping)
+	bases = _bases(mapping, pairs)
 	for receipt in receipts.receipts:
-		_receipt_cases(receipt, found, pairs)
+		_receipt_cases(receipt, found, pairs, bases)
 	_transfer_cases(receipts, pairs, found)
 	for invoice in receipts.invoices:
 		_invoice_cases(invoice, mapping, pairs, found)
@@ -501,7 +512,12 @@ class _Cases:
 		return tuple(sorted(self._found.values(), key=lambda found: found.case))
 
 
-def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, ...]) -> None:
+def _receipt_cases(
+	receipt: Receipt,
+	found: _Cases,
+	pairs: tuple[TransferPair, ...],
+	bases: ReadOnlyMapping[str, frozenset[str]],
+) -> None:
 	if receipt.cancelled_inside:
 		return
 	payment, party = receipt.payment, receipt.party
@@ -524,7 +540,7 @@ def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, .
 	if receipt.payment.startswith(JOURNAL_ENTRY):
 		found.name(Case.JOURNAL_PAYMENT, payment, party, invoice)
 	if receipt.received and not receipt.settles:
-		_part_payment_cases(receipt, found, pairs)
+		_part_payment_cases(receipt, found, pairs, bases)
 	if receipt.to_customer and receipt.invoice_is_return:
 		found.name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
 	if receipt.invoice_taxation is Taxation.SOLL:
@@ -536,10 +552,16 @@ def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, .
 		found.name(Case.OVERPAYMENT, payment, party, invoice, above, adds=True)
 
 
-def _part_payment_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, ...]) -> None:
-	"""A part payment of an invoice of two rates, or one whose tax share has no whole cents."""
+def _part_payment_cases(
+	receipt: Receipt,
+	found: _Cases,
+	pairs: tuple[TransferPair, ...],
+	bases: ReadOnlyMapping[str, frozenset[str]],
+) -> None:
+	"""A part payment of an invoice of two rates or with a part beside its rate that has no tax not yet due, or one
+	whose tax share has no whole cents."""
 	invoice = (receipt.invoice,)
-	if len(receipt.invoice_tax) > 1:
+	if len(receipt.invoice_tax) > 1 or _other_part(receipt, bases):
 		found.name(Case.PART_PAYMENT_OF_RATES, receipt.payment, receipt.party, invoice)
 		return
 	rates = [pair.rate for pair in pairs if pair.not_due in receipt.invoice_tax]
@@ -672,15 +694,43 @@ def _lines_by_invoice(receipts: Receipts) -> dict[tuple[str, str], list[Transfer
 	return found
 
 
-def _expected(receipt: Receipt, pair: TransferPair) -> Decimal | None:
+def _expected(
+	receipt: Receipt, pair: TransferPair, bases: ReadOnlyMapping[str, frozenset[str]]
+) -> Decimal | None:
 	"""The move of a payment for the rate of ``pair``, see the module."""
 	if receipt.settles:
 		return to_cents(
 			receipt.invoice_tax[pair.not_due] - receipt.transferred_before.get(pair.not_due, ZERO)
 		)
-	if len(receipt.invoice_tax) != 1:
+	if len(receipt.invoice_tax) != 1 or _other_part(receipt, bases):
 		return None
 	return tax_share_of_payment(receipt.allocated, pair.rate)
+
+
+def _bases(mapping: Mapping, pairs: Iterable[TransferPair]) -> ReadOnlyMapping[str, frozenset[str]]:
+	"""Per account not yet due the base accounts of the Verprobungen that check it."""
+	return MappingProxyType(
+		{
+			pair.not_due: frozenset(
+				account
+				for check in mapping.checks
+				if pair.not_due in check.tax_accounts
+				for account in check.base_accounts
+			)
+			for pair in pairs
+		}
+	)
+
+
+def _other_part(receipt: Receipt, bases: ReadOnlyMapping[str, frozenset[str]]) -> tuple[str, ...]:
+	"""The accounts an invoice with tax on one account not yet due of a pair credits beside that account and the base
+	accounts of its Verprobung: a part of the invoice whose rate the amount received does not tell (case 13)."""
+	if len(receipt.invoice_tax) != 1:
+		return ()
+	(not_due,) = receipt.invoice_tax
+	if not_due not in bases:
+		return ()
+	return tuple(account for account in receipt.invoice_accounts if account not in {not_due, *bases[not_due]})
 
 
 def _check(
