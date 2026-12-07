@@ -4,8 +4,8 @@ Every test module builds a company of its own with exactly the accounts it needs
 ERPNext's test records or on another module's data.
 """
 
-from collections.abc import Iterable
-from contextlib import AbstractContextManager
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
@@ -756,21 +756,63 @@ def acknowledge_errors(doc: Document, reason: str) -> Document:
 	return doc
 
 
-def ist_year(company: str, year: int) -> AbstractContextManager[object]:
-	"""Within the block, VAT Return Settings.taxation_for gives Ist for one calendar year of one company and the
-	taxation of the settings for every other year and company.
+TAXATION_YEAR = "VAT Return Taxation Year"
 
-	The settings offer no Ist yet, so the Frappe tests of the Ist-Versteuerung reach a year bei Ist only through this
-	helper; code outside the tests never calls it. Use it as ``with ist_year(company, 2027):`` or through
-	``self.enterContext``.
+
+@contextmanager
+def ist_year(company: str, year: int) -> Iterator[None]:
+	"""Within the block, one calendar year of one company is bei Ist: its VAT Return Settings hold the row Ist of the
+	year under Taxation per Year, as the settings of a company bei Ist hold it, and VAT Return Settings.taxation_for
+	reads it as it reads any row. Every other year and company keep the taxation of their settings.
+
+	Settings that exist get the row, or their row of the year becomes Ist, when the block begins; settings made within
+	the block, by a test or by Steuerbote einrichten, are made with it. The row is written below the settings, so their
+	modified stays, and after the block it is gone again or has its taxation of before. Use it as
+	``with ist_year(company, 2027):`` or through ``self.enterContext``; code outside the tests never calls it.
 	"""
 	from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import VATReturnSettings
 
-	taxation_of_the_settings = VATReturnSettings.taxation_for
+	added: list[Document] = []
+	made_ist: list[tuple[Document, str]] = []
+	if frappe.db.exists("VAT Return Settings", company):
+		_make_the_year_ist(frappe.get_doc("VAT Return Settings", company), year, added, made_ist)
+	before_insert = getattr(VATReturnSettings, "before_insert", None)
 
-	def taxation_for(settings: Document, given_year: int) -> Taxation:
-		if settings.company == company and int(given_year) == year:
-			return Taxation.IST
-		return taxation_of_the_settings(settings, given_year)
+	def with_the_year_ist(settings: Document) -> None:
+		if before_insert is not None:
+			before_insert(settings)
+		if settings.company == company:
+			_make_the_year_ist(settings, year, added, made_ist, stored=False)
 
-	return patch.object(VATReturnSettings, "taxation_for", taxation_for)
+	try:
+		with patch.object(VATReturnSettings, "before_insert", with_the_year_ist, create=True):
+			yield
+	finally:
+		for row in added:
+			if row.name:
+				frappe.db.delete(TAXATION_YEAR, {"name": row.name})
+		for row, taxation in made_ist:
+			if row.name and frappe.db.exists(TAXATION_YEAR, row.name):
+				frappe.db.set_value(TAXATION_YEAR, row.name, "taxation", taxation, update_modified=False)
+
+
+def _make_the_year_ist(
+	settings: Document,
+	year: int,
+	added: list[Document],
+	made_ist: list[tuple[Document, str]],
+	stored: bool = True,
+) -> None:
+	"""Give the settings the row Ist of the year, or make their row of the year Ist; stored settings get it in the
+	database below them, settings about to be inserted in the document. A row already Ist stays as it is."""
+	(row,) = [row for row in settings.taxation_years if int(row.year) == year] or [None]
+	if row is None:
+		row = settings.append("taxation_years", {"year": year, "taxation": Taxation.IST.value})
+		if stored:
+			row.db_insert()
+		added.append(row)
+	elif row.taxation != Taxation.IST.value:
+		made_ist.append((row, row.taxation))
+		row.taxation = Taxation.IST.value
+		if stored:
+			row.db_update()
