@@ -9,6 +9,7 @@ from frappe.translate import clear_cache as clear_translation_cache
 
 from steuerbote.eric.runtime import RuntimeInfo
 from steuerbote.steuerbote.doctype.eric_settings.eric_settings import eric_log_root
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import VATReturnSettings
 from steuerbote.tests import helpers
 from steuerbote.tests.helpers import insert_record, make_user
 from steuerbote.ustva import Rhythm
@@ -457,20 +458,58 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 				self.assertIs(settings.taxation_for(year), Taxation.SOLL)
 
 	def test_the_test_helper_makes_one_year_of_one_company_ist(self):
-		"""The Frappe tests reach a year bei Ist through helpers.ist_year, which no code outside the tests calls; any
-		other year and any other company keep the taxation of their settings, and after the block every year is Soll
-		again."""
+		"""The Frappe tests reach a year bei Ist through helpers.ist_year, which no code outside the tests calls: it
+		writes the row Ist of the year under Taxation per Year of the stored settings, as a company bei Ist holds it,
+		and leaves the one reader of the taxation as it is; any other year and any other company keep the taxation
+		of their settings, and after the block the row is gone and the settings are as they were."""
+		reader = VATReturnSettings.taxation_for
 		self.make_settings().insert()
-		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		modified = frappe.db.get_value("VAT Return Settings", COMPANY, "modified")
 		other = frappe.get_doc(
 			{"doctype": "VAT Return Settings", "company": CONTACT_COMPANY, "taxation_type": "Soll"}
 		)
 		with helpers.ist_year(COMPANY, 2027):
+			self.assertIs(VATReturnSettings.taxation_for, reader)
+			settings = frappe.get_doc("VAT Return Settings", COMPANY)
+			self.assertEqual([(row.year, row.taxation) for row in settings.taxation_years], [(2027, "Ist")])
 			self.assertIs(settings.taxation_for(2027), Taxation.IST)
-			self.assertIs(frappe.get_doc("VAT Return Settings", COMPANY).taxation_for(2027), Taxation.IST)
 			self.assertIs(settings.taxation_for(2026), Taxation.SOLL)
 			self.assertIs(settings.taxation_for(2028), Taxation.SOLL)
 			self.assertIs(other.taxation_for(2027), Taxation.SOLL)
+			self.assertEqual(frappe.db.get_value("VAT Return Settings", COMPANY, "modified"), modified)
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual(settings.taxation_years, [])
+		self.assertIs(settings.taxation_for(2027), Taxation.SOLL)
+		self.assertEqual(frappe.db.get_value("VAT Return Settings", COMPANY, "modified"), modified)
+
+	def test_the_test_helper_makes_a_year_with_a_row_soll_ist_for_the_block(self):
+		self.make_settings(
+			taxation_years=[{"year": 2026, "taxation": "Soll"}, {"year": 2027, "taxation": "Soll"}]
+		).insert()
+		with helpers.ist_year(COMPANY, 2027):
+			settings = frappe.get_doc("VAT Return Settings", COMPANY)
+			self.assertEqual(
+				[(row.year, row.taxation) for row in settings.taxation_years], [(2026, "Soll"), (2027, "Ist")]
+			)
+			self.assertIs(settings.taxation_for(2027), Taxation.IST)
+			with helpers.ist_year(COMPANY, 2027):
+				self.assertIs(frappe.get_doc("VAT Return Settings", COMPANY).taxation_for(2027), Taxation.IST)
+			self.assertIs(frappe.get_doc("VAT Return Settings", COMPANY).taxation_for(2027), Taxation.IST)
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual(
+			[(row.year, row.taxation) for row in settings.taxation_years], [(2026, "Soll"), (2027, "Soll")]
+		)
+
+	def test_the_test_helper_gives_settings_made_within_the_block_the_row_of_the_year(self):
+		"""Settings a test or Steuerbote einrichten makes within the block are made with the row Ist of the year, so
+		the setup of a company bei Ist runs as it does under Soll; after the block the row is gone."""
+		with helpers.ist_year(COMPANY, 2027):
+			self.make_settings().insert()
+			settings = frappe.get_doc("VAT Return Settings", COMPANY)
+			self.assertEqual([(row.year, row.taxation) for row in settings.taxation_years], [(2027, "Ist")])
+			self.assertIs(settings.taxation_for(2027), Taxation.IST)
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual(settings.taxation_years, [])
 		self.assertIs(settings.taxation_for(2027), Taxation.SOLL)
 
 	def test_holds_the_taxation_of_each_calendar_year_in_its_table(self):

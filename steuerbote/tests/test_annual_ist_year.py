@@ -180,7 +180,7 @@ class TestAnnualIstYear(IntegrationTestCase):
 		soll = self.the_year()
 		data.discard()
 		with watched_ist_year() as reader:
-			self.assertIs(settings.taxation_for(YEAR), Taxation.IST)
+			self.assertIs(frappe.get_doc("VAT Return Settings", COMPANY).taxation_for(YEAR), Taxation.IST)
 			reader.reset_mock()
 			ist = self.the_year()
 			self.assertEqual(reader.call_count, 0, "an annual filing read the taxation of its year")
