@@ -351,6 +351,39 @@ class LoadReceiptCasesTest(IntegrationTestCase):
 		)
 		invoice("RE-F-8", "2027-01-05", full, is_opening="Yes")
 		payment("ZE-F-8", "2027-02-11", [("RE-F-8", "1190.00")], [("RE-F-8", "1766", "1776", "190.00")])
+		payment("ZE-F-9", "2027-02-12", [], orders=[("SO-F-9", "1190.00")])
+		invoice("RE-F-10", "2027-02-12", full)
+		payment(
+			"ZE-F-10",
+			"2027-02-13",
+			[("RE-F-10", "1190.00")],
+			[("RE-F-10", "1766", "1776", "190.00")],
+			unallocated="100.00",
+			orders=[("SO-F-10", "500.00")],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-11",
+			"2027-02-14",
+			[(accounts["1200"], "500.00", 0, None), (accounts["1400"], 0, "500.00", CUSTOMER)],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-12",
+			"2027-02-15",
+			[(accounts["8400"], "100.00", 0, None), (accounts["1400"], 0, "100.00", CUSTOMER)],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-13",
+			"2027-02-16",
+			[(accounts["8400"], "300.00", 0, None), (accounts["1400"], 0, "300.00", CUSTOMER)],
+		)
+		frappe.db.set_value(
+			"Journal Entry Account",
+			"JV-F-13-2",
+			{"is_advance": "Yes", "reference_type": "Sales Order", "reference_name": "SO-F-13"},
+		)
 
 	def receipt(self, payment: str, found=None) -> Receipt:
 		(receipt,) = [row for row in (found or case_receipts()).receipts if row.payment == payment]
@@ -404,6 +437,49 @@ class LoadReceiptCasesTest(IntegrationTestCase):
 			(receipt.invoice, receipt.allocated, receipt.party), ("RE-F-6", d("1190.00"), CUSTOMER)
 		)
 		self.assertEqual(dict(receipt.invoice_tax), {"1766": d("190.00")})
+
+	def test_an_amount_allocated_to_a_sales_order_is_not_allocated_to_an_invoice(self):
+		"""ERPNext 16 counts an amount allocated to a Sales Order as allocated, so that the Payment Entry has no amount
+		not allocated; the reader gives it as an amount not allocated to an invoice, with the order it names."""
+		found = case_receipts()
+		self.assertEqual(
+			[
+				(receipt.invoice, receipt.allocated, receipt.unallocated, receipt.other_references)
+				for receipt in paid_by(found, "ZE-F-9")
+			],
+			[("", d("0.00"), d("1190.00"), ("Sales Order:SO-F-9",))],
+		)
+		self.assertEqual(
+			[
+				(receipt.invoice, receipt.allocated, receipt.unallocated, receipt.other_references)
+				for receipt in paid_by(found, "ZE-F-10")
+			],
+			[("RE-F-10", d("1190.00"), d("600.00"), ("Sales Order:SO-F-10",))],
+		)
+
+	def test_a_journal_entry_that_credits_a_customer_with_money_received_or_as_an_advance(self):
+		"""A Journal Entry that credits a customer without naming a Sales Invoice, and that posts on a bank or cash
+		account or marks the row as an advance („Is Advance“, which ERPNext 16 asks for on such a row), is a receipt
+		without an invoice; one that does neither, such as a reduction of the revenue, is no receipt."""
+		found = case_receipts()
+		received = {receipt.payment: receipt for receipt in found.receipts}
+		self.assertEqual(
+			[
+				(
+					receipt.invoice,
+					receipt.allocated,
+					receipt.unallocated,
+					receipt.party,
+					receipt.other_references,
+				)
+				for receipt in (received["Journal Entry:JV-F-11"], received["Journal Entry:JV-F-13"])
+			],
+			[
+				("", d("0.00"), d("500.00"), CUSTOMER, ()),
+				("", d("0.00"), d("300.00"), CUSTOMER, ("Sales Order:SO-F-13",)),
+			],
+		)
+		self.assertNotIn("Journal Entry:JV-F-12", received)
 
 	def test_a_row_outside_the_form_of_a_move_a_deduction_and_a_currency(self):
 		found = case_receipts()

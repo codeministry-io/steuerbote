@@ -108,6 +108,21 @@ class TestIstCases(IntegrationTestCase):
 		self.payment("ZE-IK-1", f"{YEAR}-06-05", [], unallocated="500")
 		self.assert_case(1, "Payment Entry", "ZE-IK-1")
 
+	def test_case_1_a_payment_allocated_to_a_sales_order_alone(self):
+		"""ERPNext 16 counts an amount allocated to a Sales Order as allocated: the Payment Entry has no amount not
+		allocated, and still names no invoice."""
+		self.payment("ZE-IK-1A", f"{YEAR}-06-05", [], orders=[("SO-IK-1", "1190")])
+		self.assert_case(1, "Payment Entry", "ZE-IK-1A")
+
+	def test_case_1_a_journal_entry_that_credits_a_customer_with_money_received(self):
+		helpers.post_customer_journal_entry(
+			COMPANY,
+			"JV-IK-1",
+			f"{YEAR}-06-05",
+			[(self.accounts["1200"], "500", 0, None), (self.accounts["1400"], 0, "500", CUSTOMER)],
+		)
+		self.assert_case(1, "Journal Entry", "JV-IK-1")
+
 	def test_case_2_a_payment_in_a_foreign_currency(self):
 		self.invoice("RE-IK-2", f"{YEAR}-06-01")
 		self.payment(

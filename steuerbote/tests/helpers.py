@@ -613,6 +613,7 @@ def post_ist_payment_entry(
 	unallocated: Amount = 0,
 	payment_type: str = "Receive",
 	deductions: Iterable[tuple[str, Amount]] = (),
+	orders: Iterable[tuple[str, Amount]] = (),
 	**fields,
 ) -> str:
 	"""A submitted Payment Entry of a customer bei Ist that pays the Sales Invoices per (invoice, amount allocated) and
@@ -621,11 +622,15 @@ def post_ist_payment_entry(
 	the invoice in its description. Its GL Entries are the receipt on the bank and the rows of the move, each with a
 	counter row on the bank that cancel out, as ERPNext 16 posts them; its Payment Ledger Entries take the amounts off
 	the invoices. ``payment_type`` Pay makes it a payment to the customer, ``deductions`` gives it a row per (account,
-	amount) of its table of deductions, and ``fields`` go to the Payment Entry, such as the currency of its accounts."""
+	amount) of its table of deductions, ``orders`` a row of its references per (Sales Order, amount allocated), which
+	ERPNext 16 counts as allocated and posts against the payment itself, as an advance, and ``fields`` go to the Payment
+	Entry, such as the currency of its accounts."""
 	allocations = [(invoice, Decimal(str(amount))) for invoice, amount in allocations]
+	orders = [(order, Decimal(str(amount))) for order, amount in orders]
 	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
 	unallocated = Decimal(str(unallocated))
-	paid = sum((amount for _invoice, amount in allocations), unallocated)
+	ordered = sum((amount for _order, amount in orders), Decimal(0))
+	paid = sum((amount for _invoice, amount in allocations), unallocated + ordered)
 	bank, receivable = accounts["1200"], accounts["1400"]
 	currency = frappe.db.get_value("Company", company, "default_currency")
 	insert_record(
@@ -665,9 +670,22 @@ def post_ist_payment_entry(
 			allocated_amount=amount,
 		)
 		post_receivable(company, "Payment Entry", name, posting_date, receivable, customer, invoice, -amount)
-	if unallocated:
+	for index, (order, amount) in enumerate(orders, start=len(allocations) + 1):
+		insert_record(
+			"Payment Entry Reference",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="references",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Order",
+			reference_name=order,
+			allocated_amount=amount,
+		)
+	if unallocated or ordered:
 		post_receivable(
-			company, "Payment Entry", name, posting_date, receivable, customer, name, -unallocated
+			company, "Payment Entry", name, posting_date, receivable, customer, name, -(unallocated + ordered)
 		)
 	for index, (account, amount) in enumerate(deductions, start=1):
 		insert_record(

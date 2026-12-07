@@ -517,6 +517,29 @@ class IstCaseTest(TestCase):
 	def test_1_a_payment_that_names_no_invoice(self):
 		self.assertEqual(cases_of((advance(),)), [(1, "Payment Entry:PE-2", "Kunde A", (), d("500.00"))])
 
+	def test_1_a_payment_that_names_no_invoice_and_leaves_nothing_not_allocated(self):
+		self.assertEqual(
+			cases_of((advance(amount="0.00"),)), [(1, "Payment Entry:PE-2", "Kunde A", (), d("0.00"))]
+		)
+
+	def test_1_a_payment_allocated_to_a_sales_order_alone(self):
+		"""ERPNext counts an amount allocated to a Sales Order as allocated; the reader gives it as an amount not
+		allocated to an invoice, with the order it names."""
+		order = replace(advance(amount="1190.00"), other_references=("Sales Order:SO-1",))
+		self.assertEqual(
+			cases_of((order,)), [(1, "Payment Entry:PE-2", "Kunde A", ("Sales Order:SO-1",), d("1190.00"))]
+		)
+
+	def test_1_a_payment_of_an_invoice_and_a_sales_order(self):
+		share = case_receipt(unallocated=d("500.00"), other_references=("Sales Order:SO-1",))
+		self.assertEqual(
+			cases_of((share,)), [(1, "Payment Entry:PE-1", "Kunde A", ("Sales Order:SO-1",), d("500.00"))]
+		)
+
+	def test_1_a_journal_entry_that_credits_a_customer_without_an_invoice(self):
+		journal = replace(advance(), payment="Journal Entry:JV-1")
+		self.assertEqual(cases_of((journal,)), [(1, "Journal Entry:JV-1", "Kunde A", (), d("500.00"))])
+
 	def test_1_a_payment_with_an_amount_not_allocated_is_named_once(self):
 		second = replace(case_receipt(unallocated=d("10.00")), invoice="RE-2")
 		self.assertEqual(

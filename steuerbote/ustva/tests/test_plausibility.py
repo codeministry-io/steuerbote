@@ -1499,6 +1499,10 @@ class IstCaseHintsTest(TestCase):
 				"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt 500,00 € ohne "
 				"Zuordnung."
 			),
+			ist_case(1, "Payment Entry:PE-3", facts=("Sales Order:SO-1",), amount="1190.00"): (
+				"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg ordnet 1.190,00 € keiner Rechnung zu; er nennt "
+				"Sales Order:SO-1."
+			),
 			ist_case(2, "Payment Entry:PE-1", facts=("USD",)): (
 				"Fall 2, fremde Währung: Zahlung oder Rechnung lauten auf USD."
 			),
