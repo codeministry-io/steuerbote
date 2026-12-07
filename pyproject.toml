@@ -92,6 +92,7 @@ testpaths = [
     "steuerbote/steuerbote/doctype/vat_return_settings/test_rules.py",
     "steuerbote/steuerbote/doctype/vat_return_settings/test_settings_form_files.py",
     "steuerbote/steuerbote/doctype/vat_return_settings/test_translations.py",
+    "steuerbote/steuerbote/doctype/vat_return_taxation_year/test_translations.py",
     "steuerbote/steuerbote/report/ustva_kennzahlen/test_attribution.py",
     "steuerbote/steuerbote/report/ustva_kennzahlen/test_comparison.py",
     "steuerbote/tests/test_annual_filing_files.py",
