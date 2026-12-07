@@ -6,7 +6,7 @@ from decimal import Decimal
 from unittest import TestCase
 
 from steuerbote.steuerbote.doctype.annual_vat_return import revenue
-from steuerbote.steuerbote.doctype.annual_vat_return.revenue import NotDue, Revenue, Source
+from steuerbote.steuerbote.doctype.annual_vat_return.revenue import Revenue, Source
 from steuerbote.ustjahr.form import Severity, catalogue_for
 
 CATALOGUE = catalogue_for(2026)
@@ -120,9 +120,9 @@ class IstTest(TestCase):
 	in the period of the payment (§ 13 Abs. 1 Nr. 1 Buchst. b UStG): the hint names how much those accounts changed in
 	the year, the tax of the invoices among the Umsatzerlöse whose Entgelte the return does not take yet."""
 
-	NOT_DUE = NotDue(("1766", "1761"), d("950.10"))
+	NOT_DUE = revenue.NotDue(("1766", "1761"), d("950.10"))
 
-	def found(self, given: Revenue | None, not_due: NotDue | None = NOT_DUE, **values: str):
+	def found(self, given: Revenue | None, not_due: revenue.NotDue | None = NOT_DUE, **values: str):
 		return revenue.findings(CATALOGUE, amounts(**values), given, TOLERANCE, not_due)
 
 	def test_the_hint_names_the_change_of_the_accounts_not_yet_due(self):
@@ -141,7 +141,7 @@ class IstTest(TestCase):
 		)
 
 	def test_a_decrease_is_named_with_its_sign(self):
-		(hint,) = self.found(ACCOUNTS, NotDue(("1766",), d("-19")), sales="260000")
+		(hint,) = self.found(ACCOUNTS, revenue.NotDue(("1766",), d("-19")), sales="260000")
 		self.assertEqual(hint.values[6:], ("1766", "-19.00"))
 
 	def test_each_source_and_a_return_without_sales_have_their_hint_bei_ist(self):

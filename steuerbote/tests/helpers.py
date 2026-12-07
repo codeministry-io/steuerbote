@@ -4,10 +4,11 @@ Every test module builds a company of its own with exactly the accounts it needs
 ERPNext's test records or on another module's data.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import frappe
@@ -17,6 +18,9 @@ from frappe.utils import getdate
 
 from steuerbote.ledger import EXCLUDE_FIELD
 from steuerbote.ustva import Taxation
+
+if TYPE_CHECKING:
+	from collections.abc import Iterator
 
 ROOT_ACCOUNTS = {
 	"Asset": "Assets",

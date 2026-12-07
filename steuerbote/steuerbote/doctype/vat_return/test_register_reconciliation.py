@@ -9,6 +9,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import fmt_money
 
+from steuerbote import ustva
 from steuerbote.registers import register_lines
 from steuerbote.tests import helpers
 from steuerbote.tests.helpers import (
@@ -23,7 +24,7 @@ from steuerbote.tests.helpers import (
 	post_sales_invoice,
 	submitted_without_record,
 )
-from steuerbote.ustva import KENNZAHLEN, LATEST_YEAR
+from steuerbote.ustva import KENNZAHLEN
 from steuerbote.ustva.registers import Register
 
 # The companies, their accounts, parties and vouchers are made by the tests themselves.
@@ -466,7 +467,7 @@ class TestIstRegisterReconciliation(IntegrationTestCase):
 		if not frappe.db.exists("VAT Return Settings", IST_COMPANY):
 			make_settings(IST_COMPANY, [(2026, "monthly", 1)], **DATENLIEFERANT)
 		if not frappe.db.exists("VAT Return Mapping", IST_COMPANY):
-			with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			with helpers.ist_year(IST_COMPANY, ustva.LATEST_YEAR):
 				make_mapping(IST_COMPANY)
 		helpers.ensure_fiscal_year(IST_COMPANY, "2026-01-01")
 		frappe.cache.delete_value("fiscal_years")

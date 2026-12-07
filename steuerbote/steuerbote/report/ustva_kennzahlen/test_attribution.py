@@ -20,9 +20,10 @@ from steuerbote.ustva import (
 	TaxCheck,
 	Voucher,
 	calculate,
+	default_mapping,
 	derive_bases,
 )
-from steuerbote.ustva.defaults import SKR03, SKR04, default_mapping
+from steuerbote.ustva.defaults import SKR03, SKR04
 from steuerbote.ustva.mapping import Taxation
 from steuerbote.ustva.receipts import Receipt, Receipts, TransferLine
 
