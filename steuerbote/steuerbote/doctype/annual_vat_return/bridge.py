@@ -73,6 +73,8 @@ from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.carried import Release
 from steuerbote.ustva.kennzahlen import catalogue_for as ustva_catalogue_for
 from steuerbote.ustva.period import Period
+from steuerbote.ustva.plausibility import Figures, ist_case_text
+from steuerbote.ustva.receipts import IstCase
 from steuerbote.ustva.rounding import ZERO, to_cents
 
 MONTHS_PER_YEAR = 12
@@ -234,6 +236,13 @@ SWITCH_OTHER = (
 	"A filed Voranmeldung of {0} dates the switch from the Kleinunternehmer-Regelung to the Regelbesteuerung (Kz 70) "
 	"on {1}, but Kz 136 of the return on {2}: give Kz 136 the day of the switch."
 )
+# A case bei Ist of the run over the year (steuerbote/ustva/receipts.py) holds the return as it holds the Voranmeldung
+# (AnnualResult.ready); the first value says the case as the hint of the Voranmeldung does, the second its voucher.
+IST_CASE = (
+	"{0} Voucher {1}. Steuerbote does not compute the case bei Ist until its treatment is settled with a source; "
+	"the return holds."
+)
+IST_CASE_WITHOUT_VOUCHER = "{0} Steuerbote does not compute the case bei Ist until its treatment is settled with a source; the return holds."
 RELEASED = (
 	"Account {0} releases {1} euros of the balance of {2} euros it carried into {3}: such a bridge into a later "
 	"Voranmeldung does not hold the return."
@@ -647,6 +656,22 @@ def own_findings(result: AnnualResult, split: Split, kleinunternehmer: bool = Fa
 	]
 	if kleinunternehmer:
 		found.append(Finding("SB-KLEINUNTERNEHMER", Severity.HINT, KLEINUNTERNEHMER, (year,)))
+	return tuple(found)
+
+
+def ist_case_findings(cases: Iterable[IstCase], figures: Figures) -> tuple[Finding, ...]:
+	"""An error per case bei Ist of the run over the year (UstvaResult.ist_cases), which holds the return as it holds a
+	Voranmeldung (AnnualResult.ready): the case by number and name with what shows it, in the words of the hint of the
+	Voranmeldung (plausibility.ist_case_text), and its voucher with the party."""
+	found = []
+	for case in cases:
+		text = ist_case_text(case, figures)
+		if case.voucher is None:
+			found.append(Finding("SB-IST-FALL", Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (text,)))
+			continue
+		voucher = case.voucher.replace(":", " ", 1)
+		named = f"{voucher}, {case.party}" if case.party else voucher
+		found.append(Finding("SB-IST-FALL", Severity.ERROR, IST_CASE, (text, named)))
 	return tuple(found)
 
 

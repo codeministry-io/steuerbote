@@ -680,9 +680,15 @@ def ist_case_hints(cases: Iterable[IstCase], figures: Figures) -> list[Hint]:
 	found: list[Hint] = []
 	for case in cases:
 		voucher_type, _, voucher_no = (case.voucher or "").partition(":")
-		text = f"Fall {case.case.value}, {IST_CASE_NAMES[case.case]}: {_ist_case_text(case, figures)} {IST_CASE_HOLDS}"
+		text = f"{ist_case_text(case, figures)} {IST_CASE_HOLDS}"
 		found.append(Hint(Code.IST_CASE, text, voucher_type, voucher_no, case.party))
 	return found
+
+
+def ist_case_text(case: IstCase, figures: Figures) -> str:
+	"""A case bei Ist by number and name and what shows it, as the hint of the Voranmeldung and the finding of the
+	Umsatzsteuererklärung say it."""
+	return f"Fall {case.case.value}, {IST_CASE_NAMES[case.case]}: {_ist_case_text(case, figures)}"
 
 
 def _ist_case_text(case: IstCase, figures: Figures) -> str:

@@ -21,8 +21,9 @@ transmission through ERiC are those of AnnualFiling and Transmittable. This cont
   vereinnahmte bei Ist (bridge.details). A return whose year the settings tax otherwise since then, or whose mapping
   no longer fits the year, is neither filed, sent, checked through ERiC nor made into a file until Berechnen runs
   again (check_filing, check_transmittable).
-- „Bereit“ follows from the findings and the checks of the core together: the Verprobung passes and no account
-  watched at the blocking level has a balance (AnnualResult.ready), every Voranmeldungszeitraum is filed or waived with
+- „Bereit“ follows from the findings and the checks of the core together: the Verprobung passes, no account
+  watched at the blocking level has a balance, and bei Ist the run over the year names no case that waits for its
+  treatment with a source, each an error SB-IST-FALL with its voucher (AnnualResult.ready), every Voranmeldungszeitraum is filed or waived with
   a reason (Soll.ready), the reconciliation leaves no rest (Reconciliation.ready), and no rule of the Jahresdokumentation
   that Steuerbote checks finds an error, the paragraphs of lines 46, 52 and 54 included.
 - A save takes the corrections and lines by hand, the Vorauszahlungssoll by the Finanzamt with its reason, the
@@ -71,6 +72,7 @@ from steuerbote.steuerbote.doctype.elster_transmission.transmission import Trans
 from steuerbote.steuerbote.doctype.vat_return import bridge as vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	MAPPING_DOCTYPE,
+	SiteFigures,
 	require_mapping_of_the_taxation,
 	settings_for,
 	statutory_tax_of,
@@ -182,6 +184,10 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 				(
 					*bridge.start_findings(year, prior_filings.books_start(self.company)),
 					*bridge.own_findings(result, annual_split, kleinunternehmer),
+					*bridge.ist_case_findings(
+						result.ustva.ist_cases,
+						SiteFigures(frappe.get_cached_value("Company", self.company, "default_currency")),
+					),
 					*bridge.release_findings(released, year),
 					*bridge.prior_payment_findings(paid_before, year),
 					*result.findings,

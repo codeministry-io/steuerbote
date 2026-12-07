@@ -217,8 +217,12 @@ class AnnualResult:
 
 	@property
 	def ready(self) -> bool:
-		"""Every Verprobung passes and no account watched at the blocking level has a balance."""
-		return not self.unmapped and all(check.passed for check in self.checks)
+		"""Every Verprobung passes, no account watched at the blocking level has a balance, and bei Ist the run over the
+		year names no case that waits for its treatment with a source (UstvaResult.ist_cases, steuerbote/ustva/
+		receipts.py): such a case holds the annual return as it holds the Voranmeldung, also for a company that files
+		none (§ 18 Absatz 2 Satz 3 UStG), since the tax of the year is that of the vereinnahmten Entgelte (§ 13 Absatz 1
+		Nummer 1 Buchstabe b UStG) and the case is one whose Entgelt no source read settles."""
+		return not self.unmapped and not self.ustva.ist_cases and all(check.passed for check in self.checks)
 
 	@property
 	def reported(self) -> ReadOnlyMapping[str, Decimal]:
