@@ -8,6 +8,7 @@ from frappe.tests import IntegrationTestCase
 
 from steuerbote.ledger import load_bookings, load_lines
 from steuerbote.patches import set_the_assignment_to_the_voranmeldungszeitraum as patch
+from steuerbote.steuerbote.doctype.vat_return.vat_return import mapping_for, payments_received
 from steuerbote.tests.helpers import (
 	cancel_voucher,
 	ensure_fiscal_year,
@@ -378,6 +379,31 @@ class IstVatPeriodsTest(IntegrationTestCase):
 		self.assertEqual((late.tax_period, late.period), (SEPTEMBER, SEPTEMBER))
 		self.assertTrue(late.needs_correction)
 		self.assertEqual(self.balances(ledger.lines(SEPTEMBER), voucher)["1776"], -190)
+
+	def test_the_payments_received_of_a_month_are_those_whose_move_its_ledger_reports(self):
+		"""The reader of the payments received takes a payment in the period whose ledger lines hold its move, so that
+		the Verprobung per payment and the cases check every move the Kennzahlen take: a payment booked after the filing
+		of its month is read in the month open then with „Belege für abgegebene Zeiträume“ = Current Period, and in its
+		own month for a corrected return else (steuerbote.ustva.assignment)."""
+		october = Period.month(2026, 10)
+		settings_period = {"Current Period": october, "Corrected Return": SEPTEMBER}
+		filed_return(IST_COMPANY, SEPTEMBER, "2026-10-10 12:00:00")
+		for index, (late, reported) in enumerate(settings_period.items()):
+			with self.subTest(late=late):
+				set_rule(IST_COMPANY, "By Service Date", late)
+				self.invoice(f"RE-LI-5{index}", "2026-09-02")
+				voucher = self.payment(
+					f"ZE-LI-5{index}", "2026-09-15", f"RE-LI-5{index}", booked="2026-10-20 09:00:00"
+				)
+				settings = frappe.get_doc("VAT Return Settings", IST_COMPANY)
+				mapping = mapping_for(IST_COMPANY, 2026)
+				for period in (SEPTEMBER, october):
+					ledger = VatLedger.for_period(IST_COMPANY, period)
+					read = payments_received(settings, mapping, period, ledger)
+					expected = period == reported
+					self.assertEqual("1776" in self.balances(ledger.lines(period), voucher), expected)
+					self.assertEqual(voucher in {receipt.payment for receipt in read.receipts}, expected)
+					self.assertEqual(voucher in {transfer.payment for transfer in read.transfers}, expected)
 
 	def test_a_payment_cancelled_in_its_month_before_the_filing_leaves_no_line(self):
 		filed_return(IST_COMPANY, AUGUST, "2026-09-10 12:00:00")
