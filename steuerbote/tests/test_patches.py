@@ -11,6 +11,7 @@ from steuerbote.patches import fill_the_party_names_of_confirmations as party_na
 from steuerbote.patches import link_transmissions_to_their_document as transmissions
 from steuerbote.patches import mark_the_bases_of_earlier_overrides_unknown as unknown_bases
 from steuerbote.patches import set_the_basis_of_overrides as bases
+from steuerbote.patches import set_the_taxation_of_existing_settings as taxation
 from steuerbote.patches import use_keys_for_kz_500 as kz500
 
 TRANSMISSION = "ELSTER Transmission"
@@ -366,3 +367,41 @@ class TestFillThePartyNamesOfConfirmations(IntegrationTestCase):
 				"Steuerbote Test Name O": None,
 			},
 		)
+
+
+class TestSetTheTaxationOfExistingSettings(IntegrationTestCase):
+	"""Settings saved before the taxation per year existed may hold no taxation of the years without a row; they tax
+	after the vereinbarte Entgelte, Soll (§ 16 Abs. 1 Satz 1 UStG), as Steuerbote did until then."""
+
+	PATCH = "steuerbote.patches.set_the_taxation_of_existing_settings"
+	SETTINGS = (
+		("Steuerbote Test Besteuerung leer", ""),
+		("Steuerbote Test Besteuerung ohne", None),
+		("Steuerbote Test Besteuerung Soll", "Soll"),
+	)
+
+	def setUp(self):
+		frappe.db.savepoint("taxation_test")
+		self.addCleanup(frappe.db.rollback, save_point="taxation_test")
+
+	def test_runs_after_the_doctypes_are_migrated(self):
+		self.assertIn(self.PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
+
+	def test_every_year_of_settings_without_a_taxation_is_soll_and_it_runs_again(self):
+		names = [name for name, _value in self.SETTINGS]
+		for name, value in self.SETTINGS:
+			frappe.get_doc(
+				{"doctype": "VAT Return Settings", "name": name, "company": name, "taxation_type": value}
+			).db_insert()
+		taxation.execute()
+		taxation.execute()
+		self.assertEqual(
+			{name: frappe.db.get_value("VAT Return Settings", name, "taxation_type") for name in names},
+			dict.fromkeys(names, "Soll"),
+		)
+		self.assertFalse(frappe.get_all("VAT Return Taxation Year", filters={"parent": ["in", names]}))
+		for name in names:
+			settings = frappe.get_doc("VAT Return Settings", name)
+			for year in (2026, 2027, 2028):
+				with self.subTest(settings=name, year=year):
+					self.assertEqual(settings.taxation_for(year), "Soll")
