@@ -1,5 +1,6 @@
 """The fields of the Umsatzsteuererklärung from the ledger of the year, and the amounts as the return files them."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
@@ -862,6 +863,29 @@ class IstTest(TestCase):
 		self.assertEqual(amounts(result, "E3003303", "E3003304"), (Decimal("1000"), Decimal("190.00")))
 		self.assertEqual([(row.payment, row.invoice) for row in result.ustva.receipts], [(PAYMENT, "RE-1")])
 		self.assertTrue(all(check.passed for check in result.ustva.checks), result.ustva.checks)
+
+	def test_a_case_bei_ist_holds_the_year(self):
+		"""A case of the run over the year that waits for its treatment with a source holds the annual return as it
+		holds the Voranmeldung, also for a company without Voranmeldungen."""
+		self.assertTrue(calculate(self.LINES, IST_SPLIT, receipts=self.RECEIPTS).ready)
+		advance = Receipt(
+			payment="Payment Entry:ZE-2",
+			posting_date=date(2026, 3, 2),
+			invoice="",
+			allocated=Decimal("0.00"),
+			invoice_tax={},
+			transferred_before={},
+			settles=False,
+			unallocated=Decimal("500.00"),
+		)
+		receipts = replace(self.RECEIPTS, receipts=(*self.RECEIPTS.receipts, advance))
+		result = calculate(self.LINES, IST_SPLIT, receipts=receipts)
+		self.assertEqual(
+			[(case.case.value, case.voucher) for case in result.ustva.ist_cases], [(1, "Payment Entry:ZE-2")]
+		)
+		self.assertTrue(all(check.passed for check in result.checks), result.checks)
+		self.assertEqual(result.unmapped, ())
+		self.assertFalse(result.ready)
 
 	def test_bei_ist_the_payments_received_are_needed(self):
 		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):

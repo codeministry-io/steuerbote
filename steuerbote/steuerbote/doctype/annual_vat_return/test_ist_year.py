@@ -206,6 +206,22 @@ class TestIstYear(IntegrationTestCase):
 		self.assertEqual([row.code for row in doc.findings if row.blocking], [])
 		self.assertEqual((doc.status, doc.ready), ("Bereit", 1))
 
+	def test_a_case_bei_ist_of_the_year_holds_the_return_with_its_voucher(self):
+		"""A payment of November that names no invoice, booked after every Voranmeldung of the year was filed, is case 1
+		of the run over the year: it holds the Umsatzsteuererklärung as it holds a Voranmeldung, and the findings name
+		it with its voucher."""
+		frappe.db.savepoint("ist_year_case")
+		self.addCleanup(frappe.db.rollback, save_point="ist_year_case")
+		helpers.post_ist_payment_entry(
+			COMPANY, self.accounts, "ZE-IJ-5", CUSTOMER, f"{YEAR}-11-20", [], unallocated="500"
+		)
+		doc = self.calculated()
+		found = [row for row in doc.findings if row.code == "SB-IST-FALL"]
+		self.assertEqual([(row.severity, row.blocking) for row in found], [("Fehler", 1)])
+		self.assertIn("Fall 1, Anzahlung vor der Rechnung", found[0].text)
+		self.assertIn("Payment Entry ZE-IJ-5", found[0].text)
+		self.assertEqual((doc.status, doc.ready), ("Berechnet", 0))
+
 	def test_line_125_is_the_sum_of_the_voranmeldungen_bei_ist(self):
 		doc = self.calculated()
 		self.assertEqual(
