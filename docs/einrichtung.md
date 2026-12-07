@@ -74,6 +74,20 @@ Beispiele aus den Tests:
 | Einrichtung im November 2026, Gründung im Mai 2026 | kein Vorschlag (Satz 6) |
 | Einrichtung im Januar 2026, Bücher in ERPNext ab 1. Januar 2026, zwölf Voranmeldungen 2025 vor Steuerbote mit Kz 83 von je 1.000,00 € | monatlich ab Januar 2026, aus den Voranmeldungen vor Steuerbote |
 
+### Bei Ist-Versteuerung
+
+Hat das Finanzamt gestattet, die Steuer nach vereinnahmten Entgelten zu berechnen (§ 20 UStG), bekommt das Jahr in den Einstellungen Umsatzsteuer-Voranmeldung unter „Besteuerung je Jahr“ eine Zeile mit „Ist“, eine Zeile je Kalenderjahr; ein Jahr ohne Zeile bleibt Soll. Die Einrichtung legt neue Einstellungen mit Soll an und ändert bestehende nicht. Ein Unternehmen mit Ist legt deshalb zuerst die Einstellungen mit der Zeile an und richtet danach ein, oder es trägt die Zeile nach der Einrichtung ein und lädt in der Kontenzuordnung die Vorgaben neu („Vorgaben laden“).
+
+Die Kontenzuordnung gilt für die Besteuerung des Jahres des neuesten Vordrucks (`LATEST_YEAR`). Führen die Einstellungen dieses Jahr als Ist, legt der Schritt der Kontenzuordnung sie aus den Vorgaben bei Ist an, etwa „SKR03 Ist 2026.1“, siehe [Ist-Versteuerung](ustva-kennzahlen.md#ist-versteuerung); eine Meldung eines Jahres, dessen Besteuerung nicht zu der der Zuordnung passt, lehnt „Berechnen“ ab. Am Schritt der Kontenzuordnung nennt die Einrichtung bei Ist als offene Punkte, auch für eine Zuordnung, die es schon gibt:
+
+- jedes nicht fällige Konto der Vorgaben, auf das eine Steuervorlage bucht (SKR03 1766 und 1761, SKR04 3816 und 3811), das dem Unternehmen als Buchungskonto fehlt oder nicht den Kontotyp „Steuer“ hat. Die Vorlage SKR03 von ERPNext enthält diese Konten nicht, die Vorlage SKR04 ohne Kontotyp; die Einrichtung legt kein Konto an;
+- „Gesamtsumme runden“, solange es in den Allgemeinen Voreinstellungen nicht abgeschaltet ist (`disable_rounded_total`), denn eine Ausgangsrechnung mit Rundungsausgleich hält bei Ist die Meldung an (Fall 23); die Einrichtung ändert keine Einstellung von ERPNext;
+- jede Vorlage für Verkaufssteuern und -abgaben, die die Steuer eines Inlandsumsatzes auf das fällige Konto von Kz 81 oder 86 bucht, mit dem nicht fälligen Konto, auf das sie zeigen soll.
+
+Bei einem eigenen Kontenrahmen nennt der Schritt nur „Gesamtsumme runden“. Die Umbuchung der Steuer bei Zahlung trägt die Buchhaltung in jedem Zahlungsbeleg ein, siehe [Buchung der Ist-Versteuerung](ustva-kennzahlen.md#buchung-der-ist-versteuerung); Steuerbote bucht sie nicht.
+
+**Start im laufenden Betrieb bei Ist.** „Bücher in ERPNext ab“ und die Eröffnung gelten wie bei Soll, siehe [Start mit Steuerbote im laufenden Betrieb](#start-mit-steuerbote-im-laufenden-betrieb). Eine Zahlung auf eine Eröffnungsrechnung oder auf eine Rechnung, die vor „Bücher in ERPNext ab“ datiert, ist ein Fall, der die Meldung anhält (Fall 7, `IST-FALL-OFFEN`), bis eine Steuerberatung ihre Behandlung mit Quelle nennt.
+
 ### Weitere Schritte
 
 Andere Module und Apps hängen eigene Schritte über den Hook `steuerbote_setup_steps` in ihrer `hooks.py` an, ein Dict je Schritt:
