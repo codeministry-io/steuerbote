@@ -1603,6 +1603,8 @@ Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf ausl
 | 24 | Ausgangsrechnung ohne Steuerzeilen auf einem Erlöskonto von Kz 81 oder 86 |
 | 25 | Buchung auf einem Konto der unentgeltlichen Wertabgaben oder der Sachbezüge (§ 3 Abs. 1b und 9a UStG) |
 
+Ein Zahlungsbeleg, der im Zeitraum seiner Zahlung vor dessen Abgabe storniert wird, hinterlässt wie jeder stornierte Beleg nichts: keine Umbuchung und keinen dieser Fälle, auch wenn er stehend einen genannt hätte, etwa mit einem Abzug, einem nicht zugeordneten Betrag oder in fremder Währung.
+
 **Was gleich bleibt.** Korrekturen, Zeilen von Hand, der Vorperiodenvergleich, die Folgerichtigkeit der Kennzahlen, die beobachteten Konten und die Hinweise, die nicht an der Zahlung hängen, arbeiten bei Ist wie bei Soll. Der Vordruck USt 1 A hat keine Angabe zur Art der Besteuerung; Datei für Mein ELSTER, Übermittlung über ERiC, Berichtigung (Kz 10) und Druckformat bleiben, wie sie sind. Die Zusammenfassende Meldung und die USt-IdNr.-Prüfung folgen § 18a Abs. 8 und § 18b UStG [I3], Dauerfristverlängerung, Sondervorauszahlung und Fristen § 18 UStG und §§ 46 bis 48 UStDV, die nicht nach der Art der Besteuerung unterscheiden. Die Umsatzsteuererklärung eines Jahres mit Ist gibt Kz 133 mit 2 an, siehe [Umsatzsteuererklärung](umsatzsteuererklaerung.md). Der Bericht „UStVA Kennzahlen“ zeigt hinter Kz 81 und 86 je Zahlungsbeleg und bezahlter Rechnung den Betrag, den er beiträgt.
 
 ### Offen zur Ist-Versteuerung

@@ -248,6 +248,12 @@ class Receipt:
 		filed = self.period_filed_on is not None and self.cancelled_on >= self.period_filed_on
 		return filed or not self.period.contains(self.cancelled_on)
 
+	@property
+	def cancelled_inside(self) -> bool:
+		"""Whether the payment was cancelled in its period before that period was filed: then it leaves nothing, as
+		every cancelled voucher, neither a move nor a case (case 15 of the module)."""
+		return self.cancelled_on is not None and not self.cancelled_outside
+
 
 @dataclass(frozen=True, slots=True)
 class CreditNote:
@@ -490,6 +496,8 @@ class _Cases:
 
 
 def _receipt_cases(receipt: Receipt, found: _Cases, pairs: tuple[TransferPair, ...]) -> None:
+	if receipt.cancelled_inside:
+		return
 	payment, party = receipt.payment, receipt.party
 	named = (receipt.invoice,) if receipt.invoice else ()
 	if receipt.to_customer and not receipt.invoice_is_return:
