@@ -2,8 +2,8 @@
 for Soll reads the turnover of a year bei Ist from the revenue accounts instead of the payments received (§ 20 UStG),
 a mapping for Ist reads that of a year bei Soll from the payments instead of the invoices (§ 16 Abs. 1 Satz 1 UStG),
 so Berechnen refuses either and names both taxations, and a return calculated before the mapping changed is neither
-filed nor made into the file for Mein ELSTER. A mapping is for one taxation (VAT Return Mapping.taxation), an import
-takes the taxation of its file. The company and every amount are invented."""
+filed nor made into the file for Mein ELSTER, nor is one calculated under another taxation than its year has now. A
+mapping is for one taxation (VAT Return Mapping.taxation), an import takes the taxation of its file. The company and every amount are invented."""
 
 import re
 
@@ -110,6 +110,50 @@ class TestIstMappingFit(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, unfit("Ist", "Soll")):
 			doc.mark_filed_outside(filed_via=MEIN_ELSTER)
 		self.assertEqual(frappe.db.get_value("VAT Return", doc.name, "docstatus"), 0)
+
+	def assert_not_filed(self, name: str, calculated_under: str, year_taxation: str) -> None:
+		"""The return ``name``, calculated under ``calculated_under``, of a year the settings now tax as
+		``year_taxation`` with a mapping for it: neither Prüfen and Testsenden, nor Senden, nor the file for Mein
+		ELSTER, nor the note of its filing outside Steuerbote, until Berechnen computes it again."""
+		message = re.escape(
+			f"{name} was calculated under the taxation {calculated_under}, but the VAT Return Settings tax {YEAR} "
+			f"as {year_taxation}: calculate it again, so that its Kennzahlen follow the taxation of the year."
+		)
+		for step in ("check_transmittable", "check_can_be_sent", "make_import_file", "mark_filed_outside"):
+			doc = frappe.get_doc("VAT Return", name)
+			arguments = {"filed_via": MEIN_ELSTER} if step == "mark_filed_outside" else {}
+			with self.subTest(step), self.assertRaisesRegex(frappe.ValidationError, message):
+				getattr(doc, step)(**arguments)
+		self.assertEqual(frappe.db.get_value("VAT Return", name, "docstatus"), 0)
+
+	def test_a_return_calculated_bei_ist_is_not_filed_once_its_year_and_its_mapping_are_soll(self):
+		"""Calculated bei Ist, the return holds the Entgelte received (§ 20 UStG); the settings then tax its year as
+		Soll and Vorgaben laden makes the mapping one for Soll, so mapping and settings fit again, but its Kennzahlen
+		are still those of Ist, not the vereinbarten Entgelte of a month under Soll (§ 16 Abs. 1 Satz 1 UStG)."""
+		self.import_ist_mapping()
+		with helpers.ist_year(COMPANY, YEAR):
+			doc = self.new_return(5)
+			doc.calculate()
+			doc = frappe.get_doc("VAT Return", doc.name)
+			doc.remarks = "Abgabe trotz Hinweisen, erfunden für den Test"
+			doc.save()
+		self.assertEqual(doc.taxation, "Ist")
+		mapping = frappe.get_doc(MAPPING, COMPANY)
+		mapping.load_defaults()
+		mapping.save()
+		self.assertEqual(mapping.taxation, "Soll")
+		self.assert_not_filed(doc.name, "Ist", "Soll")
+
+	def test_a_return_calculated_bei_soll_is_not_filed_once_its_year_and_its_mapping_are_ist(self):
+		doc = self.new_return(6)
+		doc.calculate()
+		doc = frappe.get_doc("VAT Return", doc.name)
+		doc.remarks = "Abgabe trotz Hinweisen, erfunden für den Test"
+		doc.save()
+		self.assertEqual(doc.taxation, "Soll")
+		self.import_ist_mapping()
+		with helpers.ist_year(COMPANY, YEAR):
+			self.assert_not_filed(doc.name, "Soll", "Ist")
 
 	def test_a_mapping_of_the_taxation_of_the_year_calculates_the_return(self):
 		doc = self.new_return(4)
