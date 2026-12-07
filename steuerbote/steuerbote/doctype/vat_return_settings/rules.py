@@ -14,6 +14,13 @@ Sondervorauszahlung auf die Steuer eines jeden Kalenderjahres entrichtet“ (§ 
 Sondervorauszahlung without the Dauerfristverlängerung is refused. Each year has its own row; a year
 without one keeps the deadlines without the extension, which is the earlier of the two.
 
+The Besteuerung is Soll, the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG), unless the Finanzamt permits a company
+to tax the vereinnahmten Entgelte, Ist (§ 20 UStG). The permission „erstreckt sich wegen des Prinzips der
+Abschnittsbesteuerung stets auf das volle Kalenderjahr“ (UStAE 20.1 Abs. 1 Satz 4), so a company records the
+Besteuerung per calendar year, one row a year (check_taxation_years). Unlike the Dauerfristverlängerung, a year
+without a row carries nothing from the year before: it has the taxation the settings give every year without a row
+(taxation_of).
+
 The Zusammenfassende Meldung has a rhythm of its own (§ 18a UStG), which the company records as rules of
 steuerbote.zm.rhythm: from a year and month on monthly, quarterly or yearly, until the next rule. zm_rule() and
 check_zm_rules() read them and report a broken rule with the template of the core. The confirmation of the
@@ -32,6 +39,7 @@ from datetime import date
 from decimal import Decimal
 from enum import Enum
 
+from steuerbote.ustva import Taxation
 from steuerbote.ustva.period import Period, Rhythm
 from steuerbote.ustva.rounding import CENT, ZERO, require_decimal
 from steuerbote.vatid.ustid import has_german_check_digit, is_german
@@ -56,6 +64,8 @@ SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
 )
 NOT_A_GERMAN_VAT_ID = "{0} is not a German USt-IdNr.: DE and nine digits."
 WRONG_VAT_ID_CHECK_DIGIT = "{0} is not a valid German USt-IdNr.: its check digit, the last digit, is wrong."
+NOT_A_TAXATION = "{0} is not a taxation: choose Soll or Ist."
+DUPLICATE_TAXATION_YEAR = "The taxation of {0} is entered twice: it holds for the whole calendar year."
 MESSAGES = (
 	NOT_A_YEAR,
 	NOT_A_FILING_PERIOD,
@@ -68,6 +78,8 @@ MESSAGES = (
 	SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,
 	NOT_A_GERMAN_VAT_ID,
 	WRONG_VAT_ID_CHECK_DIGIT,
+	NOT_A_TAXATION,
+	DUPLICATE_TAXATION_YEAR,
 )
 
 
@@ -132,6 +144,18 @@ class Prepayment:
 			raise SettingsError(SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, self.year)
 
 
+@dataclass(frozen=True, slots=True)
+class TaxationYear:
+	"""The Besteuerung of a calendar year: Soll (§ 16 Abs. 1 Satz 1 UStG) or Ist (§ 20 UStG)."""
+
+	year: int
+	taxation: Taxation
+
+	def __post_init__(self) -> None:
+		_require_year(self.year)
+		object.__setattr__(self, "taxation", _taxation(self.taxation))
+
+
 def rhythm_for(rules: Iterable[PeriodRule], year: int, month: int) -> Rhythm:
 	"""The Voranmeldungszeitraum of a month: that of the latest rule starting in or before it."""
 	_require_year(year)
@@ -184,6 +208,13 @@ def sondervorauszahlung(prepayments: Iterable[Prepayment], year: int) -> Decimal
 	)
 
 
+def taxation_of(years: Iterable[TaxationYear], year: int, otherwise: Taxation) -> Taxation:
+	"""The Besteuerung of a calendar year: that of its row, else ``otherwise``, the taxation of the years without a
+	row. Nothing is carried from an earlier year, since a permission covers the calendar year it is given for
+	(UStAE 20.1 Abs. 1 Satz 4)."""
+	return next((row.taxation for row in years if row.year == year), otherwise)
+
+
 def check_period_rules(rules: Iterable[PeriodRule]) -> None:
 	"""Two rules with the same start would leave the rhythm of their months to the order of the rows."""
 	duplicate = _first_duplicate(rule.start for rule in rules)
@@ -195,6 +226,13 @@ def check_prepayments(prepayments: Iterable[Prepayment]) -> None:
 	duplicate = _first_duplicate(prepayment.year for prepayment in prepayments)
 	if duplicate is not None:
 		raise SettingsError(DUPLICATE_PREPAYMENT, duplicate)
+
+
+def check_taxation_years(years: Iterable[TaxationYear]) -> None:
+	"""Two rows of one year would split a calendar year the permission covers whole (UStAE 20.1 Abs. 1 Satz 4)."""
+	duplicate = _first_duplicate(row.year for row in years)
+	if duplicate is not None:
+		raise SettingsError(DUPLICATE_TAXATION_YEAR, duplicate)
 
 
 def zm_rule(year: int, month: int, rhythm: str, services_monthly: bool) -> zm_rhythm.Rule:
@@ -229,6 +267,12 @@ def _filing_rhythm(value: FilingRhythm | str) -> FilingRhythm:
 	with suppress(ValueError):
 		return FilingRhythm(value)
 	raise SettingsError(NOT_A_FILING_PERIOD, value)
+
+
+def _taxation(value: Taxation | str) -> Taxation:
+	with suppress(ValueError):
+		return Taxation(value)
+	raise SettingsError(NOT_A_TAXATION, value)
 
 
 def _require_year(year: object) -> None:
