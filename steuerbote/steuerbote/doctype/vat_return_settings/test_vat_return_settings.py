@@ -472,3 +472,60 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			self.assertIs(settings.taxation_for(2028), Taxation.SOLL)
 			self.assertIs(other.taxation_for(2027), Taxation.SOLL)
 		self.assertIs(settings.taxation_for(2027), Taxation.SOLL)
+
+	def test_holds_the_taxation_of_each_calendar_year_in_its_table(self):
+		"""A year with a row has its taxation; a year without one has the taxation of the years without a row, Soll,
+		and nothing is carried from the year before, since a permission covers the calendar year it is given for
+		(UStAE 20.1 Abs. 1 Satz 4)."""
+		self.make_settings(
+			taxation_years=[{"year": 2028, "taxation": "Soll"}, {"year": 2027, "taxation": "Ist"}]
+		).insert()
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual(
+			[(row.year, row.taxation) for row in settings.taxation_years], [(2027, "Ist"), (2028, "Soll")]
+		)
+		expected = {2026: Taxation.SOLL, 2027: Taxation.IST, 2028: Taxation.SOLL, 2029: Taxation.SOLL}
+		for year, taxation in expected.items():
+			with self.subTest(year=year):
+				self.assertIs(settings.taxation_for(year), taxation)
+
+	def test_refuses_two_rows_for_the_taxation_of_one_year(self):
+		with self.assertRaisesRegex(
+			frappe.ValidationError,
+			"The taxation of 2027 is entered twice: it holds for the whole calendar year",
+		):
+			self.make_settings(
+				taxation_years=[{"year": 2027, "taxation": "Ist"}, {"year": 2027, "taxation": "Soll"}]
+			).insert()
+		self.assertFalse(frappe.db.exists("VAT Return Settings", COMPANY))
+
+	def test_refuses_a_taxation_other_than_soll_or_ist(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.make_settings(taxation_years=[{"year": 2027, "taxation": "Ist-Versteuerung"}]).insert()
+		with self.assertRaises(frappe.ValidationError):
+			self.make_settings(taxation_type="Ist").insert()
+
+	def test_new_settings_without_a_taxation_tax_every_year_after_soll(self):
+		self.make_settings().insert()
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		self.assertEqual((settings.taxation_type, settings.taxation_years), ("Soll", []))
+		for year in (2025, 2026, 2027, 2099):
+			with self.subTest(year=year):
+				self.assertIs(settings.taxation_for(year), Taxation.SOLL)
+
+	def test_the_taxation_of_the_years_without_a_row_is_soll_and_read_only(self):
+		meta = frappe.get_meta("VAT Return Settings")
+		field = meta.get_field("taxation_type")
+		self.assertEqual((field.options, field.default, field.read_only), ("Soll", "Soll", 1))
+		self.assertIn("Taxation per Year", field.description)
+		self.assertNotIn("not supported", field.description)
+		table = meta.get_field("taxation_years")
+		self.assertEqual(
+			(table.fieldtype, table.options, table.label),
+			("Table", "VAT Return Taxation Year", "Taxation per Year"),
+		)
+		row = frappe.get_meta("VAT Return Taxation Year")
+		self.assertEqual(
+			[(f.fieldname, f.fieldtype, f.options or None, f.reqd) for f in row.fields],
+			[("year", "Int", None, 1), ("taxation", "Select", "Soll\nIst", 1)],
+		)
