@@ -9,11 +9,16 @@ not in that of September.
 The module imports neither pytest nor Playwright, see conftest.py.
 """
 
+import re
+from pathlib import Path
 from urllib.parse import quote, urlencode
+from xml.etree import ElementTree
 
 from steuerbote.tests.e2e import data
 
-IMPORT_FILE = f"UStVA_{data.YEAR}_{data.MONTH}.xml"
+# The file for Mein ELSTER of the month; the site gives it a suffix when the file of the first company of the same month
+# is attached already under that name.
+IMPORT_FILE = re.compile(rf"UStVA_{data.YEAR}_{data.MONTH}[0-9a-f]*\.xml")
 KENNZAHLEN_REPORT = "/desk/query-report/UStVA Kennzahlen"
 REPORT_RUN = "/api/method/frappe.desk.query_report.run"
 KZ_81 = "Steuerpflichtige Umsätze zum Steuersatz von 19 %"
@@ -93,5 +98,16 @@ def test_ustva_kennzahlen_shows_no_kz_81_in_the_month_of_the_invoice(desk, expec
 def test_xml_fuer_mein_elster_downloads_the_file_of_the_month_of_the_payment(desk, expect, ist_records):
 	desk.open(f"/desk/vat-return/{ist_records['vat_return']}")
 	download = desk.download(desk.button("XML für Mein ELSTER").click)
-	assert download.suggested_filename == IMPORT_FILE
-	expect(desk.page.locator(".attachment-row")).to_contain_text([IMPORT_FILE])
+	assert IMPORT_FILE.fullmatch(download.suggested_filename), download.suggested_filename
+	expect(desk.page.locator(".attachment-row")).to_contain_text([download.suggested_filename])
+	assert kennzahlen_of(Path(download.path())) == data.IST_IMPORT_KENNZAHLEN
+
+
+def kennzahlen_of(path: Path) -> dict[str, str]:
+	"""The Kennzahlen of a file for Mein ELSTER by their element, with the amount as written."""
+	root = ElementTree.parse(path).getroot()
+	return {
+		element.tag.split("}")[-1]: element.text
+		for element in root.iter()
+		if re.fullmatch(r"(\{[^}]*\})?Kz\d+", element.tag)
+	}

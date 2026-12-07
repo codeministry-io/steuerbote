@@ -187,3 +187,5 @@ IST_INVOICE_MONTH_KENNZAHLEN = ("83",)
 # bei Ist gives the revenue at 19 % and the due output tax at 19 %, whose move gives the base of Kz 81.
 IST_YEAR_TEXTS = tuple(str(year) for year in IST_YEARS)
 IST_MAPPED_ACCOUNTS = (("8400 - Erlöse 19 % USt", "81"), ("1776 - Umsatzsteuer 19 %", "81"))
+# The Kennzahlen of the file for Mein ELSTER of MONTH: the base of Kz 81 in whole euros and Kz 83 with its cents.
+IST_IMPORT_KENNZAHLEN = {"Kz81": "1000", "Kz83": "190.00"}
