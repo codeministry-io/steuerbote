@@ -405,7 +405,8 @@ def load_receipts(
 	as steuerbote.ustva.receipts reads them; it only reads.
 
 	Per Payment Entry and Sales Invoice it pays, and per Journal Entry that takes an amount off a Sales Invoice: the
-	amount allocated, the tax of the invoice per account not yet due (the numbers ``not_due_accounts``) after its credit
+	amount allocated, of a Payment Entry the sum of its rows on the invoice, which ERPNext 16 gives one per payment term
+	when the Payment Terms Template of the invoice allocates by payment terms, the tax of the invoice per account not yet due (the numbers ``not_due_accounts``) after its credit
 	notes up to the payment, the tax earlier Payment Entries moved from these accounts, the open amount of the invoice
 	before the payment (Payment Ledger Entry) and whether the payment settles it, and the taxation of the year of the
 	invoice by ``taxation_for``. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
@@ -511,10 +512,13 @@ def load_receipts(
 		if payment.cancelled_on is not None:
 			period, filed_on = period_of(getdate(payment.posting_date))
 			known |= {"cancelled_on": payment.cancelled_on, "period": period, "period_filed_on": filed_on}
-		rows = [row for row in references if row.parent == payment.name]
-		for row in rows:
-			receipts.append(receipt(payment, row.reference_name, _cents(row.allocated_amount), **known))
-		if not rows:
+		paid: dict[str, Decimal] = {}
+		for row in references:
+			if row.parent == payment.name:
+				paid[row.reference_name] = paid.get(row.reference_name, ZERO) + _cents(row.allocated_amount)
+		for invoice, amount in paid.items():
+			receipts.append(receipt(payment, invoice, amount, **known))
+		if not paid:
 			receipts.append(
 				Receipt(
 					posting_date=getdate(payment.posting_date),
@@ -1189,12 +1193,17 @@ class _PaymentLedger:
 			self._entries.setdefault(row.against_voucher_no, []).append(row)
 
 	def at(self, invoice: str, voucher) -> _Order:
-		"""Where ``voucher`` (a row with name, posting_date and creation) stands on the invoice: by its entry against
-		it, or by the voucher itself where it has none."""
-		for row in self._entries.get(invoice, ()):
-			if row.voucher_no == voucher.name:
-				return _order(row, row.voucher_no)
-		return _order(voucher, voucher.name)
+		"""Where ``voucher`` (a row with name, posting_date and creation) stands on the invoice: by its first entry
+		against it, so that none of its entries, one per payment term, counts as before it, or by the voucher itself
+		where it has none."""
+		return min(
+			(
+				_order(row, row.voucher_no)
+				for row in self._entries.get(invoice, ())
+				if row.voucher_no == voucher.name
+			),
+			default=_order(voucher, voucher.name),
+		)
 
 	def open_before(self, invoice: str, when: _Order) -> Decimal:
 		"""The amount of the invoice open before the voucher at ``when``."""
