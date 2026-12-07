@@ -890,3 +890,74 @@ class IstTest(TestCase):
 	def test_bei_ist_the_payments_received_are_needed(self):
 		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
 			calculate(self.LINES, IST_SPLIT)
+
+
+DERIVED_PAYMENT = "Payment Entry:ZE-9"
+IST_DERIVED_SPLIT = split(
+	replace(
+		IST_MAPPING,
+		checks=(TaxCheck("Umsatzsteuer nicht fällig 19 %", ("8400",), ("1766",), derived_base="81"),),
+	)
+)
+
+
+class IstDerivedBaseTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 is the tax moved to the due accounts by the payments received, divided by the
+	rate (§ 13 Abs. 1 Nr. 1 Buchst. b UStG). A base derived for an invoice that books the tax not yet due without a base
+	account of the Verprobung, here a sale of an asset on an unmapped account, shows the invoice, not the payment: it
+	takes part in the Verprobung and feeds no line of the annual return, as it feeds no Kennzahl of the Voranmeldung."""
+
+	INVOICE = (
+		line("1400", debit="119.00", voucher="RE-9"),
+		line("2315", credit="100.00", voucher="RE-9"),
+		line("1766", credit="19.00", voucher="RE-9"),
+	)
+	PAYMENT_LINES = (
+		line("1200", debit="119.00", voucher=DERIVED_PAYMENT),
+		line("1400", credit="119.00", voucher=DERIVED_PAYMENT),
+		line("1766", debit="19.00", voucher=DERIVED_PAYMENT),
+		line("1776", credit="19.00", voucher=DERIVED_PAYMENT),
+	)
+	PAID = Receipts(
+		(
+			Receipt(
+				payment=DERIVED_PAYMENT,
+				posting_date=date(2026, 5, 4),
+				invoice="RE-9",
+				allocated=Decimal("119.00"),
+				invoice_tax={"1766": Decimal("19.00")},
+				transferred_before={},
+				settles=True,
+			),
+		),
+		(
+			TransferLine(
+				DERIVED_PAYMENT, "1766", "Actual", False, "Deduct", Decimal("19.00"), "Umbuchung RE-9"
+			),
+			TransferLine(DERIVED_PAYMENT, "1776", "Actual", False, "Add", Decimal("19.00"), "Umbuchung RE-9"),
+		),
+	)
+	OPEN = Receipts(
+		(),
+		(),
+		open_invoices=(OpenInvoice("RE-9", {"1766": Decimal("19.00")}, {}, settled=False),),
+		not_due_balances={"1766": Decimal("19.00")},
+	)
+
+	def test_a_derived_base_of_a_paid_invoice_counts_once_through_its_payment(self):
+		lines = (*self.INVOICE, *self.PAYMENT_LINES)
+		month = calculate_ustva(lines, IST_DERIVED_SPLIT.mapping, receipts=self.PAID)
+		result = calculate(lines, IST_DERIVED_SPLIT, receipts=self.PAID)
+		self.assertEqual(month.values["81"].amount, Decimal("100.00"))
+		self.assertEqual([base.voucher for base in result.ustva.derived], ["RE-9"])
+		self.assertEqual(amounts(result, "E3003303", "E3003304"), (Decimal("100.00"), Decimal("19.00")))
+		self.assertTrue(result.ready, (result.checks, result.ustva.receipts))
+
+	def test_a_derived_base_of_an_open_invoice_feeds_no_line(self):
+		month = calculate_ustva(self.INVOICE, IST_DERIVED_SPLIT.mapping, receipts=self.OPEN)
+		result = calculate(self.INVOICE, IST_DERIVED_SPLIT, receipts=self.OPEN)
+		self.assertNotIn("81", month.values)
+		self.assertEqual([base.voucher for base in result.ustva.derived], ["RE-9"])
+		self.assertNotIn("E3003303", result.values)
+		self.assertNotIn("E3003304", result.values)
+		self.assertTrue(result.ready, result.checks)
