@@ -1,0 +1,42 @@
+{
+ "actions": [],
+ "creation": "2026-12-07 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "year",
+  "taxation"
+ ],
+ "fields": [
+  {
+   "fieldname": "year",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Year",
+   "reqd": 1
+  },
+  {
+   "description": "Soll taxes the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG), Ist the vereinnahmten Entgelte, as the Finanzamt permitted it (§ 20 UStG).",
+   "fieldname": "taxation",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Taxation",
+   "options": "Soll\nIst",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-07 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Steuerbote",
+ "name": "VAT Return Taxation Year",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
