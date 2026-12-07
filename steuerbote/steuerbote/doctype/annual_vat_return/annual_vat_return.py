@@ -15,7 +15,12 @@ transmission through ERiC are those of AnnualFiling and Transmittable. This cont
   else of its filed E-Bilanz (revenue.py), with the threshold in euros of the Vorperiodenvergleich of the VAT Return
   Settings as the tolerance: a difference beyond it is a hint, never an error. Bei Ist the hint names the change of
   the accounts not yet due in the year.
-- Kz 133 states the taxation of the year: vereinbarte Entgelte under Soll, vereinnahmte bei Ist (bridge.details).
+- Berechnen refuses a VAT Return Mapping for another taxation than that of the year (vat_return
+  .require_mapping_of_the_taxation), as the Voranmeldung does, and keeps the taxation of the year on the return.
+- Kz 133 states the taxation the lines were computed under, as Berechnen kept it: vereinbarte Entgelte under Soll,
+  vereinnahmte bei Ist (bridge.details). A return whose year the settings tax otherwise since then, or whose mapping
+  no longer fits the year, is neither filed, sent, checked through ERiC nor made into a file until Berechnen runs
+  again (check_filing, check_transmittable).
 - „Bereit“ follows from the findings and the checks of the core together: the Verprobung passes and no account
   watched at the blocking level has a balance (AnnualResult.ready), every Voranmeldungszeitraum is filed or waived with
   a reason (Soll.ready), the reconciliation leaves no rest (Reconciliation.ready), and no rule of the Jahresdokumentation
@@ -64,12 +69,17 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge, layout, revenue
 from steuerbote.steuerbote.doctype.elster_transmission.transmission import Transmittable
 from steuerbote.steuerbote.doctype.vat_return import bridge as vat_return_bridge
-from steuerbote.steuerbote.doctype.vat_return.vat_return import settings_for, statutory_tax_of
+from steuerbote.steuerbote.doctype.vat_return.vat_return import (
+	MAPPING_DOCTYPE,
+	require_mapping_of_the_taxation,
+	settings_for,
+	statutory_tax_of,
+)
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import xml_errors
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
 from steuerbote.suppliers import load_vouchers
 from steuerbote.ustjahr import calculation, form, reconciliation, rules, soll, split
-from steuerbote.ustva import carried
+from steuerbote.ustva import Taxation, carried
 from steuerbote.ustva.defaults import TIMING_ACCOUNTS
 from steuerbote.ustva.years import UnknownYearError
 
@@ -90,6 +100,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		"sondervorauszahlung",
 		"soll_computed",
 		"payment_due",
+		"taxation",
 	)
 
 	# The hooks of the base.
@@ -105,6 +116,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		with core_errors():
 			annual_split = ustjahr_sources.annual_split(self.company, year)
 			mapping = annual_split.mapping
+			require_mapping_of_the_taxation(settings, mapping.taxation, year)
 			lines = ustjahr_sources.year_lines(self.company, year)
 			manual = self._lines(bridge.manual_lines, stored)
 			vouchers = load_vouchers(self.company, lines, mapping)
@@ -151,6 +163,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			"soll_credited": found_soll.credited,
 			"sondervorauszahlung": found_soll.sondervorauszahlung,
 			"soll_computed": previous if previous is not None else found_soll.computed,
+			"taxation": mapping.taxation.value,
 		}
 		unmapped = replace(result.ustva, unmapped=result.unmapped)
 		return Calculation(
@@ -222,6 +235,10 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			to_amount(stored.get(fieldname)) == amount for fieldname, amount in self._amounts().items()
 		)
 
+	def check_filing(self) -> None:
+		"""Filing, Senden and the file of the return need the taxation of its year (_require_the_taxation_of_the_year)."""
+		self._require_the_taxation_of_the_year()
+
 	def correction_values(self) -> dict[str, Any]:
 		"""A Berichtigung starts with the statements of the company, the Bescheiddaten, the Grundstücke of line 95 and the
 		reasons for the periods without a Voranmeldung; its Vorauszahlungssoll is the Kz 816 of this return."""
@@ -243,6 +260,11 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		return bool(cint(self.bescheid))
 
 	# Transmittable.
+
+	def check_transmittable(self) -> None:
+		"""Prüfen and Testsenden, like Senden, need the taxation of the year (_require_the_taxation_of_the_year)."""
+		super().check_transmittable()
+		self._require_the_taxation_of_the_year()
 
 	def datenart(self) -> eric_datenart.Datenart:
 		"""The Datenart USt of the year of the return."""
@@ -399,10 +421,35 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			correction=bool(cint(self.is_correction)),
 			began=date_of_establishment(self.company),
 			advisor=ustjahr_sources.advisor(self.company, year),
-			taxation=settings_for(self.company).taxation_for(year),
+			taxation=self._taxation(),
 		)
 		with core_errors():
 			return bridge.filed_values(year, rows, self._soll(), details)
+
+	def _taxation(self) -> Taxation:
+		"""The taxation Berechnen computed the lines under; a return calculated before Steuerbote kept it was computed
+		under Soll, the only taxation Steuerbote had then."""
+		return Taxation(self.get("taxation") or Taxation.SOLL)
+
+	def _require_the_taxation_of_the_year(self) -> None:
+		"""A return goes to the Finanzamt only with the taxation its year has in the VAT Return Settings now: its mapping
+		is for that taxation (require_mapping_of_the_taxation), and Berechnen computed its lines and Kz 133 under it.
+		After a change of the taxation of the year the lines read the turnover of the other taxation, the vereinbarten
+		instead of the vereinnahmten Entgelte or the other way round (§ 16 Abs. 1 Satz 1, § 20 UStG), so the return is
+		calculated again first."""
+		settings = settings_for(self.company)
+		year = cint(self.year)
+		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
+			mapping = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
+			require_mapping_of_the_taxation(settings, Taxation(mapping or Taxation.SOLL), year)
+		of_the_year = settings.taxation_for(year)
+		if self._taxation() is not of_the_year:
+			frappe.throw(
+				_(
+					"{0} was calculated under the taxation {1}, but the VAT Return Settings tax {2} as {3}: calculate it again, so that its lines and Kz 133 follow the taxation of the year."
+				).format(self.name, self._taxation().value, year, of_the_year.value),
+				title=_("Annual VAT Return"),
+			)
 
 	def _grundstuecke(self) -> tuple[dict[str, object], ...]:
 		if not cint(self.kz370):

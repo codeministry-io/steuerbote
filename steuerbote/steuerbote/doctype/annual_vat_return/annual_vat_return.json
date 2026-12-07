@@ -14,6 +14,7 @@
   "column_break_head",
   "status",
   "ready",
+  "taxation",
   "deadline",
   "fiscal_year",
   "from_date",
@@ -165,6 +166,16 @@
    "fieldtype": "Check",
    "label": "Ready to File",
    "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.taxation == \"Ist\"",
+   "description": "The Besteuerung of the year of the return in the VAT Return Settings, as Berechnen found it.",
+   "fieldname": "taxation",
+   "fieldtype": "Select",
+   "label": "Taxation",
+   "no_copy": 1,
+   "options": "Soll\nIst",
    "read_only": 1
   },
   {
@@ -704,7 +715,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-25 20:30:00.000000",
+ "modified": "2026-12-07 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "Annual VAT Return",
