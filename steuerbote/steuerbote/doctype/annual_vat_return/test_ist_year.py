@@ -143,11 +143,54 @@ class TestIstYear(IntegrationTestCase):
 
 	def test_kz_133_states_the_vereinnahmten_entgelte_for_a_year_bei_ist_and_the_vereinbarten_else(self):
 		"""„Die Steuer wurde berechnet nach 2 = vereinnahmten Entgelten (§ 20 UStG)“ for the year the settings make Ist,
-		1 = vereinbarten Entgelten for a year under Soll (form USt 2 A 2026, line 21)."""
+		1 = vereinbarten Entgelten for a year under Soll (form USt 2 A 2026, line 21; test_bridge for Soll). Kz 133 is
+		the taxation the lines were computed under, which Berechnen keeps on the return: settings that tax the year
+		otherwise since then do not change it, they hold the return until Berechnen runs again."""
 		doc = self.calculated()
+		self.assertEqual(doc.taxation, "Ist")
 		self.assertEqual(kz_133(doc.nutzdaten("00000")), "2")
 		with patch.object(VATReturnSettings, "taxation_for", lambda _settings, _year: Taxation.SOLL):
-			self.assertEqual(kz_133(frappe.get_doc(DOCTYPE, doc.name).nutzdaten("00000")), "1")
+			self.assertEqual(kz_133(frappe.get_doc(DOCTYPE, doc.name).nutzdaten("00000")), "2")
+
+	def test_berechnen_refuses_a_mapping_for_another_taxation_than_that_of_the_year(self):
+		"""A company with a mapping for Ist, such as the defaults of its latest year give it, and a year 2026 under Soll:
+		Berechnen of the Umsatzsteuererklärung 2026 refuses the mapping as the Voranmeldung does
+		(vat_return.require_mapping_of_the_taxation), instead of failing in the core."""
+		doc = frappe.get_doc({"doctype": DOCTYPE, "company": COMPANY, "year": YEAR}).insert()
+		with (
+			patch.object(VATReturnSettings, "taxation_for", lambda _settings, _year: Taxation.SOLL),
+			self.assertRaises(frappe.ValidationError) as raised,
+		):
+			doc.calculate()
+		self.assertIn(
+			f"The VAT Return Mapping of {COMPANY} is for the taxation Ist, but the VAT Return Settings tax {YEAR} as "
+			"Soll",
+			str(raised.exception),
+		)
+
+	def test_a_return_whose_year_is_taxed_otherwise_since_berechnen_is_neither_filed_nor_sent(self):
+		"""Calculated bei Ist, then the settings tax the year as Soll: the return is not filed, sent, checked through
+		ERiC or made into a file, whether the mapping still is for Ist or was changed to Soll as well, until Berechnen
+		computes its lines under the taxation of the year."""
+		doc = self.calculated()
+		self.assertEqual((doc.status, doc.ready), ("Bereit", 1))
+		mapping_taxation = frappe.db.get_value("VAT Return Mapping", COMPANY, "taxation")
+		self.addCleanup(frappe.db.set_value, "VAT Return Mapping", COMPANY, "taxation", mapping_taxation)
+		with patch.object(VATReturnSettings, "taxation_for", lambda _settings, _year: Taxation.SOLL):
+			for mapping in ("Ist", "Soll"):
+				frappe.db.set_value("VAT Return Mapping", COMPANY, "taxation", mapping)
+				stored = frappe.get_doc(DOCTYPE, doc.name)
+				for check in (
+					stored.check_fit_for_filing,
+					stored.check_transmittable,
+					stored.check_can_be_sent,
+					stored.require_fit_for_export,
+				):
+					with (
+						self.subTest(mapping=mapping, check=check.__name__),
+						self.assertRaises(frappe.ValidationError),
+					):
+						check()
 
 	def test_the_lines_of_the_year_take_the_entgelte_received_and_the_return_is_ready(self):
 		doc = self.calculated()
