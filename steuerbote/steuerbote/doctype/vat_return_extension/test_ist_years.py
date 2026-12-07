@@ -19,6 +19,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from steuerbote.dauerfrist.period import sondervorauszahlung_deadline
 from steuerbote.steuerbote import deadlines
 from steuerbote.steuerbote.report.offene_fristen.offene_fristen import execute
 from steuerbote.tests import helpers
@@ -38,8 +39,8 @@ TODAY = f"{YEAR}-01-20 06:00:00"
 HORIZON = 200
 # The settings and the annual settings were made in the year, after the deadlines of the previous year.
 SINCE = f"{YEAR}-01-04 08:00:00"
-# A holiday of the company on the tenth of February, the day the Sondervorauszahlung falls due.
-HOLIDAY = f"{YEAR}-02-10"
+# The calendar of a year comes back after 28 years, so these years hold every weekday of 10 February.
+CALENDAR_CYCLE = 28
 # Kz 83 of each month of the previous year, as filed: twelve months make a base whose eleventh part is Kz 38.
 KZ83 = Decimal("1100.00")
 EU_DELIVERY = Decimal("2000.00")
@@ -69,6 +70,15 @@ FORM_FIELDS = (
 	"sondervorauszahlung",
 	"findings",
 )
+
+
+def holiday_and_moved_due(year: int) -> tuple[date, date]:
+	"""A holiday of the company on the day the Sondervorauszahlung of ``year`` falls due, and the day it moves the
+	Sondervorauszahlung to."""
+	return date(year, 2, 10), date(year, 2, 11)
+
+
+HOLIDAY, MOVED_DUE = holiday_and_moved_due(YEAR)
 
 
 def money(value) -> Decimal:
@@ -112,7 +122,7 @@ class TestIstYears(IntegrationTestCase):
 					"holiday_list_name": holidays,
 					"from_date": f"{PRIOR_YEAR}-01-01",
 					"to_date": f"{YEAR + 1}-12-31",
-					"holidays": [{"holiday_date": HOLIDAY, "description": "Testtag"}],
+					"holidays": [{"holiday_date": HOLIDAY.isoformat(), "description": "Testtag"}],
 				}
 			).insert(ignore_permissions=True)
 		frappe.db.set_value("Company", COMPANY, "default_holiday_list", holidays)
@@ -224,5 +234,16 @@ class TestIstYears(IntegrationTestCase):
 			(money(under_soll["form"]["base"]), money(under_soll["form"]["sondervorauszahlung"])),
 			(money(KZ83 * 12), money(KZ83 * 12 / 11)),
 		)
-		self.assertIn((SVZ, str(YEAR), date(YEAR, 2, 11)), under_soll["reminder"])
+		self.assertIn((SVZ, str(YEAR), MOVED_DUE), under_soll["reminder"])
 		self.assertIn("<Kz38>1200</Kz38>", under_soll["ust1h"])
+
+	def test_the_holiday_moves_the_sondervorauszahlung_in_every_year_the_twin_may_run_in(self):
+		"""The holiday lies on the day the Sondervorauszahlung falls due and moves it, whatever weekday 10 February
+		of the year is, so that a year change needs no edit of this test."""
+		for year in range(YEAR, YEAR + CALENDAR_CYCLE):
+			holiday, moved_due = holiday_and_moved_due(year)
+			with self.subTest(year=year):
+				self.assertEqual(
+					(sondervorauszahlung_deadline(year), sondervorauszahlung_deadline(year, {holiday})),
+					(holiday, moved_due),
+				)
