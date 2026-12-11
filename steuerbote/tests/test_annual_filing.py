@@ -11,10 +11,12 @@ from decimal import Decimal
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.translate import get_translations_from_csv
 from frappe.utils import add_days, flt, getdate, today
 
 from steuerbote import __version__
 from steuerbote.jahresmeldung import corrections, lifecycle, overrides
+from steuerbote.steuerbote.doctype.annual_vat_return.bridge import UNTEXTED_RULE
 from steuerbote.tests import annual_document
 from steuerbote.tests.annual_document import (
 	ACCOUNTS_DOCTYPE,
@@ -659,6 +661,36 @@ class TestPrint(AnnualFilingTestCase):
 		annex = self.printed(doc)
 		self.assertIn("Anhang: alle Hinweise", annex)
 		self.assertIn("Die Journalbuchung JV-3 bewegt ein Steuerkonto.", annex)
+
+	def test_a_rule_without_its_official_text_prints_without_the_sentence_for_the_operator(self):
+		"""The sentence about the missing ERiC documentation addresses the operator of the server. The table Befunde
+		keeps it; every printout of an annual document leaves it out of errors, hints by kind and the annex alike,
+		in the language Berechnen stored the finding in, and prints rule and condition."""
+		operator = "STEUERBOTE_ERIC_DOC_DIR"
+		german = get_translations_from_csv("de", "steuerbote")[UNTEXTED_RULE]
+		error = {
+			"finding": "30094",
+			"severity": "Fehler",
+			"text": german.format("30094", "KeinFeldAngegeben(E3001101)"),
+		}
+		hints = [
+			{"finding": "30008", "severity": "Hinweis", "text": UNTEXTED_RULE.format("30008", condition)}
+			for condition in ("FeldNichtAngegeben(E3000401)", "FeldNichtAngegeben(E3000402)")
+		]
+		doc = self.calculated(*LINES, error, *hints)
+		self.assertTrue(all(operator in row.text for row in doc.findings if row.code in ("30094", "30008")))
+		frappe.form_dict.all_hints = 1
+		self.addCleanup(frappe.form_dict.pop, "all_hints", None)
+		text = self.printed(doc)
+		self.assertNotIn(operator, text)
+		for expected in (
+			"Fehler | 30094 | Die Regel 30094 von ERiC schlägt an: KeinFeldAngegeben(E3001101). |",
+			"30008 | 2 | ERiC rule 30008 applies: FeldNichtAngegeben(E3000401). |",
+			"30008 | ERiC rule 30008 applies: FeldNichtAngegeben(E3000402). |",
+		):
+			with self.subTest(expected=expected):
+				self.assertIn(expected, text)
+		self.assertTrue(all(operator in row.text for row in doc.findings if row.code in ("30094", "30008")))
 
 	def test_a_filed_berichtigung_names_what_it_corrects_and_how_and_when_it_was_filed(self):
 		first = self.filed(self.calculated())
