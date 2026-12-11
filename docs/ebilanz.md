@@ -185,7 +185,7 @@ Ein Mussfeld, das als NIL geht, hat keinen Betrag und steht nicht im Ausdruck. D
 So sieht die erste Seite des Ausdrucks aus, mit den erfundenen Daten der Browsertests:
 
 <p>
-  <a href="bilder/druck-ebilanz.png"><img src="bilder/druck-ebilanz.png" width="400" alt="Ausdruck der E-Bilanz 2026, erste Seite: Kopf mit Bilanzstichtag, Bilanzierungsstandard und HGB-Taxonomie, dann die Bilanz in Kontoform mit Aktiva und Passiva und die Gewinn- und Verlustrechnung"></a>
+  <a href="bilder/druck-ebilanz.png"><img src="bilder/druck-ebilanz.png" width="400" alt="Ausdruck der E-Bilanz 2026, erste Seite: Kopf mit Bilanzstichtag, Bilanzierungsstandard und HGB-Taxonomie, dann die Bilanz in Kontoform mit Aktiva und Passiva, die Gewinn- und Verlustrechnung und der steuerliche Betriebsvermögensvergleich"></a>
 </p>
 
 ## Bericht „E-Bilanz Positionen“

@@ -177,8 +177,8 @@ Die Befunde druckt es wie jede Jahresmeldung: jeden Fehler mit seiner Bestätigu
 So sehen die ersten beiden Seiten des Ausdrucks aus, mit den erfundenen Daten der Browsertests:
 
 <p>
-  <a href="bilder/druck-umsatzsteuererklaerung.png"><img src="bilder/druck-umsatzsteuererklaerung.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis F des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24 und der Summe der Steuer"></a>
-  <a href="bilder/druck-umsatzsteuererklaerung-seite-2.png"><img src="bilder/druck-umsatzsteuererklaerung-seite-2.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, zweite Seite: die Abschnitte G bis K mit der Leistung nach § 13b UStG, der Vorsteuer und der Berechnung der zu entrichtenden Umsatzsteuer bis zur Abschlusszahlung in Kz 820"></a>
+  <a href="bilder/druck-umsatzsteuererklaerung.png"><img src="bilder/druck-umsatzsteuererklaerung.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis H des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24, der Leistung nach § 13b UStG in Zeile 71 und den nicht steuerbaren Leistungen in Zeile 80"></a>
+  <a href="bilder/druck-umsatzsteuererklaerung-seite-2.png"><img src="bilder/druck-umsatzsteuererklaerung-seite-2.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, zweite Seite: die Abschnitte I bis K mit der Vorsteuer und der Berechnung der zu entrichtenden Umsatzsteuer bis zur Abschlusszahlung in Kz 820, darunter das Vorauszahlungssoll"></a>
 </p>
 
 ## Grenzen

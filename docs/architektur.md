@@ -667,7 +667,7 @@ Alle Klassen des Druckformats beginnen mit `sb-`. Das Druck-Stylesheet von Frapp
 So sieht der Ausdruck aus, mit den erfundenen Daten der Browsertests:
 
 <p>
-  <a href="bilder/druck-voranmeldung.png"><img src="bilder/druck-voranmeldung.png" width="400" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 bis zur Umsatzsteuer in Zeile 37, unten Tag der Erstellung und Seite 1 von 2"></a>
+  <a href="bilder/druck-voranmeldung.png"><img src="bilder/druck-voranmeldung.png" width="400" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 über die Umsatzsteuer in Zeile 37 bis zur verbleibenden Vorauszahlung in Zeile 50, unten Tag der Erstellung und Seite 1 von 2"></a>
 </p>
 
 ## Druckformat „Zusammenfassende Meldung“

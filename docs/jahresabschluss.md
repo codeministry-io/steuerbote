@@ -207,7 +207,7 @@ So sehen die erste Seite des Ausdrucks und die der Vorschau der Offenlegung aus,
 
 <p>
   <a href="bilder/druck-jahresabschluss.png"><img src="bilder/druck-jahresabschluss.png" width="400" alt="Ausdruck des Jahresabschlusses zum 31.12.2026 einer Kleinstkapitalgesellschaft, erste Seite: Kopf mit Größenklasse und Offenlegung, die Bilanz in Kontoform mit Vorjahr und die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren"></a>
-  <a href="bilder/druck-vorschau-offenlegung.png"><img src="bilder/druck-vorschau-offenlegung.png" width="400" alt="Vorschau der Offenlegung des Jahresabschlusses zum 31.12.2026, erste Seite: Hinterlegung der Bilanz mit den Angaben unter der Bilanz, die Gewinn- und Verlustrechnung nicht offengelegt, darunter die Bilanz in Kontoform, Firma, Sitz und Register und die Unterzeichnung"></a>
+  <a href="bilder/druck-vorschau-offenlegung.png"><img src="bilder/druck-vorschau-offenlegung.png" width="400" alt="Vorschau der Offenlegung des Jahresabschlusses zum 31.12.2026, erste Seite: Hinterlegung der Bilanz mit den Angaben unter der Bilanz, die Gewinn- und Verlustrechnung nicht offengelegt, darunter die Bilanz in Kontoform, Firma, Sitz und Register, die Unterzeichnung und der Upload zum Unternehmensregister"></a>
 </p>
 
 ## Für die E-Bilanz
