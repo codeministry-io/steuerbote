@@ -23,6 +23,8 @@
   <a href="docs/bilder/voranmeldung.png"><img src="docs/bilder/voranmeldung.png" width="820" alt="Umsatzsteuer-Voranmeldung Oktober 2026 nach Berechnen: die Kennzahlen 81, 46, 47, 21, 67 und 83 mit Betrag laut Vordruck, Korrektur und gemeldetem Betrag, darunter die Summen mit Umsatzsteuer, Vorsteuer und Kz 83, bereit zur Abgabe"></a>
 </p>
 
+<div align="center">
+
 <table width="820">
   <tr>
     <td align="center" valign="top" width="25%">
@@ -39,6 +41,8 @@
     </td>
   </tr>
 </table>
+
+</div>
 
 <p align="center"><sub>Alle Daten in den Bildern sind erfundene Beispielwerte.</sub></p>
 
