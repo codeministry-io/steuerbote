@@ -362,10 +362,10 @@ class ColumnWidthsTest(TestCase):
 		the part of the Abschreibungen keep 19 mm, which leaves 13 mm for „Position und Wertart“, whose longest word is
 		12 mm wide with the padding."""
 		template = print_formats()["e_bilanz"][1]
-		self.assertIn(
-			'<col class="sb-num{% if column in WIDE_ASSET_COLUMNS %} sb-wide{% endif %}">', template
-		)
 		self.assertIn('{%- set WIDE_ASSET_COLUMNS = ("Umbuchungen", "Zuschreibungen") -%}', template)
+		wide = '{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>'
+		self.assertIn(f"<col{wide}", template)
+		self.assertIn(f"<th{wide}{{{{ column | e }}}}</th>", template)
 
 	def test_the_kontennachweis_holds_konto_in_one_word(self):
 		"""„Konto“ is 7.6 mm long in bold Nimbus Sans of 7.5 pt, 10.3 mm with the padding of its cell, more than the

@@ -73,7 +73,7 @@
 		<colgroup>
 			<col>
 			{%- for column in columns %}
-			<col class="sb-num{% if column in WIDE_ASSET_COLUMNS %} sb-wide{% endif %}">
+			<col{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>
 			{%- endfor %}
 		</colgroup>
 {%- endmacro -%}
@@ -168,7 +168,7 @@
 			<tr>
 				<th>Position und Wertart</th>
 				{%- for column in columns %}
-				<th class="sb-num{% if column in WIDE_ASSET_COLUMNS %} sb-wide{% endif %}">{{ column | e }}</th>
+				<th{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>{{ column | e }}</th>
 				{%- endfor %}
 			</tr>
 		</thead>
