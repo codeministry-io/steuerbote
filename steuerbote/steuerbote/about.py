@@ -35,8 +35,8 @@ def steuerbote_version() -> str:
 
 
 def steuerbote_pdf_generator() -> str:
-	"""The PDF generator a print format is rendered for, „chrome“ or „wkhtmltopdf“, which get_print of Frappe sets in
-	the form_dict before it renders the print view; empty for the preview in the browser."""
+	"""The PDF generator a print format is rendered for, „wkhtmltopdf“, „chrome“ or „PlutoPrint“, which get_print of
+	Frappe sets in the form_dict before it renders the print view; empty for the preview in the browser."""
 	import frappe
 
 	return (getattr(frappe.local, "form_dict", None) or {}).get("pdf_generator") or ""

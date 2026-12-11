@@ -56,14 +56,14 @@
 {%- endmacro -%}
 {%- macro account_columns() -%}
 		<colgroup>
-			<col class="sb-line">
+			<col class="sb-konto">
 			<col>
 			<col class="sb-num">
 		</colgroup>
 {%- endmacro -%}
 {%- macro account_row(account) -%}
 		<tr>
-			<td class="sb-line">{{ account.number | e }}</td>
+			<td class="sb-konto">{{ account.number | e }}</td>
 			<td>{{ account.label | e }}</td>
 			<td class="sb-num">{{ account.amount }}</td>
 		</tr>
@@ -220,7 +220,7 @@
 		<thead>
 			<tr class="sb-caption"><th colspan="3"><h2>Kontennachweis</h2></th></tr>
 			<tr>
-				<th class="sb-line">Konto</th>
+				<th class="sb-konto">Konto</th>
 				<th>Bezeichnung</th>
 				<th class="sb-num">Kontosaldo</th>
 			</tr>
