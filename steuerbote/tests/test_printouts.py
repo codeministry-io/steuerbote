@@ -328,3 +328,113 @@ class RepeatedRowsTest(TestCase):
 			),
 		)
 		self.assertEqual(printouts.lonely_table_heads(found, MARGINS), [])
+
+
+class FootInMarginTest(TestCase):
+	def test_accepts_a_foot_in_the_bottom_margin(self):
+		self.assertEqual(printouts.foot_in_margin(pages(("Zeile",), ("Zeile",)), MARGINS), [])
+
+	def test_names_a_foot_a_generator_moved_into_the_body(self):
+		"""A generator that stacks the margin of the page on the foot, which is as high as the margin, prints it a
+		margin higher, and the head a margin lower."""
+		found = [framed(45.5, 59, 267, 1, 1)]
+		self.assertEqual(
+			printouts.foot_in_margin(found, MARGINS),
+			["Seite 1: Fuß bei 267,0 mm über dem unteren Rand bei 279,0 mm"],
+		)
+
+	def test_check_reports_it(self):
+		self.assertEqual(
+			printouts.check([framed(45.5, 59, 267, 1, 1)], Expectations(pages=(1, 1))),
+			["Seite 1: Fuß bei 267,0 mm über dem unteren Rand bei 279,0 mm"],
+		)
+
+
+def printed(*texts: str) -> list[Page]:
+	"""One page whose body holds the texts as its lines, as pdftotext reads its words."""
+	return pages(texts)
+
+
+class WordsOfTest(TestCase):
+	def test_reads_the_words_of_the_text_and_not_of_styles_or_scripts(self):
+		found = printouts.words_of(
+			"<html><head><title>Titel</title><style>.sb-print { color: #000; }</style></head>"
+			"<body><table><tr><th>Laut Voranmeldungen</th><td>1.000,00</td></tr></table>"
+			"<script>var hidden = 1;</script></body></html>"
+		)
+		self.assertTrue({"Laut", "Voranmeldungen", "1.000,00"} <= found)
+		self.assertFalse({"Titel", ".sb-print", "color:", "hidden"} & found)
+
+	def test_cells_and_breaks_end_a_word_inline_elements_do_not(self):
+		found = printouts.words_of("<td>Kz</td><td>83</td>Summe<br>Euro <b>Um</b>satz")
+		self.assertTrue({"Kz", "83", "Summe", "Euro", "Umsatz"} <= found)
+		self.assertNotIn("Kz83", found)
+		self.assertNotIn("SummeEuro", found)
+
+	def test_a_code_may_break_after_its_hyphens(self):
+		found = printouts.words_of("<td>SONDERVORAUSZAHLUNG-KZ39</td>")
+		self.assertTrue({"SONDERVORAUSZAHLUNG-KZ39", "SONDERVORAUSZAHLUNG-", "KZ39"} <= found)
+		self.assertNotIn("SONDERVORAUSZAHLUN", found)
+
+	def test_a_word_may_break_at_its_soft_hyphen_with_a_hyphen(self):
+		found = printouts.words_of("<th>Summe der Bemessungs&shy;grundlagen</th>")
+		self.assertTrue({"Bemessungsgrundlagen", "Bemessungs-", "grundlagen"} <= found)
+
+	def test_a_word_may_break_at_a_wbr_and_after_a_slash(self):
+		found = printouts.words_of("<td>bs.ass.<wbr>currAss</td><td>Vorauszahlung/Überschuss</td>")
+		self.assertTrue({"bs.ass.currAss", "bs.ass.", "currAss", "Vorauszahlung/", "Überschuss"} <= found)
+
+
+class BrokenWordsTest(TestCase):
+	def test_accepts_whole_words_and_parts_at_their_breaks(self):
+		words = printouts.words_of(
+			"<th>Summe der Bemessungs&shy;grundlagen</th><td>SONDERVORAUSZAHLUNG-KZ39</td>"
+		)
+		found = printed("Summe der Bemessungs-", "grundlagen", "SONDERVORAUSZAHLUNG-", "KZ39")
+		self.assertEqual(printouts.broken_words(found, words | {"Seite", "von"}), [])
+
+	def test_reads_the_hyphens_the_generators_print_at_a_soft_hyphen(self):
+		words = printouts.words_of("<th>Bemessungs&shy;grundlagen</th>") | {"Seite", "von"}
+		for hyphen in ("\u200b\u2010", "\xad-"):
+			with self.subTest(hyphen=hyphen):
+				self.assertEqual(printouts.broken_words(printed(f"Bemessungs{hyphen}"), words), [])
+
+	def test_names_a_column_head_broken_inside_a_word(self):
+		words = printouts.words_of("<th>Laut Voranmeldungen</th><th>Konto</th>") | {"Seite", "von"}
+		found = printed("Laut Voranmeldung", "en", "Kont", "o")
+		self.assertEqual(
+			printouts.broken_words(found, words),
+			[
+				"Seite 1: „Voranmeldung“ ist ein Wort, das ohne Trennstrich bricht",
+				"Seite 1: „en“ ist ein Wort, das ohne Trennstrich bricht",
+				"Seite 1: „Kont“ ist ein Wort, das ohne Trennstrich bricht",
+				"Seite 1: „o“ ist ein Wort, das ohne Trennstrich bricht",
+			],
+		)
+
+	def test_names_a_code_broken_where_it_has_no_hyphen(self):
+		words = printouts.words_of("<td>SONDERVORAUSZAHLUNG-KZ39</td>") | {"Seite", "von"}
+		self.assertEqual(
+			printouts.broken_words(printed("SONDERVORAUSZAHLUN", "G-KZ39"), words),
+			[
+				"Seite 1: „SONDERVORAUSZAHLUN“ ist ein Wort, das ohne Trennstrich bricht",
+				"Seite 1: „G-KZ39“ ist ein Wort, das ohne Trennstrich bricht",
+			],
+		)
+
+	def test_leaves_numbers_and_page_numbers_alone(self):
+		self.assertEqual(
+			printouts.broken_words(printed("1.000,00", "10:15"), frozenset({"Seite", "von"})), []
+		)
+
+	def test_check_reports_them_where_the_words_are_known(self):
+		found = printed("Kont", "o")
+		self.assertEqual(printouts.check(found, Expectations(pages=(1, 1), last_page_lines=1)), [])
+		words = printouts.words_of("<th>Konto</th>") | {"Seite", "von"}
+		self.assertEqual(
+			printouts.check(found, Expectations(pages=(1, 1), words=words)),
+			[
+				"Seite 1: „Kont“ ist ein Wort, das ohne Trennstrich bricht",
+				"Seite 1: „o“ ist ein Wort, das ohne Trennstrich bricht",
+			],
+		)
