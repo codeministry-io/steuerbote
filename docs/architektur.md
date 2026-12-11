@@ -664,6 +664,12 @@ Das Druckformat liest nur die Meldung und die Einstellungen ihres Unternehmens. 
 
 Alle Klassen des Druckformats beginnen mit `sb-`. Das Druck-Stylesheet von Frappe gestaltet allgemeine Klassen wie `label` selbst, als Inline-Element in 75 % der Schriftgröße; eigene Klassen halten diese Regeln vom Ausdruck fern.
 
+So sieht der Ausdruck aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-voranmeldung.png"><img src="bilder/druck-voranmeldung.png" width="400" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 bis zur Umsatzsteuer in Zeile 37, unten Tag der Erstellung und Seite 1 von 2"></a>
+</p>
+
 ## Druckformat „Zusammenfassende Meldung“
 
 Das Druckformat gibt eine Zusammenfassende Meldung im Stil der Voranmeldung aus, auf A4, schwarz und grau, ohne Logo und ohne Briefkopf: im Kopf Unternehmen, eigene USt-IdNr., Meldezeitraum, Fälligkeit, Meldeart, Name und Status der Meldung und, wenn vermerkt, den Tag der Abgabe; dann die Zeilen der Datei je USt-IdNr. und Art mit dem Kunden, bei einer Berichtigung mit „Bisher gemeldet“, die Summen je Art, die Korrekturen mit Begründung und die Anmerkungen. Es rechnet nichts: Die Zeilen sind die mit „In der Datei“, die Summen addieren ihre gemeldeten Beträge. Auch hier beginnen alle Klassen mit `sb-`.

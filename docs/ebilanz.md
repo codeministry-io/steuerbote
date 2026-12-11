@@ -182,6 +182,12 @@ Das Druckformat „E-Bilanz“ gibt die E-Bilanz mit den Bezeichnungen der Taxon
 
 Ein Mussfeld, das als NIL geht, hat keinen Betrag und steht nicht im Ausdruck. Die Abschnitte gibt `e_bilanz_print()` des Belegs mit `print_sections()` aus `electronic_balance_sheet/layout.py`; das Druckformat rechnet nichts. Es ist das Standard-Druckformat des Belegs, über den Property Setter in `steuerbote/fixtures/property_setter.json`.
 
+So sieht die erste Seite des Ausdrucks aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-ebilanz.png"><img src="bilder/druck-ebilanz.png" width="400" alt="Ausdruck der E-Bilanz 2026, erste Seite: Kopf mit Bilanzstichtag, Bilanzierungsstandard und HGB-Taxonomie, dann die Bilanz in Kontoform mit Aktiva und Passiva und die Gewinn- und Verlustrechnung"></a>
+</p>
+
 ## Bericht „E-Bilanz Positionen“
 
 Der Bericht zeigt für ein Unternehmen, ein Jahr und eine Bilanzart die Positionen der E-Bilanz als Baum, jede Position unter der übergeordneten, und darunter die Konten, aus denen sie besteht, mit ihren Salden. Er liest die abgegebene E-Bilanz, die keine Berichtigung ersetzt hat, sonst den neuesten Entwurf, so wie „Berechnen“ ihn geschrieben hat (`report/e_bilanz_positionen/rows.py`, ohne Frappe).
