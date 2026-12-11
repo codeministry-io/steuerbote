@@ -5,9 +5,7 @@ preview of the print view as the words of the printout: the title and the number
 N“ on every page, the running foot in the bottom margin, no word broken without a hyphen. Its first page, and the
 second where the part that matters is printed there, are the pictures of the printouts, druck-*.png under --output,
 named as in docs/bilder, beside the whole PDF as druck-*.pdf. The Dauerfristverlängerung of the seed has no picture:
-without a filed Voranmeldung of the year before, its printout holds nothing but zeros. Nor has the Zusammenfassende
-Meldung, whose head of the column of the amounts breaks „Bemessungsgrundlagen“ without a hyphen; its printout is
-checked all the same.
+without a filed Voranmeldung of the year before, its printout holds nothing but zeros.
 
 The module imports neither pytest nor Playwright, see conftest.py.
 """
@@ -70,24 +68,24 @@ def pictured(
 
 def test_the_voranmeldung_prints_the_kennzahlen_in_the_order_of_the_form(desk, expect, records, screenshots):
 	name, title = records["vat_return"], f"Umsatzsteuer-Voranmeldung {data.YEAR}"
-	pdf = drucken(desk, expect, "VAT Return", name, title)
-	pictured(pdf, name, title, screenshots, "druck-voranmeldung")
+	printout = drucken(desk, expect, "VAT Return", name, title)
+	pictured(printout, name, title, screenshots, "druck-voranmeldung")
 
 
 def test_the_zusammenfassende_meldung_prints_its_lines_and_the_sums_of_each_art(
 	desk, expect, records, screenshots
 ):
 	name, title = records["statement"], "Zusammenfassende Meldung"
-	pdf = drucken(desk, expect, "Recapitulative Statement", name, f"{title} {data.MONTH_LABEL}")
-	pictured(pdf, name, title, screenshots, "druck-zusammenfassende-meldung", pages=())
+	printout = drucken(desk, expect, "Recapitulative Statement", name, f"{title} {data.MONTH_LABEL}")
+	pictured(printout, name, title, screenshots, "druck-zusammenfassende-meldung")
 
 
 def test_the_umsatzsteuererklaerung_prints_the_form_and_the_vorauszahlungssoll(
 	desk, expect, base_url, screenshots
 ):
 	name, title = annual_vat_return.seeded_return(desk, base_url), f"Umsatzsteuererklärung {data.YEAR}"
-	pdf = drucken(desk, expect, annual_vat_return.DOCTYPE, name, title)
-	pictured(pdf, name, title, screenshots, "druck-umsatzsteuererklaerung", pages=(1, 2))
+	printout = drucken(desk, expect, annual_vat_return.DOCTYPE, name, title)
+	pictured(printout, name, title, screenshots, "druck-umsatzsteuererklaerung", pages=(1, 2))
 
 
 def test_the_koerperschaftsteuererklaerung_prints_the_form_with_its_anlagen(
@@ -95,29 +93,29 @@ def test_the_koerperschaftsteuererklaerung_prints_the_form_with_its_anlagen(
 ):
 	doctype = income_tax.CORPORATE
 	name, title = income_tax.seeded(desk, base_url, doctype), f"{income_tax.TITLES[doctype]} {data.YEAR}"
-	pdf = drucken(desk, expect, doctype, name, title)
-	pictured(pdf, name, title, screenshots, "druck-koerperschaftsteuererklaerung", pages=(1, 2))
+	printout = drucken(desk, expect, doctype, name, title)
+	pictured(printout, name, title, screenshots, "druck-koerperschaftsteuererklaerung", pages=(1, 2))
 
 
 def test_the_gewerbesteuererklaerung_prints_the_form_and_the_berechnung(desk, expect, base_url, screenshots):
 	doctype = income_tax.TRADE
 	name, title = income_tax.seeded(desk, base_url, doctype), f"{income_tax.TITLES[doctype]} {data.YEAR}"
-	pdf = drucken(desk, expect, doctype, name, title)
-	pictured(pdf, name, title, screenshots, "druck-gewerbesteuererklaerung")
+	printout = drucken(desk, expect, doctype, name, title)
+	pictured(printout, name, title, screenshots, "druck-gewerbesteuererklaerung")
 
 
 def test_the_e_bilanz_prints_the_bilanz_in_kontoform(desk, expect, base_url, screenshots):
 	name, title = ebilanz.seeded(desk, base_url), f"E-Bilanz {data.YEAR}"
-	pdf = drucken(desk, expect, ebilanz.DOCTYPE, name, title)
-	pictured(pdf, name, title, screenshots, "druck-ebilanz")
+	printout = drucken(desk, expect, ebilanz.DOCTYPE, name, title)
+	pictured(printout, name, title, screenshots, "druck-ebilanz")
 
 
 def test_the_jahresabschluss_prints_the_bilanz_and_the_gewinn_und_verlustrechnung(
 	desk, expect, base_url, screenshots
 ):
 	name, title = annual_accounts.seeded(desk, base_url), f"Jahresabschluss zum 31.12.{data.YEAR}"
-	pdf = drucken(desk, expect, annual_accounts.DOCTYPE, name, title)
-	pictured(pdf, name, title, screenshots, "druck-jahresabschluss")
+	printout = drucken(desk, expect, annual_accounts.DOCTYPE, name, title)
+	pictured(printout, name, title, screenshots, "druck-jahresabschluss")
 
 
 def test_the_vorschau_der_offenlegung_is_the_pdf_of_what_the_register_shows(desk, base_url, screenshots):
