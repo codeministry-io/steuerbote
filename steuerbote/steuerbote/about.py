@@ -1,6 +1,7 @@
-"""Über Steuerbote: who makes Steuerbote and where its source, documentation, issues and disclaimer are, the block at
-the bottom of the workspace Steuern and on the page Steuerbote einrichten (about_block.py serves it to the desk). The
-block loads nothing from another site; its links open in a new tab and tell their target nothing of the site."""
+"""Über Steuerbote: who makes Steuerbote and where its source, documentation, issues, community chat and disclaimer
+are, the block at the bottom of the workspace Steuern and on the page Steuerbote einrichten (about_block.py serves it to
+the desk). The block loads nothing from another site; its links open in a new tab and tell their target nothing of the
+site."""
 
 from collections.abc import Callable
 from html import escape
@@ -13,10 +14,12 @@ BLOCK = "Über Steuerbote"
 REPOSITORY = "https://github.com/encircle360-oss/steuerbote"
 LOGO = "/assets/steuerbote/images/steuerbote-logo.svg"
 SERVICES = "https://encircle360.com/?ref=steuerbote"
+COMMUNITY = "https://matrix.to/#/#oss:encircle360.com"
 LINKS = (
 	("Source Code", REPOSITORY),
 	("Documentation", f"{REPOSITORY}/tree/main/docs"),
 	("Report a Problem", f"{REPOSITORY}/issues"),
+	("Community (Matrix)", COMMUNITY),
 	("Disclaimer", f"{REPOSITORY}/blob/main/docs/haftungsausschluss.md"),
 )
 TITLE = "About Steuerbote"
