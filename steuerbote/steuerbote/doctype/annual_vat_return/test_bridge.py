@@ -485,6 +485,32 @@ class FindingsTest(TestCase):
 			"directory in the environment variable STEUERBOTE_ERIC_DOC_DIR of the web and worker processes.",
 		)
 
+	def test_a_printout_shows_rule_and_condition_without_the_sentence_for_the_operator(self):
+		"""The sentence about the missing documentation addresses the operator of the server: the form keeps it, paper
+		shows the rule and its condition alone, in the language Berechnen stored the finding in."""
+		found = [form.Finding("30089", form.Severity.HINT, RULE, ("30089", "KeinFeldAngegeben(E3001401)"))]
+		german = (
+			"Die Regel {0} von ERiC schlägt an: {1}. Den amtlichen Text der Regel gibt die Jahresdokumentation der "
+			"ERiC-Dokumentation, die dieser Server nicht hat: Der Betreiber nennt ihr Verzeichnis in der "
+			"Umgebungsvariablen STEUERBOTE_ERIC_DOC_DIR des Web- und der Worker-Prozesse."
+		)
+		wordings = (bridge.UNTEXTED_RULE, german)
+		(english,) = bridge.findings(found, lambda template: template, None)
+		(stored,) = bridge.findings(found, lambda template: german, None)
+		self.assertEqual(
+			bridge.printed_text(english.text, wordings),
+			"ERiC rule 30089 applies: KeinFeldAngegeben(E3001401).",
+		)
+		self.assertEqual(
+			bridge.printed_text(stored.text, wordings),
+			"Die Regel 30089 von ERiC schlägt an: KeinFeldAngegeben(E3001401).",
+		)
+
+	def test_a_printout_shows_every_other_finding_as_stored(self):
+		for text in ("Ein Konto ohne Zuordnung hat einen Saldo.", "", "ERiC rule 30089 applies: X."):
+			with self.subTest(text=text):
+				self.assertEqual(bridge.printed_text(text, (bridge.UNTEXTED_RULE, "Ohne Platzhalter.")), text)
+
 	def test_reads_the_official_text_of_each_rule_from_the_rows_of_the_documentation(self):
 		rows = [
 			("USt2A", {"Fehlercode": "30089", "Fehler- /Hinweistext": " Bitte die Dauer angeben. "}),
