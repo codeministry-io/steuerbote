@@ -1,0 +1,112 @@
+"""The printouts of the documents of the seed as a person gets them on paper: Drucken in the print view of each
+document prints the PDF of the PDF generator of the site, and the Vorschau der Offenlegung of the Jahresabschluss is
+the PDF it attaches. Each PDF carries the title and the number of its document and „Seite n von N“ on every page.
+Its first page, and the second where the part that matters is printed there, are the pictures of the printouts,
+druck-*.png under --output, named as in docs/bilder. The Dauerfristverlängerung of the seed has no picture: without a
+filed Voranmeldung of the year before, its printout holds nothing but zeros.
+
+The module imports neither pytest nor Playwright, see conftest.py.
+"""
+
+from pathlib import Path
+
+from steuerbote.tests import printouts
+from steuerbote.tests.e2e import data
+from steuerbote.tests.e2e import test_annual_accounts as annual_accounts
+from steuerbote.tests.e2e import test_annual_vat_return as annual_vat_return
+from steuerbote.tests.e2e import test_ebilanz as ebilanz
+from steuerbote.tests.e2e import test_income_tax_returns as income_tax
+from steuerbote.tests.e2e.pictures import picture_of_page
+from steuerbote.tests.e2e.test_print_button import pages_of
+
+OFFENLEGUNG = "Offenlegung"
+
+
+def picture_name(picture: str, page: int) -> str:
+	"""The file of the picture of a page: the first page under the name of the picture, any other with its number."""
+	return f"{picture}.png" if page == 1 else f"{picture}-seite-{page}.png"
+
+
+def drucken(desk, expect, doctype: str, name: str, title: str) -> bytes:
+	"""Open the print view of the document in its default print format, a format of Steuerbote, and click Drucken."""
+	desk.open(f"/desk/print/{doctype}/{name}")
+	preview = desk.page.locator("iframe").filter(visible=True).content_frame.locator("body")
+	expect(preview).to_contain_text(title)
+	pdf, opened = desk.printed()
+	assert opened == [], f"Drucken opened {opened} instead of printing the PDF"
+	return pdf
+
+
+def pictured(pdf: bytes, name: str, title: str, screenshots: Path, picture: str, pages=(1,)) -> None:
+	"""Check the PDF of the document and save the pictures of its pages."""
+	assert pdf.startswith(b"%PDF"), pdf[:200]
+	printed = pages_of(pdf)
+	assert len(printed) >= max(pages), f"{len(printed)} pages, the pictures show page {max(pages)}"
+	assert printouts.page_numbers(printed) == []
+	assert printouts.on_every_page(printed, [name, title]) == []
+	for page in pages:
+		picture_of_page(pdf, screenshots / picture_name(picture, page), page)
+
+
+def test_the_voranmeldung_prints_the_kennzahlen_in_the_order_of_the_form(desk, expect, records, screenshots):
+	name, title = records["vat_return"], f"Umsatzsteuer-Voranmeldung {data.YEAR}"
+	pdf = drucken(desk, expect, "VAT Return", name, title)
+	pictured(pdf, name, title, screenshots, "druck-voranmeldung")
+
+
+def test_the_zusammenfassende_meldung_prints_its_lines_and_the_sums_of_each_art(
+	desk, expect, records, screenshots
+):
+	name, title = records["statement"], "Zusammenfassende Meldung"
+	pdf = drucken(desk, expect, "Recapitulative Statement", name, f"{title} {data.MONTH_LABEL}")
+	pictured(pdf, name, title, screenshots, "druck-zusammenfassende-meldung")
+
+
+def test_the_umsatzsteuererklaerung_prints_the_form_and_the_vorauszahlungssoll(
+	desk, expect, base_url, screenshots
+):
+	name, title = annual_vat_return.seeded_return(desk, base_url), f"Umsatzsteuererklärung {data.YEAR}"
+	pdf = drucken(desk, expect, annual_vat_return.DOCTYPE, name, title)
+	pictured(pdf, name, title, screenshots, "druck-umsatzsteuererklaerung", pages=(1, 2))
+
+
+def test_the_koerperschaftsteuererklaerung_prints_the_form_with_its_anlagen(
+	desk, expect, base_url, screenshots
+):
+	doctype = income_tax.CORPORATE
+	name, title = income_tax.seeded(desk, base_url, doctype), f"{income_tax.TITLES[doctype]} {data.YEAR}"
+	pdf = drucken(desk, expect, doctype, name, title)
+	pictured(pdf, name, title, screenshots, "druck-koerperschaftsteuererklaerung", pages=(1, 2))
+
+
+def test_the_gewerbesteuererklaerung_prints_the_form_and_the_berechnung(desk, expect, base_url, screenshots):
+	doctype = income_tax.TRADE
+	name, title = income_tax.seeded(desk, base_url, doctype), f"{income_tax.TITLES[doctype]} {data.YEAR}"
+	pdf = drucken(desk, expect, doctype, name, title)
+	pictured(pdf, name, title, screenshots, "druck-gewerbesteuererklaerung")
+
+
+def test_the_e_bilanz_prints_the_bilanz_in_kontoform(desk, expect, base_url, screenshots):
+	name, title = ebilanz.seeded(desk, base_url), f"E-Bilanz {data.YEAR}"
+	pdf = drucken(desk, expect, ebilanz.DOCTYPE, name, title)
+	pictured(pdf, name, title, screenshots, "druck-ebilanz")
+
+
+def test_the_jahresabschluss_prints_the_bilanz_and_the_gewinn_und_verlustrechnung(
+	desk, expect, base_url, screenshots
+):
+	name, title = annual_accounts.seeded(desk, base_url), f"Jahresabschluss zum 31.12.{data.YEAR}"
+	pdf = drucken(desk, expect, annual_accounts.DOCTYPE, name, title)
+	pictured(pdf, name, title, screenshots, "druck-jahresabschluss")
+
+
+def test_the_vorschau_der_offenlegung_is_the_pdf_of_what_the_register_shows(desk, base_url, screenshots):
+	name = annual_accounts.opened(desk, base_url)
+	response = desk.run_doc_method(
+		"make_disclosure_preview", desk.menu_item(OFFENLEGUNG, "Vorschau der Offenlegung").click
+	)
+	assert response.ok, f"make_disclosure_preview answered {response.status}: {response.text()[:2000]}"
+	attached = desk.page.request.get(f"{base_url}{response.json()['message']}")
+	assert attached.ok, f"{attached.url} answered {attached.status}"
+	title = f"Vorschau der Offenlegung 31.12.{data.YEAR}"
+	pictured(attached.body(), name, title, screenshots, "druck-vorschau-offenlegung")
