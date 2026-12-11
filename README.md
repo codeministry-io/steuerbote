@@ -268,6 +268,8 @@ Jeder Beitrag zählt. Du musst kein Steuerprofi sein, wir helfen beim Einstieg.
 
 Wer dauerhaft Verantwortung übernehmen möchte, zeigt das am einfachsten durch Pull Requests und Hilfe in Issues und Discussions und schreibt dann an **oss@encircle360.com**. Ein Bereich reicht, es muss nicht das ganze Projekt sein.
 
+Wer die Projekte einsetzt, steht bei ERP-Germany unter [Im Einsatz bei](https://github.com/encircle360-oss/erp-germany/blob/main/ADOPTERS.md).
+
 ## Support und professionelle Dienstleistungen
 
 ### Community-Support
