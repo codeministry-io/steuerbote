@@ -22,6 +22,7 @@ class AboutBlockTest(IntegrationTestCase):
 			about.REPOSITORY,
 			f"{about.REPOSITORY}/tree/main/docs",
 			f"{about.REPOSITORY}/issues",
+			"https://matrix.to/#/#oss:encircle360.com",
 			f"{about.REPOSITORY}/blob/main/docs/haftungsausschluss.md",
 			"https://encircle360.com/?ref=steuerbote",
 		):
