@@ -30,7 +30,7 @@ Bestandteil von [ERP-Germany](https://github.com/encircle360-oss/erp-germany), d
 <table width="820">
   <tr>
     <td align="center" valign="top" width="25%">
-      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="195" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 bis zur Umsatzsteuer in Zeile 37, unten Tag der Erstellung und Seite 1 von 2"></a><br><sub>Ausdruck der Voranmeldung</sub>
+      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="195" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 über die Umsatzsteuer in Zeile 37 bis zur verbleibenden Vorauszahlung in Zeile 50, unten Tag der Erstellung und Seite 1 von 2"></a><br><sub>Ausdruck der Voranmeldung</sub>
     </td>
     <td align="center" valign="top" width="25%">
       <a href="docs/bilder/zusammenfassende-meldung.png"><img src="docs/bilder/zusammenfassende-meldung.png" width="195" alt="Zusammenfassende Meldung Oktober 2026 mit einer Meldezeile für eine österreichische USt-IdNr., Art S, 2.000 €, laut Bestätigung gültig, darunter die Summen, ein Hinweis unter den Befunden und der Abgleich mit der Voranmeldung"></a><br><sub>Zusammenfassende Meldung</sub>
@@ -159,11 +159,11 @@ Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Tes
 <table>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="280" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 bis zur Umsatzsteuer in Zeile 37, unten Tag der Erstellung und Seite 1 von 2"></a><br>
+      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="280" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 über die Umsatzsteuer in Zeile 37 bis zur verbleibenden Vorauszahlung in Zeile 50, unten Tag der Erstellung und Seite 1 von 2"></a><br>
       Die Umsatzsteuer-Voranmeldung in Reihenfolge und Wortlaut des Vordrucks USt 1 A, zum Abgleich mit der Steuerberatung oder zum Übertragen in Mein ELSTER.
     </td>
     <td align="center" valign="top">
-      <a href="docs/bilder/druck-umsatzsteuererklaerung.png"><img src="docs/bilder/druck-umsatzsteuererklaerung.png" width="280" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis F des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24 und der Summe der Steuer"></a><br>
+      <a href="docs/bilder/druck-umsatzsteuererklaerung.png"><img src="docs/bilder/druck-umsatzsteuererklaerung.png" width="280" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis H des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24, der Leistung nach § 13b UStG in Zeile 71 und den nicht steuerbaren Leistungen in Zeile 80"></a><br>
       Die Umsatzsteuererklärung Abschnitt für Abschnitt wie der Vordruck USt 2 A, die Vorlage zum Eintragen in Mein ELSTER.
     </td>
   </tr>
@@ -175,6 +175,12 @@ Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Tes
     <td align="center" valign="top">
       <a href="docs/bilder/druck-jahresabschluss.png"><img src="docs/bilder/druck-jahresabschluss.png" width="280" alt="Ausdruck des Jahresabschlusses zum 31.12.2026 einer Kleinstkapitalgesellschaft, erste Seite: Kopf mit Größenklasse und Offenlegung, die Bilanz in Kontoform mit Vorjahr und die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren"></a><br>
       Der Jahresabschluss mit der Bilanz in Kontoform und der Gewinn- und Verlustrechnung, jeweils mit Vorjahr.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" colspan="2">
+      <a href="docs/bilder/druck-zusammenfassende-meldung.png"><img src="docs/bilder/druck-zusammenfassende-meldung.png" width="280" alt="Ausdruck der Zusammenfassenden Meldung Oktober 2026: Kopf mit Unternehmen, eigener USt-IdNr., Meldezeitraum, Fälligkeit und Meldeart, dann die Meldezeile des Kunden in Österreich mit seiner USt-IdNr., Art S für sonstige Leistungen und der Summe der Bemessungsgrundlagen, darunter die Summen je Art"></a><br>
+      Die Zusammenfassende Meldung mit ihren Zeilen je USt-IdNr. und Art und den Summen je Art, zum Abgleich mit der Steuerberatung.
     </td>
   </tr>
 </table>

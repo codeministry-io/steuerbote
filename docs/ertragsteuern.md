@@ -315,7 +315,7 @@ So sehen die ersten beiden Seiten der Körperschaftsteuererklärung und die erst
 <p>
   <a href="bilder/druck-koerperschaftsteuererklaerung.png"><img src="bilder/druck-koerperschaftsteuererklaerung.png" width="400" alt="Ausdruck der Körperschaftsteuererklärung 2026, als vorläufig gekennzeichnet, erste Seite: Kopf mit Unternehmen, Geschäftsjahr und Vorgang, dann die Zeilen des Vordrucks KSt 1 mit Rechtsform, Wirtschaftsjahr und dem Anteilseigner"></a>
   <a href="bilder/druck-koerperschaftsteuererklaerung-seite-2.png"><img src="bilder/druck-koerperschaftsteuererklaerung-seite-2.png" width="400" alt="Ausdruck der Körperschaftsteuererklärung 2026, zweite Seite: die Anlagen GK, ZVE und WA und der Vordruck KSt 1 F, vom Jahresüberschuss über die Einkünfte aus Gewerbebetrieb zum zu versteuernden Einkommen und zur Körperschaftsteuer"></a>
-  <a href="bilder/druck-gewerbesteuererklaerung.png"><img src="bilder/druck-gewerbesteuererklaerung.png" width="400" alt="Ausdruck der Gewerbesteuererklärung 2026, als vorläufig gekennzeichnet, erste Seite: Kopf mit Unternehmen, Geschäftsjahr und der Körperschaftsteuererklärung des Jahres, dann die Zeilen des Vordrucks GewSt 1 A mit Betriebsstätte, Gewinn aus Gewerbebetrieb und Mietzinsen"></a>
+  <a href="bilder/druck-gewerbesteuererklaerung.png"><img src="bilder/druck-gewerbesteuererklaerung.png" width="400" alt="Ausdruck der Gewerbesteuererklärung 2026, als vorläufig gekennzeichnet, erste Seite: Kopf mit Unternehmen, Geschäftsjahr und der Körperschaftsteuererklärung des Jahres, dann die Zeilen des Vordrucks GewSt 1 A mit Betriebsstätte, Gewinn aus Gewerbebetrieb und Mietzinsen, darunter die Berechnung vom Gewinn aus Gewerbebetrieb bis zur Abschlusszahlung"></a>
 </p>
 
 ## Bericht „Ertragsteuer-Kontennachweis“

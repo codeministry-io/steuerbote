@@ -10,6 +10,7 @@ import html
 import itertools
 import re
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 
 # 1 mm in PDF points.
 MM = 72 / 25.4
@@ -21,6 +22,34 @@ OVERPRINT = 0.8
 BLEED = 1.0
 # How far apart the same line may stand in the printouts of the two generators, in points.
 SAME_PLACE = 1 * MM
+
+# The headings of the print formats, none of which may end a page.
+HEADINGS = (
+	"Befunde",
+	"Berechnung",
+	"Anmerkungen",
+	"Bemerkungen",
+	"Abgabe",
+	"Offene Punkte",
+	"Bilanz",
+	"Kontennachweis",
+	"Überleitungsrechnung",
+	"Anlagenspiegel (brutto)",
+	"Steuerlicher Betriebsvermögensvergleich",
+	"Gewinn- und Verlustrechnung (Gesamtkostenverfahren)",
+	"Korrekturen gegenüber dem Hauptbuch",
+	"Korrekturen und Zeilen von Hand",
+	"Vorauszahlungssoll und Abschlusszahlung",
+	"Abgleich je Voranmeldungszeitraum",
+	"Abgleich je Kennzahl",
+	"Vordruck USt 1 H",
+	"Grundlage von Hand",
+	"Ergebnisverwendung",
+	"Angaben unter der Bilanz",
+	"Anhang",
+	"Feststellung und Unterzeichnung",
+	"Upload zum Unternehmensregister",
+)
 
 PAGE = re.compile(r'<page width="([\d.]+)" height="([\d.]+)">(.*?)</page>', re.DOTALL)
 WORD = re.compile(
@@ -58,7 +87,8 @@ class Margins:
 class Expectations:
 	"""What a printout must hold: its pages, the texts on every page, the headings that must not end a page, the
 	pairs of texts that must stand on the same page, the least number of lines of the body of a last page, texts it
-	must hold somewhere, such as one in the language it is printed in, and texts it must not hold anywhere."""
+	must hold somewhere, such as one in the language it is printed in, and texts it must not hold anywhere; the words
+	of its HTML (words_of), where it is known, which every word on its pages must be or be a part of."""
 
 	pages: tuple[int, int]
 	on_every_page: tuple[str, ...] = ()
@@ -68,6 +98,7 @@ class Expectations:
 	somewhere: tuple[str, ...] = ()
 	nowhere: tuple[str, ...] = ()
 	margins: Margins = field(default_factory=lambda: Margins(top=28, bottom=18, left=20, right=15))
+	words: frozenset[str] = frozenset()
 
 
 def read_bbox(xhtml: str) -> list[Page]:
@@ -239,6 +270,104 @@ def nowhere(pages, texts) -> list[str]:
 	]
 
 
+def foot_in_margin(pages, margins: Margins) -> list[str]:
+	"""The running foot with „Seite n von N“ stands in the bottom margin, where the stylesheet puts it; a generator
+	that adds the margin of the page to the foot instead moves it, and the head with it, into the body."""
+	problems = []
+	total = len(pages)
+	for number, page in enumerate(pages, start=1):
+		bottom = page.height - margins.bottom * MM
+		foot = [line for line in lines(page.words) if f"Seite {number} von {total}" in text_of(line)]
+		if foot and min(word.y0 for word in foot[-1]) < bottom - BLEED:
+			problems.append(
+				f"Seite {number}: Fuß bei {_mm(min(word.y0 for word in foot[-1]))} über dem unteren Rand "
+				f"bei {_mm(bottom)}"
+			)
+	return problems
+
+
+# Where a line may break inside a word of the HTML: after a hyphen or a slash, at a soft hyphen, which prints a
+# hyphen there, and at a <wbr>.
+SOFT_HYPHEN = "\xad"
+BREAK_HERE = "\x00"
+BREAKS_AFTER = "-/\u2010\u2011\u2013"
+# What the generators print for a soft hyphen at the end of a line, and the zero-width space wkhtmltopdf puts before
+# it, which pdftotext reads with the word.
+PRINTED_HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\xad": None, "\u200b": None})
+# The elements whose text is no word of the page, and those that stand inside a word without breaking it.
+UNPRINTED = {"style", "script", "title"}
+INLINE = {"a", "abbr", "b", "code", "em", "i", "small", "span", "strong", "sub", "sup", "u"}
+
+
+class _Text(HTMLParser):
+	"""The text of an HTML page: a space for every element that ends a word, BREAK_HERE for a <wbr>."""
+
+	def __init__(self):
+		super().__init__(convert_charrefs=True)
+		self.parts: list[str] = []
+		self.skipped = 0
+
+	def handle_starttag(self, tag, attrs):
+		if tag in UNPRINTED:
+			self.skipped += 1
+		self.parts.append(BREAK_HERE if tag == "wbr" else "" if tag in INLINE else " ")
+
+	def handle_endtag(self, tag):
+		if tag in UNPRINTED:
+			self.skipped = max(self.skipped - 1, 0)
+		self.parts.append("" if tag in INLINE or tag == "wbr" else " ")
+
+	def handle_data(self, data):
+		if not self.skipped:
+			self.parts.append(data)
+
+
+def _pieces(token: str) -> list[tuple[str, bool]]:
+	"""The parts of a word between the places a line may break it, each with whether it ends at a soft hyphen."""
+	pieces, current = [], ""
+	for char in token:
+		if char in (SOFT_HYPHEN, BREAK_HERE):
+			pieces.append((current, char == SOFT_HYPHEN))
+			current = ""
+		else:
+			current += char
+			if char in BREAKS_AFTER:
+				pieces.append((current, False))
+				current = ""
+	pieces.append((current, False))
+	return [(text, soft) for text, soft in pieces if text]
+
+
+def words_of(page_html: str) -> frozenset[str]:
+	"""Every word of the HTML of a printout and every part of it that a line may end or begin with."""
+	parser = _Text()
+	parser.feed(page_html)
+	parser.close()
+	words = set()
+	for token in "".join(parser.parts).split():
+		pieces = _pieces(token)
+		for start in range(len(pieces)):
+			for end in range(start, len(pieces)):
+				text = "".join(text for text, _soft in pieces[start : end + 1])
+				words.add(text)
+				if pieces[end][1] and end < len(pieces) - 1:
+					words.add(text + "-")
+	return frozenset(words)
+
+
+def broken_words(pages, words: frozenset[str]) -> list[str]:
+	"""No word on a page is anything but a word of the HTML or a part of one where a line may break it: a column head
+	broken into „Kont“ and „o“, or a code broken where it has no hyphen, prints parts that are no words. Numbers,
+	page numbers and the time of the printout are left alone."""
+	problems = []
+	for number, page in enumerate(pages, start=1):
+		for word in page.words:
+			text = word.text.translate(PRINTED_HYPHENS)
+			if any(char.isalpha() for char in text) and text not in words:
+				problems.append(f"Seite {number}: „{text}“ ist ein Wort, das ohne Trennstrich bricht")
+	return problems
+
+
 @dataclass(frozen=True)
 class Frame:
 	"""Where on a page the running head ends, the content begins and the running foot begins, in points from the top
@@ -298,6 +427,8 @@ def check(pages, expected: Expectations) -> list[str]:
 		*lonely_headings(pages, margins, expected.headings),
 		*lonely_table_heads(pages, margins),
 		*foot_fragments(pages, margins),
+		*foot_in_margin(pages, margins),
+		*(broken_words(pages, expected.words) if expected.words else ()),
 		*together(pages, expected.together),
 		*somewhere(pages, expected.somewhere),
 		*nowhere(pages, expected.nowhere),
