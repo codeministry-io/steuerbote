@@ -174,6 +174,13 @@ Das Druckformat „Umsatzsteuererklärung“ gibt die Erklärung in Reihenfolge 
 
 Die Befunde druckt es wie jede Jahresmeldung: jeden Fehler mit seiner Bestätigung, die Hinweise nach Art mit ihrer Zahl und einem Beispiel, etwa „JOURNALBUCHUNG-STEUERKONTO“ einmal für alle Journalbuchungen auf Steuerkonten; alle Hinweise einzeln stehen im Formular und, mit „Drucken mit allen Hinweisen“, in einem Anhang des Ausdrucks. Beträge in den Hinweisen stehen im deutschen Format, etwa 2.706,00 Euro. Einen Befund zu einer Regel der Jahresdokumentation zeigt Steuerbote mit dem amtlichen Fehler- oder Hinweistext der Regel und der Prüfbedingung dahinter, wenn die ERiC-Dokumentation auf dem Server liegt (`STEUERBOTE_ERIC_DOC_DIR`); ohne sie nur mit Regel und Prüfbedingung.
 
+So sehen die ersten beiden Seiten des Ausdrucks aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-umsatzsteuererklaerung.png"><img src="bilder/druck-umsatzsteuererklaerung.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis F des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24 und der Summe der Steuer"></a>
+  <a href="bilder/druck-umsatzsteuererklaerung-seite-2.png"><img src="bilder/druck-umsatzsteuererklaerung-seite-2.png" width="400" alt="Ausdruck der Umsatzsteuererklärung 2026, zweite Seite: die Abschnitte G bis K mit der Leistung nach § 13b UStG, der Vorsteuer und der Berechnung der zu entrichtenden Umsatzsteuer bis zur Abschlusszahlung in Kz 820"></a>
+</p>
+
 ## Grenzen
 
 - Die Steuer der Steuerzeilen aus der genauen Jahresgrundlage (Option B), Kz 177 = 0 bei einer Erklärung ohne Beträge und ob die Jahreserklärung allein eine Voranmeldung berichtigen darf, sind ungeprüft, siehe `steuerbote/ustjahr`.
