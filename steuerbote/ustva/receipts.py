@@ -15,28 +15,28 @@ does not reference belongs to none.
 The move expected per payment, invoice and rate:
 
 - a payment that does not settle the invoice moves the tax share of the amount allocated to it,
-  amount * rate / (100 + rate) (rounding.tax_share_of_payment);
+  amount * rate / (100 + rate), rounded to cents half up (rounding.tax_share_of_payment);
 - the payment that settles it moves the rest of the tax not yet due of the invoice, its tax on the account not yet due
   after its credit notes less its earlier moves, so that the moves of an invoice add up to its tax on the cent.
 
 They are compared on the cent, without tolerance, whatever the tolerance per voucher of the settings. The share is
 rounded to cents half up: no primary source names a rounding of the share (keine Primärquelle; Annahme des Betreibers,
 vorläufig, see rounding.tax_share_of_payment), and the rest on the settling payment keeps the moves of an invoice at
-its tax. The share takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an invoice whose every part
-carries that rate: every account the invoice credits in the ledger (``Receipt.invoice_accounts``) is its account not
-yet due or a base account of the Verprobung of that account. A part payment whose share has no whole cents, one that
-pays an invoice of two rates in part and one that pays in part an invoice with a part beside its rate that has no tax
-not yet due, such as a tax-free item, have no expected move; they are not compared here (``Transfer.expected`` is None)
-and are held as cases of their own. The result is one ordinary CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung
+its tax. The share takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an
+invoice whose every part carries that rate: every account the invoice credits in the ledger
+(``Receipt.invoice_accounts``) is its account not yet due or a base account of the Verprobung of that account. A part
+payment that pays an invoice of two rates in part and one that pays in part an invoice with a part beside its rate
+that has no tax not yet due, such as a tax-free item, have no expected move; they are not compared here
+(``Transfer.expected`` is None) and are held as cases of their own. The result is one ordinary CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung
 7 %“, with tolerance 0 and a Deviation per payment whose move differs, and per payment and invoice the base derived
 from the move next to the consideration received, the amount allocated less the moves.
 
 At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
 Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 1080673), so the balance is the tax of the open invoices after their credit notes less their moves up to that day.
-Again without tolerance: the rests are what the invoices and the moves booked, rounded shares included. A settled invoice with a rest on the
-account not yet due, and an open one moved beyond its tax, is a Deviation naming the invoice; a difference no invoice
-explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
+Again without tolerance: the rests are what the invoices and the moves booked, rounded shares included. A settled
+invoice with a rest on the account not yet due, and an open one moved beyond its tax, is a Deviation naming the
+invoice; a difference no invoice explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
 gegen offene Posten“ and the same for 7 %.
 
 Some cases need a treatment that no source read for this module settles. Until a Steuerberatung names it with its

@@ -62,11 +62,15 @@ def tax_share_of_payment(amount: Decimal, rate_percent: Decimal) -> Decimal:
 	vorläufig. None of the sources of docs/ustva-kennzahlen.md names a rounding of the share; commercial rounding to
 	the cent is the operator's assumption until a Steuerberatung confirms it, and the payment that settles the invoice
 	moves the rest of its tax, so that the moves add up to the tax the invoice shows. At 19 and 7 % an amount in whole
-	cents never contains exactly half a cent. The share is computed exactly, with fractions, and rounded once.
+	cents never contains exactly half a cent. The share is computed exactly, with fractions, and rounded once, from
+	the fraction, also for an amount beyond the precision of a Decimal division.
 	"""
 	share = Fraction(require_decimal(amount)) * Fraction(require_decimal(rate_percent))
 	share /= Fraction(HUNDRED) + Fraction(rate_percent)
-	return to_cents(Decimal(share.numerator) / Decimal(share.denominator))
+	cents = abs(share) * 100
+	whole = (2 * cents.numerator + cents.denominator) // (2 * cents.denominator)
+	# Built from its digits, since a Decimal operation would round a very large amount to the precision of the context.
+	return Decimal((int(share < 0 and whole > 0), tuple(int(digit) for digit in str(whole)), -2))
 
 
 def apportion_cents(parts: Sequence[Decimal], total: Decimal) -> tuple[Decimal, ...]:
