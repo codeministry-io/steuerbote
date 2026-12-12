@@ -657,7 +657,6 @@ IST_CASE_NAMES: MappingProxyType[Case, str] = MappingProxyType(
 		Case.OVERPAYMENT: "Überzahlung",
 		Case.CREDIT_AFTER_PAYMENT: "Gutschrift nach Zahlung oder Erstattung",
 		Case.PART_PAYMENT_OF_RATES: "Teilzahlung über mehrere Steuersätze",
-		Case.PART_PAYMENT_WITHOUT_CENTS: "Teilzahlung ohne genauen Steueranteil",
 		Case.CANCELLATION: "Storno der Zahlung",
 		Case.PAYMENT_TO_CUSTOMER: "Zahlung an einen Kunden",
 		Case.PAYMENT_IN_INVOICE: "Zahlung in der Rechnung",
@@ -727,11 +726,6 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 			return (
 				f"Die Zahlung gleicht Rechnung {facts} nicht aus, und die Rechnung hat mehr als einen Steuersatz oder "
 				"neben ihrem Steuersatz einen Teil ohne nicht fällige Steuer, etwa einen steuerfreien."
-			)
-		case Case.PART_PAYMENT_WITHOUT_CENTS:
-			return (
-				f"Der Steueranteil der Zahlung auf Rechnung {facts} geht nicht auf den Cent auf, und die Zahlung "
-				"gleicht die Rechnung nicht aus."
 			)
 		case Case.CANCELLATION:
 			*invoices, day = case.facts

@@ -52,21 +52,25 @@ def base_from_tax(tax: Decimal, rate_percent: Decimal) -> Decimal:
 	return to_cents(require_decimal(tax) * HUNDRED / require_decimal(rate_percent))
 
 
-def tax_share_of_payment(amount: Decimal, rate_percent: Decimal) -> Decimal | None:
-	"""The tax contained in an amount received at the rate, amount * rate / (100 + rate), in cents; None when the share
-	does not come out in whole cents.
+def tax_share_of_payment(amount: Decimal, rate_percent: Decimal) -> Decimal:
+	"""The tax contained in an amount received at the rate, amount * rate / (100 + rate), rounded to cents half up,
+	half a cent away from zero.
 
 	Bei Ist-Versteuerung the tax of a supply falls due with the consideration received (§ 13 Absatz 1 Nummer 1
-	Buchstabe b, § 20 UStG), and the books take it from the amount paid (DATEV Dok.-Nr. 1080673). How a share without
-	whole cents is to be rounded none of the sources of docs/ustva-kennzahlen.md says, so it is not rounded here: the
-	caller treats such a payment as a case a person settles. The share is computed exactly, with fractions, so that
-	no rounding of the division can make it look whole.
+	Buchstabe b, § 20 UStG, the Entgelt after § 10 Absatz 1 UStG), and the books take it from the amount paid (DATEV
+	Dok.-Nr. 1080673). How a share without whole cents is rounded: keine Primärquelle; Annahme des Betreibers,
+	vorläufig. None of the sources of docs/ustva-kennzahlen.md names a rounding of the share; commercial rounding to
+	the cent is the operator's assumption until a Steuerberatung confirms it, and the payment that settles the invoice
+	moves the rest of its tax, so that the moves add up to the tax the invoice shows. At 19 and 7 % an amount in whole
+	cents never contains exactly half a cent. The share is computed exactly, with fractions, and rounded once, from
+	the fraction, also for an amount beyond the precision of a Decimal division.
 	"""
 	share = Fraction(require_decimal(amount)) * Fraction(require_decimal(rate_percent))
 	share /= Fraction(HUNDRED) + Fraction(rate_percent)
-	if (share * 100).denominator != 1:
-		return None
-	return _without_negative_zero(Decimal(share.numerator) / Decimal(share.denominator)).quantize(CENT)
+	cents = abs(share) * 100
+	whole = (2 * cents.numerator + cents.denominator) // (2 * cents.denominator)
+	# Built from its digits, since a Decimal operation would round a very large amount to the precision of the context.
+	return Decimal((int(share < 0 and whole > 0), tuple(int(digit) for digit in str(whole)), -2))
 
 
 def apportion_cents(parts: Sequence[Decimal], total: Decimal) -> tuple[Decimal, ...]:

@@ -1586,10 +1586,6 @@ class SpikeCaseHintsTest(TestCase):
 				"Rechnung hat mehr als einen Steuersatz oder neben ihrem Steuersatz einen Teil ohne nicht fällige "
 				"Steuer, etwa einen steuerfreien."
 			),
-			ist_case(14, "Payment Entry:PE-1", facts=("RE-1",)): (
-				"Fall 14, Teilzahlung ohne genauen Steueranteil: Der Steueranteil der Zahlung auf Rechnung RE-1 geht "
-				"nicht auf den Cent auf, und die Zahlung gleicht die Rechnung nicht aus."
-			),
 			ist_case(15, "Payment Entry:PE-1", facts=("RE-1", "2027-02-03")): (
 				"Fall 15, Storno der Zahlung: Der Zahlungsbeleg zu Rechnung RE-1 ist am 3. Februar 2027 storniert, "
 				"außerhalb des Zeitraums der Zahlung oder nach dessen Abgabe."
