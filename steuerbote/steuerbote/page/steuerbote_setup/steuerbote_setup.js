@@ -38,7 +38,9 @@ frappe.pages["steuerbote-setup"].on_page_load = function (wrapper) {
 	});
 	const report = $('<div class="steuerbote-setup-report"></div>');
 	const about = $('<div class="steuerbote-about-block" style="margin-top: var(--margin-xl, 2rem);"></div>');
-	$(page.main).append(
+	// The body lines its content up with the company field, see steuerbote_setup.css.
+	const body = $('<div class="steuerbote-setup-body"></div>').appendTo(page.main);
+	body.append(
 		$('<p class="text-muted steuerbote-setup-intro"></p>').text(
 			__(
 				"Makes what a company needs for its filings and leaves what it has: the VAT Return Settings, the VAT Return Mapping, the Income Tax Mapping and the Balance Sheet Mapping with the defaults of SKR03 or SKR04 and, where § 18 Absatz 2 UStG decides it, the first Voranmeldungszeitraum. Then it checks what only the company settles, such as the start in Steuerbote, the deadlines and their reminder, the USt-IdNrn. and the ERiC Settings, and names what is open. A second run changes nothing."

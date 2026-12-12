@@ -256,3 +256,18 @@ class PrintoutsOfTheImageJobTest(TestCase):
 		upload = self.job[self.job.index("uses: actions/upload-artifact@") :]
 		self.assertIn("name: printouts-image", upload)
 		self.assertIn("if: always()", upload)
+
+
+class ChromiumStartTest(TestCase):
+	"""Frappe waits chromium_start_timeout seconds of the common site config, 10 by default, for headless Chromium
+	to start, and the first start on a runner can take longer. Both jobs that print give it a minute; --parse makes
+	the value a number, which Frappe compares with the seconds that have passed."""
+
+	def test_both_jobs_that_print_give_chromium_a_minute_to_start(self):
+		workflow = jobs((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))
+		for name in ("frappe", "printouts-image"):
+			with self.subTest(job=name):
+				job = workflow[name]
+				setting = "bench set-config -g --parse chromium_start_timeout 60"
+				self.assertIn(setting, job)
+				self.assertLess(job.index(setting), job.index("steuerbote.tests.print_proof.run"))

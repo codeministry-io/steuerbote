@@ -335,6 +335,7 @@ jobs:
         working-directory: /home/runner/frappe-bench
         run: |
           bench set-config -g chromium_path "$(command -v google-chrome)"
+          bench set-config -g --parse chromium_start_timeout 60
           bench --site test_site set-config host_name http://print-proof.invalid
           bench --site test_site execute steuerbote.tests.print_proof.run --kwargs "{'directory': '$RUNNER_TEMP/printouts'}"
 
@@ -436,6 +437,7 @@ jobs:
         working-directory: /home/runner/frappe-bench
         run: |
           bench set-config -g chromium_path "$(command -v google-chrome)"
+          bench set-config -g --parse chromium_start_timeout 60
           bench --site test_site set-config host_name http://print-proof.invalid
           bench --site test_site execute steuerbote.tests.print_proof.run --kwargs "{'directory': '$RUNNER_TEMP/printouts'}"
 
