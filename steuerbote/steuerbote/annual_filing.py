@@ -38,11 +38,13 @@ annual_print. The hooks a module implements, its fields and the API are listed i
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.translate import get_translations_from_csv
 from frappe.utils import cint, cstr, escape_html, fmt_money, getdate, now_datetime
 
 from steuerbote.elster import vorsatz as elster_vorsatz
@@ -60,6 +62,7 @@ from steuerbote.jahresmeldung.lifecycle import (
 )
 from steuerbote.steuerbote import guards
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
+from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	EXTERN,
 	MEIN_ELSTER,
@@ -973,7 +976,10 @@ class AnnualFiling(Filing):
 
 def printed_findings(rows: Sequence[Any], *, all_hints: bool = False) -> dict[str, Any]:
 	"""The findings as the print formats show them: every error with its acknowledgement, the hints by kind with their
-	number and the first of each, and every hint for an annex only when the print asks for it."""
+	number and the first of each, and every hint for an annex only when the print asks for it. A sentence for the
+	operator of the server stays in the form and off the paper (printed_text)."""
+	wordings = operator_hint_wordings()
+	rows = [printed_row(row, wordings) for row in rows]
 	errors = [row for row in rows if cint(row.get("blocking"))]
 	hints = [row for row in rows if not cint(row.get("blocking"))]
 	kinds: dict[str, dict[str, Any]] = {}
@@ -988,6 +994,31 @@ def printed_findings(rows: Sequence[Any], *, all_hints: bool = False) -> dict[st
 		"hint_kinds": list(kinds.values()),
 		"hints": hints if all_hints else [],
 	}
+
+
+def operator_hint_wordings() -> set[str]:
+	"""UNTEXTED_RULE in its source and in every language of the app: a finding keeps the language Berechnen ran in,
+	which need not be the language of the print."""
+	wordings = {annual_vat_return_bridge.UNTEXTED_RULE, _(annual_vat_return_bridge.UNTEXTED_RULE)}
+	for path in Path(frappe.get_app_path("steuerbote", "translations")).glob("*.csv"):
+		translated = get_translations_from_csv(path.stem, "steuerbote").get(
+			annual_vat_return_bridge.UNTEXTED_RULE
+		)
+		if translated:
+			wordings.add(translated)
+	return wordings
+
+
+def printed_row(row: Any, wordings: set[str]) -> Any:
+	"""A row of the table Befunde as the print shows it, a copy where its text changes, so that the document keeps
+	what it stored."""
+	text = cstr(row.get("text"))
+	printed = annual_vat_return_bridge.printed_text(text, wordings)
+	if printed == text:
+		return row
+	copy = frappe._dict(row.as_dict() if hasattr(row, "as_dict") else row)
+	copy.text = printed
+	return copy
 
 
 def fiscal_year_ending_in(company: str, year: int) -> frappe._dict:

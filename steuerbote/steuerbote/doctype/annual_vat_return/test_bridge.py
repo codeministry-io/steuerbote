@@ -464,28 +464,19 @@ class FindingsTest(TestCase):
 			),
 			Figures(),
 		)
+		advance = (
+			"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt "
+			"500.00 EUR ohne Zuordnung."
+		)
+		without_pair = (
+			"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
+			"Umbuchung auf ein fälliges Konto trägt."
+		)
 		self.assertEqual(
 			[(finding.code, finding.severity, finding.template, finding.values) for finding in found],
 			[
-				(
-					"SB-IST-FALL",
-					form.Severity.ERROR,
-					IST_CASE,
-					(
-						"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt "
-						"500.00 EUR ohne Zuordnung.",
-						"Payment Entry ZE-2, Kunde A",
-					),
-				),
-				(
-					"SB-IST-FALL",
-					form.Severity.ERROR,
-					IST_CASE_WITHOUT_VOUCHER,
-					(
-						"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
-						"Umbuchung auf ein fälliges Konto trägt.",
-					),
-				),
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE, (advance, "Payment Entry ZE-2, Kunde A")),
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (without_pair,)),
 			],
 		)
 		self.assertEqual(bridge.ist_case_findings((), Figures()), ())
@@ -529,6 +520,32 @@ class FindingsTest(TestCase):
 			"Jahresdokumentation of the ERiC documentation, which this server does not have: the operator names its "
 			"directory in the environment variable STEUERBOTE_ERIC_DOC_DIR of the web and worker processes.",
 		)
+
+	def test_a_printout_shows_rule_and_condition_without_the_sentence_for_the_operator(self):
+		"""The sentence about the missing documentation addresses the operator of the server: the form keeps it, paper
+		shows the rule and its condition alone, in the language Berechnen stored the finding in."""
+		found = [form.Finding("30089", form.Severity.HINT, RULE, ("30089", "KeinFeldAngegeben(E3001401)"))]
+		german = (
+			"Die Regel {0} von ERiC schlägt an: {1}. Den amtlichen Text der Regel gibt die Jahresdokumentation der "
+			"ERiC-Dokumentation, die dieser Server nicht hat: Der Betreiber nennt ihr Verzeichnis in der "
+			"Umgebungsvariablen STEUERBOTE_ERIC_DOC_DIR des Web- und der Worker-Prozesse."
+		)
+		wordings = (bridge.UNTEXTED_RULE, german)
+		(english,) = bridge.findings(found, lambda template: template, None)
+		(stored,) = bridge.findings(found, lambda template: german, None)
+		self.assertEqual(
+			bridge.printed_text(english.text, wordings),
+			"ERiC rule 30089 applies: KeinFeldAngegeben(E3001401).",
+		)
+		self.assertEqual(
+			bridge.printed_text(stored.text, wordings),
+			"Die Regel 30089 von ERiC schlägt an: KeinFeldAngegeben(E3001401).",
+		)
+
+	def test_a_printout_shows_every_other_finding_as_stored(self):
+		for text in ("Ein Konto ohne Zuordnung hat einen Saldo.", "", "ERiC rule 30089 applies: X."):
+			with self.subTest(text=text):
+				self.assertEqual(bridge.printed_text(text, (bridge.UNTEXTED_RULE, "Ohne Platzhalter.")), text)
 
 	def test_reads_the_official_text_of_each_rule_from_the_rows_of_the_documentation(self):
 		rows = [

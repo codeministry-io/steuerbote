@@ -6,8 +6,8 @@
 	on Frappe's print bundle, which a site may fail to load into wkhtmltopdf. A print format includes it first, then
 	the running head and foot, and wraps its content in <div class="sb-print">. The head is as high as the top margin
 	and the foot as high as the bottom margin, the gaps to the content inside them, so that both generators put them
-	in the same place: wkhtmltopdf sets them into the margins, the Chromium-based generator stacks them on margins of 0
-	(chromium.html). Neither sets the page option for the spacing of the header: Frappe 16.60 hands it to its
+	in the same place: wkhtmltopdf sets them into the margins, the Chromium-based generator and PlutoPrint stack them on
+	margins of 0 (chromium.html). Neither sets the page option for the spacing of the header: Frappe 16.60 hands it to its
 	Chromium-based generator as text and fails. Line heights, the padding of cells and the rules of tables are whole
 	pixels: wkhtmltopdf rounds each down to a pixel and Chromium keeps the fraction, so that with fractions every row
 	is higher with Chromium and its printouts run to more pages. A line outside a cell is at least 1.39 times as
@@ -238,6 +238,11 @@
 		width: 10mm;
 	}
 
+	.sb-print .sb-konto {
+		color: #555;
+		width: 13mm;
+	}
+
 	.sb-print .sb-kz,
 	.sb-print .sb-art {
 		text-align: center;
@@ -294,11 +299,11 @@
 	}
 
 	.sb-print .sb-code {
-		width: 40mm;
+		width: 43mm;
 	}
 
 	.sb-print .sb-ref {
-		width: 33mm;
+		width: 43mm;
 	}
 
 	.sb-print .sb-findings td {
@@ -314,6 +319,16 @@
 
 	.sb-print .sb-recon .sb-num {
 		width: 19mm;
+	}
+
+	.sb-print .sb-num.sb-wide,
+	.sb-print .sb-lines th.sb-num.sb-wide {
+		width: 34mm;
+	}
+
+	.sb-print .sb-recon .sb-num.sb-wide,
+	.sb-print .sb-recon th.sb-num.sb-wide {
+		width: 24mm;
 	}
 
 	.sb-print .sb-recon td,
@@ -480,6 +495,6 @@
 		top: 4mm;
 	}
 </style>
-{%- if steuerbote_pdf_generator() == "chrome" %}
+{%- if steuerbote_pdf_generator() in ("chrome", "PlutoPrint") %}
 {% include "steuerbote/templates/includes/print/chromium.html" %}
 {%- endif %}

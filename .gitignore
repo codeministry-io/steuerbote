@@ -30,3 +30,6 @@ steuerbote/eric/runtime/
 # Test sites and bench artefacts, and the screenshots of failed browser tests
 *.log
 test-results/
+
+# Git worktrees of local sessions
+.worktrees/

@@ -4,9 +4,13 @@
 	only when the print asks for it (all_hints). The table Befunde of the form holds every finding. The heading, the
 	head and the first row of each table stand in a table of their own inside its first row (sb-nest), which both
 	generators keep together; a repeated head would stand alone at the foot of a page with wkhtmltopdf whenever the
-	first row no longer fits there.
+	first row no longer fits there. A reference breaks after the dots of a position of the taxonomy, never inside a
+	part of it (breakable).
 -#}
 {%- set annual = annual if annual is defined else doc.annual_print() -%}
+{%- macro breakable(text) -%}
+	{%- for part in (text or "").split(".") -%}{{ part | e }}{% if not loop.last %}.<wbr>{% endif %}{%- endfor -%}
+{%- endmacro -%}
 {%- macro error_columns() -%}
 		<colgroup>
 			<col class="sb-kind">
@@ -20,7 +24,7 @@
 				<td class="sb-kind">{{ (row.severity or "") | e }}</td>
 				<td class="sb-code">{{ (row.code or "") | e }}</td>
 				<td>{{ (row.text or "") | e }}{% if row.acknowledged and row.acknowledgement_reason %}<br>Bestätigt: {{ row.acknowledgement_reason | e }}{% endif %}</td>
-				<td class="sb-ref">{{ (row.reference or "") | e }}</td>
+				<td class="sb-ref">{{ breakable(row.reference) }}</td>
 			</tr>
 {%- endmacro -%}
 {%- macro kind_columns() -%}
@@ -48,7 +52,7 @@
 			<tr>
 				<td class="sb-code">{{ (row.code or "") | e }}</td>
 				<td>{{ (row.text or "") | e }}</td>
-				<td class="sb-ref">{{ (row.reference or "") | e }}</td>
+				<td class="sb-ref">{{ breakable(row.reference) }}</td>
 			</tr>
 {%- endmacro -%}
 {%- macro first_row(macro, rows) -%}{{ macro(rows[0]) }}{%- endmacro -%}

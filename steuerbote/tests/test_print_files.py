@@ -119,14 +119,15 @@ class OneStylesheetTest(TestCase):
 		self.assertIn(f"height: {margins['margin-bottom']};", style[".sb-running-foot"])
 		self.assertIn("top: 4mm;", style[".sb-running-foot-rule"])
 
-	def test_the_chromium_based_generator_gets_no_top_and_bottom_margin(self):
-		"""Frappe's Chromium-based generator puts the head below the top margin and the foot above the bottom margin;
-		with both at 0 the head and foot, as high as the margins, take their place. Frappe sets pdf_generator in the
-		form_dict before it renders the print view for a PDF, and the jinja method reads it."""
+	def test_the_chromium_based_generator_and_plutoprint_get_no_top_and_bottom_margin(self):
+		"""Frappe's Chromium-based generator and PlutoPrint, which a site may choose in its Print Settings, put the head
+		below the top margin and the foot above the bottom margin; with both at 0 the head and foot, as high as the
+		margins, take their place. Frappe sets pdf_generator in the form_dict before it renders the print view for a
+		PDF, and the jinja method reads it."""
 		include = f'{{% include "{CHROMIUM}" %}}'
 		self.assertRegex(
 			read(STYLE),
-			r'\{%-? if steuerbote_pdf_generator\(\) == "chrome" -?%\}\s*'
+			r'\{%-? if steuerbote_pdf_generator\(\) in \("chrome", "PlutoPrint"\) -?%\}\s*'
 			+ re.escape(include)
 			+ r"\s*\{%-? endif -?%\}",
 		)
@@ -315,10 +316,64 @@ class ColumnWidthsTest(TestCase):
 	def setUp(self):
 		self.style = rules(read(STYLE))
 
-	def test_a_finding_code_breaks_only_at_its_hyphens(self):
-		"""SB-PERIODENABSCHLUSS and GEWST-BEG-FINANZIERUNGSANTEILE: no part between hyphens is longer than 20
-		letters, which 40 mm hold at 8 pt."""
-		self.assertIn("width: 40mm;", self.style[".sb-print .sb-code"])
+	def test_a_finding_code_and_its_reference_break_only_at_their_hyphens(self):
+		"""The longest part of a code up to its hyphen, „SONDERVORAUSZAHLUNG-“ of SONDERVORAUSZAHLUNG-KZ39, is 38.4 mm
+		long at 8 pt in Nimbus Sans, the longest key of an Angabe a reference names, „METHODENABWEICHUNGEN“, 39.5 mm;
+		with the padding of 2.6 mm of a cell both need 42.2 mm. A reference that names a position of the taxonomy
+		breaks after its dots (breakable in findings.html)."""
+		self.assertIn("width: 43mm;", self.style[".sb-print .sb-code"])
+		self.assertIn("width: 43mm;", self.style[".sb-print .sb-ref"])
+		findings = (INCLUDES / "annual_filing" / "findings.html").read_text(encoding="utf-8")
+		self.assertIn(".<wbr>", findings)
+		self.assertEqual(findings.count('<td class="sb-ref">{{ breakable(row.reference) }}</td>'), 2)
+
+	def test_the_zusammenfassende_meldung_holds_bemessungsgrundlagen_in_one_word(self):
+		"""„Bemessungsgrundlagen“ is 30.9 mm long in bold Nimbus Sans of 7.5 pt, 33.5 mm with the padding of its cell;
+		a soft hyphen would break it, and PlutoPrint breaks it there without the hyphen."""
+		self.assertIn(
+			"width: 34mm;", self.style[".sb-print .sb-num.sb-wide, .sb-print .sb-lines th.sb-num.sb-wide"]
+		)
+		template = print_formats()["zusammenfassende_meldung"][1]
+		self.assertIn('<col class="sb-num sb-wide">', template)
+		self.assertIn('<th class="sb-num sb-wide">Summe der Bemessungsgrundlagen<br>Euro</th>', template)
+		self.assertNotIn("&shy;", template)
+
+	def test_the_reconciliation_of_the_umsatzsteuererklaerung_holds_laut_voranmeldungen(self):
+		"""„Voranmeldungen“ is 21.6 mm long in bold Nimbus Sans of 7.5 pt, 23.2 mm with the padding of 0.8 mm on each
+		side of a cell of the reconciliation; the other columns of amounts keep their 19 mm."""
+		self.assertIn(
+			"width: 24mm;",
+			self.style[".sb-print .sb-recon .sb-num.sb-wide, .sb-print .sb-recon th.sb-num.sb-wide"],
+		)
+		template = print_formats()["umsatzsteuererklärung"][1]
+		self.assertIn('<col class="sb-num sb-wide">', template)
+		self.assertIn('<th class="sb-num sb-wide">Laut Voranmeldungen</th>', template)
+
+	def test_no_column_head_breaks_at_a_soft_hyphen(self):
+		"""A column head breaks between words only: PlutoPrint breaks a word at a soft hyphen without printing the
+		hyphen, and the columns are wide enough for the longest word of their head."""
+		for name, template in templates().items():
+			with self.subTest(template=name):
+				self.assertNotIn("&shy;", template)
+
+	def test_the_anlagenspiegel_holds_umbuchungen_and_zuschreibungen_in_one_word(self):
+		"""„Zuschreibungen“ is 20.6 mm long in bold Nimbus Sans of 7.5 pt, „Umbuchungen“ 18.5 mm, 22.2 and 20.1 mm with
+		the padding of a cell of the reconciliation; their columns get the 24 mm of the wide column, the other six of
+		the part of the Abschreibungen keep 19 mm, which leaves 13 mm for „Position und Wertart“, whose longest word is
+		12 mm wide with the padding."""
+		template = print_formats()["e_bilanz"][1]
+		self.assertIn('{%- set WIDE_ASSET_COLUMNS = ("Umbuchungen", "Zuschreibungen") -%}', template)
+		wide = '{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>'
+		self.assertIn(f"<col{wide}", template)
+		self.assertIn(f"<th{wide}{{{{ column | e }}}}</th>", template)
+
+	def test_the_kontennachweis_holds_konto_in_one_word(self):
+		"""„Konto“ is 7.6 mm long in bold Nimbus Sans of 7.5 pt, 10.3 mm with the padding of its cell, more than the
+		10 mm of the column of a line of a form."""
+		self.assertIn("width: 13mm;", self.style[".sb-print .sb-konto"])
+		template = print_formats()["e_bilanz"][1]
+		self.assertIn('<col class="sb-konto">', template)
+		self.assertIn('<th class="sb-konto">Konto</th>', template)
 
 	def test_the_period_column_holds_voranmeldungszeitraum_in_one_word(self):
 		self.assertIn("width: 36mm;", self.style[".sb-print .sb-period"])
