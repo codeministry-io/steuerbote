@@ -19,9 +19,10 @@ The move expected per payment, invoice and rate:
 - the payment that settles it moves the rest of the tax not yet due of the invoice, its tax on the account not yet due
   after its credit notes less its earlier moves, so that the moves of an invoice add up to its tax on the cent.
 
-They are compared on the cent, without tolerance and without rounding, whatever the tolerance per voucher of the
-settings: no source read for this module names a rounding of the share, and any tolerance would assume one. The share
-takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an invoice whose every part
+They are compared on the cent, without tolerance, whatever the tolerance per voucher of the settings. The share is
+rounded to cents half up: no primary source names a rounding of the share (keine Primärquelle; Annahme des Betreibers,
+vorläufig, see rounding.tax_share_of_payment), and the rest on the settling payment keeps the moves of an invoice at
+its tax. The share takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an invoice whose every part
 carries that rate: every account the invoice credits in the ledger (``Receipt.invoice_accounts``) is its account not
 yet due or a base account of the Verprobung of that account. A part payment whose share has no whole cents, one that
 pays an invoice of two rates in part and one that pays in part an invoice with a part beside its rate that has no tax
@@ -33,7 +34,7 @@ from the move next to the consideration received, the amount allocated less the 
 At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
 Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 1080673), so the balance is the tax of the open invoices after their credit notes less their moves up to that day.
-Again without tolerance, until a Steuerberatung names a rounding with its source. A settled invoice with a rest on the
+Again without tolerance: the rests are what the invoices and the moves booked, rounded shares included. A settled invoice with a rest on the
 account not yet due, and an open one moved beyond its tax, is a Deviation naming the invoice; a difference no invoice
 explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
 gegen offene Posten“ and the same for 7 %.
@@ -66,7 +67,8 @@ Trial bookings of the move in ERPNext 16 showed more cases outside the first sco
 13. a part payment of an invoice with more than one rate, or with a part beside its rate that has no tax not yet due
     (tax-free, not taxable or of another Kennzahl such as Kz 41 or 21, on any account the invoice credits beside its
     account not yet due and the base accounts of its Verprobung): the amount received does not say its rate;
-14. a part payment whose tax share has no whole cents and that does not settle the invoice: no rounding is sourced;
+14. retired: a part payment whose tax share has no whole cents, now moved with its share rounded; the number stays
+    free, so that the numbers after it keep their meaning;
 15. the cancellation of a Payment Entry on a day outside the period of the payment, or after that period is filed,
     whether it is filed or not; a cancellation in the period of the payment before it is filed leaves nothing, as every
     cancelled voucher;
@@ -139,7 +141,6 @@ class Case(IntEnum):
 	OVERPAYMENT = 11
 	CREDIT_AFTER_PAYMENT = 12
 	PART_PAYMENT_OF_RATES = 13
-	PART_PAYMENT_WITHOUT_CENTS = 14
 	CANCELLATION = 15
 	PAYMENT_TO_CUSTOMER = 16
 	PAYMENT_IN_INVOICE = 17
@@ -467,7 +468,7 @@ def find_cases(
 	pairs = transfer_pairs(mapping)
 	bases = _bases(mapping, pairs)
 	for receipt in receipts.receipts:
-		_receipt_cases(receipt, found, pairs, bases)
+		_receipt_cases(receipt, found, bases)
 	_transfer_cases(receipts, pairs, found)
 	for invoice in receipts.invoices:
 		_invoice_cases(invoice, mapping, pairs, found)
@@ -515,7 +516,6 @@ class _Cases:
 def _receipt_cases(
 	receipt: Receipt,
 	found: _Cases,
-	pairs: tuple[TransferPair, ...],
 	bases: ReadOnlyMapping[str, frozenset[str]],
 ) -> None:
 	if receipt.cancelled_inside:
@@ -540,7 +540,7 @@ def _receipt_cases(
 	if receipt.payment.startswith(JOURNAL_ENTRY):
 		found.name(Case.JOURNAL_PAYMENT, payment, party, invoice)
 	if receipt.received and not receipt.settles:
-		_part_payment_cases(receipt, found, pairs, bases)
+		_part_payment_cases(receipt, found, bases)
 	if receipt.to_customer and receipt.invoice_is_return:
 		found.name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
 	if receipt.invoice_taxation is Taxation.SOLL:
@@ -555,18 +555,11 @@ def _receipt_cases(
 def _part_payment_cases(
 	receipt: Receipt,
 	found: _Cases,
-	pairs: tuple[TransferPair, ...],
 	bases: ReadOnlyMapping[str, frozenset[str]],
 ) -> None:
-	"""A part payment of an invoice of two rates or with a part beside its rate that has no tax not yet due, or one
-	whose tax share has no whole cents."""
-	invoice = (receipt.invoice,)
+	"""A part payment of an invoice of two rates or with a part beside its rate that has no tax not yet due."""
 	if len(receipt.invoice_tax) > 1 or _other_part(receipt, bases):
-		found.name(Case.PART_PAYMENT_OF_RATES, receipt.payment, receipt.party, invoice)
-		return
-	rates = [pair.rate for pair in pairs if pair.not_due in receipt.invoice_tax]
-	if rates and tax_share_of_payment(receipt.allocated, rates[0]) is None:
-		found.name(Case.PART_PAYMENT_WITHOUT_CENTS, receipt.payment, receipt.party, invoice)
+		found.name(Case.PART_PAYMENT_OF_RATES, receipt.payment, receipt.party, (receipt.invoice,))
 
 
 def _transfer_cases(receipts: Receipts, pairs: tuple[TransferPair, ...], found: _Cases) -> None:
