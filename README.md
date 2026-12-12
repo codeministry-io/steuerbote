@@ -77,7 +77,7 @@ Steuermeldungen aus ERPNext an ELSTER: Umsatzsteuer-Voranmeldung, Dauerfristverl
 
 ## Einblick
 
-Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit ERPNext 16 und den Testdaten dieser Tests: Unternehmen, Anschriften, USt-IdNrn., Geschäftspartner, Belegnummern und Beträge sind erfundene Beispielwerte. Ein Klick auf ein Bild öffnet es in voller Größe.
+Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote mit ERPNext 16, jedes im Stand seiner Aufnahme, und den Testdaten dieser Tests: Unternehmen, Anschriften, USt-IdNrn., Geschäftspartner, Belegnummern und Beträge sind erfundene Beispielwerte. Ein Klick auf ein Bild öffnet es in voller Größe.
 
 <table>
   <tr>
@@ -86,7 +86,7 @@ Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit 
       Der Arbeitsbereich „Steuern“ führt zu den Fristen, den Belegen der Umsatzsteuer und der Jahresmeldungen und zur Einrichtung.
     </td>
     <td align="center" valign="top">
-      <a href="docs/bilder/steuerbote-einrichten.png"><img src="docs/bilder/steuerbote-einrichten.png" width="280" alt="Seite Steuerbote einrichten nach dem ersten Lauf für ein Unternehmen mit SKR03-Konten: Einstellungen, Kontenzuordnung Umsatzsteuer, Kontenzuordnung Ertragsteuern und Bilanzzuordnung angelegt, der Voranmeldungszeitraum offen, jeder Schritt mit seinen Hinweisen und offenen Punkten"></a><br>
+      <a href="docs/bilder/steuerbote-einrichten.png"><img src="docs/bilder/steuerbote-einrichten.png" width="280" alt="Seite Steuerbote einrichten nach dem ersten Lauf für ein Unternehmen mit SKR03-Konten: das gewählte Unternehmen, die Einleitung und die ersten Schritte der Tabelle mit Ergebnis, Hinweisen und offenen Punkten, Einstellungen Umsatzsteuer-Voranmeldung und Kontenzuordnung Umsatzsteuer angelegt, der Voranmeldungszeitraum offen, der Start in Steuerbote übersprungen"></a><br>
       „Steuerbote einrichten“ legt für ein Unternehmen Einstellungen, Kontenzuordnungen und Bilanzzuordnung mit den Vorgaben seines Kontenrahmens an und sagt je Schritt, was offen bleibt.
     </td>
   </tr>
