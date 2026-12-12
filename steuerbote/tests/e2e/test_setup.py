@@ -115,11 +115,13 @@ def test_steuerbote_einrichten_sets_up_a_company_once(desk, expect, screenshots)
 
 def assert_the_body_lines_up_with_the_company_field(desk, expect) -> None:
 	"""The intro, the summary, the table and the block Über Steuerbote start where the input of the company starts, and
-	the table ends as far from the right edge of the page as it starts from the left."""
-	about = desk.page.locator(".steuerbote-about-block .steuerbote-about")
+	the table ends as far from the right edge of the page as it starts from the left. Every locator stays within the
+	container of this page, so that another page the desk keeps in the DOM is neither measured nor ambiguous."""
+	page = desk.page.locator("#page-steuerbote-setup")
+	about = page.locator(".steuerbote-about-block .steuerbote-about")
 	expect(about).to_be_visible()
-	field = desk.field("company").locator("input").bounding_box()
-	main = desk.page.locator(".layout-main-section").bounding_box()
+	field = page.locator('.frappe-control[data-fieldname="company"] input').bounding_box()
+	main = page.locator(".layout-main-section").bounding_box()
 	inset = field["x"] - main["x"]
 	assert inset > 0, "the input of the company touches the edge of the page"
 	for selector in (
@@ -128,9 +130,9 @@ def assert_the_body_lines_up_with_the_company_field(desk, expect) -> None:
 		".steuerbote-setup-report table",
 		".steuerbote-about-block .steuerbote-about",
 	):
-		box = desk.page.locator(selector).bounding_box()
+		box = page.locator(selector).bounding_box()
 		assert abs(box["x"] - field["x"]) < 1, f"{selector} starts at {box['x']}, the company at {field['x']}"
-	table = desk.page.locator(".steuerbote-setup-report table").bounding_box()
+	table = page.locator(".steuerbote-setup-report table").bounding_box()
 	right = main["x"] + main["width"] - (table["x"] + table["width"])
 	assert abs(right - inset) < 1, f"the table ends {right}px before the right edge, not {inset}px"
 
