@@ -38,8 +38,7 @@ frappe.pages["steuerbote-setup"].on_page_load = function (wrapper) {
 	});
 	const report = $('<div class="steuerbote-setup-report"></div>');
 	const about = $('<div class="steuerbote-about-block" style="margin-top: var(--margin-xl, 2rem);"></div>');
-	// page.main has no padding of its own; the body pads its content as Frappe pads the company field above it, see
-	// steuerbote_setup.css.
+	// The body lines its content up with the company field, see steuerbote_setup.css.
 	const body = $('<div class="steuerbote-setup-body"></div>').appendTo(page.main);
 	body.append(
 		$('<p class="text-muted steuerbote-setup-intro"></p>').text(
