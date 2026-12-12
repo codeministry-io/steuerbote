@@ -99,6 +99,7 @@ def test_steuerbote_einrichten_sets_up_a_company_once(desk, expect, screenshots)
 	expect(report.locator('tr[data-step="vat_id_label"] .steuerbote-setup-action')).to_have_text(
 		"Als USt-IdNr. beschriften"
 	)
+	assert_the_body_lines_up_with_the_company_field(desk, expect)
 	desk.picture(screenshots / "steuerbote-einrichten.png")
 	set_up(desk)
 	expect(report.locator(".steuerbote-setup-summary")).to_contain_text(
@@ -110,6 +111,28 @@ def test_steuerbote_einrichten_sets_up_a_company_once(desk, expect, screenshots)
 	expect(desk.page).to_have_url(re.compile(r"/desk/vat-return-mapping/"))
 	for table, count in data.SETUP_MAPPING.items():
 		expect(desk.grid_rows(table)).to_have_count(count)
+
+
+def assert_the_body_lines_up_with_the_company_field(desk, expect) -> None:
+	"""The intro, the summary, the table and the block Über Steuerbote start where the input of the company starts, and
+	the table ends as far from the right edge of the page as it starts from the left."""
+	about = desk.page.locator(".steuerbote-about-block .steuerbote-about")
+	expect(about).to_be_visible()
+	field = desk.field("company").locator("input").bounding_box()
+	main = desk.page.locator(".layout-main-section").bounding_box()
+	inset = field["x"] - main["x"]
+	assert inset > 0, "the input of the company touches the edge of the page"
+	for selector in (
+		".steuerbote-setup-intro",
+		".steuerbote-setup-summary",
+		".steuerbote-setup-report table",
+		".steuerbote-about-block .steuerbote-about",
+	):
+		box = desk.page.locator(selector).bounding_box()
+		assert abs(box["x"] - field["x"]) < 1, f"{selector} starts at {box['x']}, the company at {field['x']}"
+	table = desk.page.locator(".steuerbote-setup-report table").bounding_box()
+	right = main["x"] + main["width"] - (table["x"] + table["width"])
+	assert abs(right - inset) < 1, f"the table ends {right}px before the right edge, not {inset}px"
 
 
 def set_up(desk) -> None:
