@@ -27,7 +27,7 @@ PROPOSING = (
 class RecordedVoucherRow:
 	"""A row that names a voucher as Berechnen found it, whatever became of the voucher since."""
 
-	def get_invalid_links(self, is_submittable: bool = False) -> tuple[list, list]:
+	def get_invalid_links(self, is_submittable: bool = False, **kwargs) -> tuple[list, list]:
 		return [], []
 
 
@@ -36,8 +36,9 @@ class ProposedJournalEntries:
 
 	PROPOSED_ENTRIES: tuple[str, ...] = ()
 
-	def get_invalid_links(self, is_submittable: bool = False) -> tuple[list, list]:
-		invalid, cancelled = super().get_invalid_links(is_submittable)
+	def get_invalid_links(self, is_submittable: bool = False, **kwargs) -> tuple[list, list]:
+		# Frappe passes prefetched= from 16.63 on and refuses it before; hand on what this release passed.
+		invalid, cancelled = super().get_invalid_links(is_submittable, **kwargs)
 		return (
 			[link for link in invalid if link[0] not in self.PROPOSED_ENTRIES],
 			[link for link in cancelled if link[0] not in self.PROPOSED_ENTRIES],

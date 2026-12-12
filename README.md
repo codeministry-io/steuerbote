@@ -1,9 +1,56 @@
-# <img src="steuerbote/public/images/steuerbote-logo.svg" alt="" width="32" height="32"> Steuerbote
+<div align="center">
+
+<img src="docs/bilder/steuerbote-bote.svg" alt="Der Steuerbote: eine Botenfigur in Violett mit Umhang und Maske, dem Zeichen von Steuerbote auf der Brust und einem Brief mit Prüfsiegel in der Hand" width="200">
+
+# Steuerbote
+
+**Steuermeldungen aus ERPNext an ELSTER: berechnet aus den Buchungen, vor der Abgabe geprüft, über ERiC übermittelt.**
+
+Bestandteil von [ERP-Germany](https://github.com/encircle360-oss/erp-germany), dem freien ERP für deutsche Unternehmen auf Basis von ERPNext.
+
+[![Tests](https://github.com/encircle360-oss/steuerbote/actions/workflows/tests.yml/badge.svg)](https://github.com/encircle360-oss/steuerbote/actions/workflows/tests.yml)
+[![Linters](https://github.com/encircle360-oss/steuerbote/actions/workflows/linters.yml/badge.svg)](https://github.com/encircle360-oss/steuerbote/actions/workflows/linters.yml)
+[![Security](https://github.com/encircle360-oss/steuerbote/actions/workflows/security.yml/badge.svg)](https://github.com/encircle360-oss/steuerbote/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/encircle360-oss/steuerbote?label=Release&color=blue)](https://github.com/encircle360-oss/steuerbote/releases/latest)
+[![Letzter Commit](https://img.shields.io/github/last-commit/encircle360-oss/steuerbote?label=Letzter%20Commit)](https://github.com/encircle360-oss/steuerbote/commits/main)
+[![Lizenz](https://img.shields.io/github/license/encircle360-oss/steuerbote?label=Lizenz)](LICENSE)
+[![ERPNext 16](https://img.shields.io/badge/ERPNext-16-0089FF)](https://github.com/frappe/erpnext)
+[![Matrix](https://img.shields.io/badge/Matrix-Chat%20beitreten-0dbd8b?logo=matrix&logoColor=white)](https://matrix.to/#/#oss:encircle360.com)
+
+[Einblick](#einblick) · [Stand](#stand) · [Installation](#installation) · [Dokumentation](#dokumentation) · [Community](#mitwirken-und-community)
+
+</div>
+
+<p align="center">
+  <a href="docs/bilder/voranmeldung.png"><img src="docs/bilder/voranmeldung.png" width="820" alt="Umsatzsteuer-Voranmeldung Oktober 2026 nach Berechnen: die Kennzahlen 81, 46, 47, 21, 67 und 83 mit Betrag laut Vordruck, Korrektur und gemeldetem Betrag, darunter die Summen mit Umsatzsteuer, Vorsteuer und Kz 83, bereit zur Abgabe"></a>
+</p>
+
+<div align="center">
+
+<table width="820">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="195" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 über die Umsatzsteuer in Zeile 37 bis zur verbleibenden Vorauszahlung in Zeile 50, unten Tag der Erstellung und Seite 1 von 2"></a><br><sub>Ausdruck der Voranmeldung</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/bilder/zusammenfassende-meldung.png"><img src="docs/bilder/zusammenfassende-meldung.png" width="195" alt="Zusammenfassende Meldung Oktober 2026 mit einer Meldezeile für eine österreichische USt-IdNr., Art S, 2.000 €, laut Bestätigung gültig, darunter die Summen, ein Hinweis unter den Befunden und der Abgleich mit der Voranmeldung"></a><br><sub>Zusammenfassende Meldung</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/bilder/umsatzsteuererklaerung.png"><img src="docs/bilder/umsatzsteuererklaerung.png" width="195" alt="Umsatzsteuererklärung 2026 nach Berechnen: die Zeilen des Vordrucks USt 2 A mit Feldkennung, Kennzahl und Betrag, darunter Vorauszahlungssoll und Abschlusszahlung mit Kz 83 und Kz 39 der Voranmeldungen und der Sondervorauszahlung laut Einstellungen"></a><br><sub>Umsatzsteuererklärung</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/bilder/ebilanz.png"><img src="docs/bilder/ebilanz.png" width="195" alt="E-Bilanz 2026 mit ihren Positionen der HGB-Taxonomie, etwa Bilanzsumme, Anlagevermögen, Umlaufvermögen und Eigenkapital, je mit berechnetem, korrigiertem und gemeldetem Betrag"></a><br><sub>E-Bilanz</sub>
+    </td>
+  </tr>
+</table>
+
+</div>
+
+<p align="center"><sub>Alle Daten in den Bildern sind erfundene Beispielwerte.</sub></p>
+
+> **Status: in Entwicklung, noch nicht einsatzfähig.** Ohne eigene Hersteller-ID läuft jede Übermittlung über ERiC nur als Simulation. Was schon da ist, steht unter [Stand](#stand).
 
 Steuermeldungen aus ERPNext an ELSTER: Umsatzsteuer-Voranmeldung, Dauerfristverlängerung, Zusammenfassende Meldung, Umsatzsteuer-, Körperschaftsteuer- und Gewerbesteuererklärung, E-Bilanz und Jahresabschluss mit Offenlegung für das Unternehmensregister. Steuerbote berechnet sie aus den Buchungen in ERPNext, prüft sie vor der Abgabe und übermittelt sie über ERiC; den Jahresabschluss lädt das Unternehmen mit der Datei von Steuerbote selbst beim Unternehmensregister hoch.
-
-> **Status: in Entwicklung, noch nicht einsatzfähig.** Stufe 1 ist da: Rechenkern, Einstellungen, Kontenzuordnung, Meldung, Bericht und Druckformat der Umsatzsteuer-Voranmeldung, die XML-Datei für Mein ELSTER und die Anbindung an ERiC. Stufe 2 ist da: Die Zusammenfassende Meldung lässt sich berechnen, ihre USt-IdNrn. beim BZSt bestätigen, über ERiC übermitteln und als CSV-Datei in Mein ELSTER abgeben; die Dauerfristverlängerung berechnet die Sondervorauszahlung aus den abgegebenen Voranmeldungen des Vorjahres und übermittelt den Vordruck USt 1 H über ERiC. Von Stufe 3, den Jahresmeldungen, sind alle fünf Belege da: Die Umsatzsteuererklärung 2026 lässt sich aus dem Hauptbuch berechnen, mit den abgegebenen Voranmeldungen abgleichen, drucken und als Datenart USt über ERiC übermitteln; die Körperschaft- und die Gewerbesteuererklärung 2026 lassen sich berechnen und drucken, vorläufig mit den Vordrucken von 2025, bis ELSTER die von 2026 veröffentlicht; die E-Bilanz entsteht aus Hauptbuch, Anlagen und Bilanzzuordnung und geht als Datenart Bilanz über ERiC; der Jahresabschluss entsteht aus Hauptbuch und Bilanzzuordnung, hält die Feststellung fest und gibt einer Kleinstkapitalgesellschaft oder kleinen Gesellschaft die XBRL-Datei, die sie selbst beim Unternehmensregister hochlädt. Die fünf Belege greifen ineinander: Die E-Bilanz gibt der Körperschaftsteuererklärung den Jahresüberschuss und vergleicht ihre Handelsbilanz mit dem Jahresabschluss, und die Umsatzsteuererklärung gibt einen Hinweis, wenn ihre Umsätze nicht zu den Umsatzerlösen passen. Voranmeldung und Vordruck USt 1 H 2027 kennt Steuerbote vorläufig aus der Dokumentation von ERiC 45.2.6.0: Sie lassen sich berechnen, prüfen, testsenden und senden, werden aber nicht „Bereit“ und gehen nur mit Begründung ab, bis das BMF-Schreiben mit den Vordrucken 2027 vorliegt. Die HGB-Taxonomie 6.10 steht neben 6.9 bereit; Echtfälle damit nimmt ERiC erst mit ERiC 46 an. Ohne eigene Hersteller-ID läuft jede Übermittlung über ERiC nur als Simulation: Den Vordruck USt 1 H und die Erklärungen trägt man bis dahin nach dem Druckformat in Mein ELSTER von Hand ein; eine E-Bilanz nimmt Mein ELSTER nicht an, ihre XBRL-Datei geht dann an die Steuerberatung. Den Stand jedes Pakets nennt die [Roadmap](docs/roadmap.md).
-
 
 ## Was Steuerbote macht
 
@@ -108,6 +155,41 @@ Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit 
   </tr>
 </table>
 
+Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Testdaten:
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/druck-voranmeldung.png"><img src="docs/bilder/druck-voranmeldung.png" width="280" alt="Ausdruck der Umsatzsteuer-Voranmeldung Oktober 2026, erste Seite: Kopf mit Unternehmen, Steuernummer, Voranmeldungszeitraum und Fälligkeit, dann die Zeilen des Vordrucks USt 1 A mit Kz 81, 46, 47 und 21 über die Umsatzsteuer in Zeile 37 bis zur verbleibenden Vorauszahlung in Zeile 50, unten Tag der Erstellung und Seite 1 von 2"></a><br>
+      Die Umsatzsteuer-Voranmeldung in Reihenfolge und Wortlaut des Vordrucks USt 1 A, zum Abgleich mit der Steuerberatung oder zum Übertragen in Mein ELSTER.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/druck-umsatzsteuererklaerung.png"><img src="docs/bilder/druck-umsatzsteuererklaerung.png" width="280" alt="Ausdruck der Umsatzsteuererklärung 2026, erste Seite: Kopf mit Unternehmen, Steuernummer und Geschäftsjahr, dann die Abschnitte A bis H des Vordrucks USt 2 A mit den Lieferungen zu 19 % in Zeile 24, der Leistung nach § 13b UStG in Zeile 71 und den nicht steuerbaren Leistungen in Zeile 80"></a><br>
+      Die Umsatzsteuererklärung Abschnitt für Abschnitt wie der Vordruck USt 2 A, die Vorlage zum Eintragen in Mein ELSTER.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/druck-koerperschaftsteuererklaerung-seite-2.png"><img src="docs/bilder/druck-koerperschaftsteuererklaerung-seite-2.png" width="280" alt="Ausdruck der Körperschaftsteuererklärung 2026, zweite Seite: die Anlagen GK, ZVE und WA und der Vordruck KSt 1 F, vom Jahresüberschuss über die Einkünfte aus Gewerbebetrieb zum zu versteuernden Einkommen und zur Körperschaftsteuer"></a><br>
+      Die Körperschaftsteuererklärung mit ihren Anlagen, vom Jahresüberschuss bis zur Körperschaftsteuer.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/druck-jahresabschluss.png"><img src="docs/bilder/druck-jahresabschluss.png" width="280" alt="Ausdruck des Jahresabschlusses zum 31.12.2026 einer Kleinstkapitalgesellschaft, erste Seite: Kopf mit Größenklasse und Offenlegung, die Bilanz in Kontoform mit Vorjahr und die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren"></a><br>
+      Der Jahresabschluss mit der Bilanz in Kontoform und der Gewinn- und Verlustrechnung, jeweils mit Vorjahr.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" colspan="2">
+      <a href="docs/bilder/druck-zusammenfassende-meldung.png"><img src="docs/bilder/druck-zusammenfassende-meldung.png" width="280" alt="Ausdruck der Zusammenfassenden Meldung Oktober 2026: Kopf mit Unternehmen, eigener USt-IdNr., Meldezeitraum, Fälligkeit und Meldeart, dann die Meldezeile des Kunden in Österreich mit seiner USt-IdNr., Art S für sonstige Leistungen und der Summe der Bemessungsgrundlagen, darunter die Summen je Art"></a><br>
+      Die Zusammenfassende Meldung mit ihren Zeilen je USt-IdNr. und Art und den Summen je Art, zum Abgleich mit der Steuerberatung.
+    </td>
+  </tr>
+</table>
+
+## Stand
+
+**Status: in Entwicklung, noch nicht einsatzfähig.** Stufe 1 ist da: Rechenkern, Einstellungen, Kontenzuordnung, Meldung, Bericht und Druckformat der Umsatzsteuer-Voranmeldung, die XML-Datei für Mein ELSTER und die Anbindung an ERiC. Stufe 2 ist da: Die Zusammenfassende Meldung lässt sich berechnen, ihre USt-IdNrn. beim BZSt bestätigen, über ERiC übermitteln und als CSV-Datei in Mein ELSTER abgeben; die Dauerfristverlängerung berechnet die Sondervorauszahlung aus den abgegebenen Voranmeldungen des Vorjahres und übermittelt den Vordruck USt 1 H über ERiC. Von Stufe 3, den Jahresmeldungen, sind alle fünf Belege da: Die Umsatzsteuererklärung 2026 lässt sich aus dem Hauptbuch berechnen, mit den abgegebenen Voranmeldungen abgleichen, drucken und als Datenart USt über ERiC übermitteln; die Körperschaft- und die Gewerbesteuererklärung 2026 lassen sich berechnen und drucken, vorläufig mit den Vordrucken von 2025, bis ELSTER die von 2026 veröffentlicht; die E-Bilanz entsteht aus Hauptbuch, Anlagen und Bilanzzuordnung und geht als Datenart Bilanz über ERiC; der Jahresabschluss entsteht aus Hauptbuch und Bilanzzuordnung, hält die Feststellung fest und gibt einer Kleinstkapitalgesellschaft oder kleinen Gesellschaft die XBRL-Datei, die sie selbst beim Unternehmensregister hochlädt. Die fünf Belege greifen ineinander: Die E-Bilanz gibt der Körperschaftsteuererklärung den Jahresüberschuss und vergleicht ihre Handelsbilanz mit dem Jahresabschluss, und die Umsatzsteuererklärung gibt einen Hinweis, wenn ihre Umsätze nicht zu den Umsatzerlösen passen. Voranmeldung und Vordruck USt 1 H 2027 kennt Steuerbote vorläufig aus der Dokumentation von ERiC 45.2.6.0: Sie lassen sich berechnen, prüfen, testsenden und senden, werden aber nicht „Bereit“ und gehen nur mit Begründung ab, bis das BMF-Schreiben mit den Vordrucken 2027 vorliegt. Die HGB-Taxonomie 6.10 steht neben 6.9 bereit; Echtfälle damit nimmt ERiC erst mit ERiC 46 an. Ohne eigene Hersteller-ID läuft jede Übermittlung über ERiC nur als Simulation: Den Vordruck USt 1 H und die Erklärungen trägt man bis dahin nach dem Druckformat in Mein ELSTER von Hand ein; eine E-Bilanz nimmt Mein ELSTER nicht an, ihre XBRL-Datei geht dann an die Steuerberatung. Den Stand jedes Pakets nennt die [Roadmap](docs/roadmap.md).
+
 ## Voraussetzungen
 
 - Frappe und ERPNext ab Version 16. Unterstützt wird nur die jeweils aktuelle Hauptversion.
@@ -122,9 +204,9 @@ bench get-app https://github.com/encircle360-oss/steuerbote
 bench --site <site> install-app steuerbote
 ```
 
-### Als Teil von erpnext_germanized
+### Als Teil von ERP-Germany
 
-[erpnext_germanized](https://github.com/encircle360-oss/erpnext_germanized) ist ein fertiges Container-Image mit ERPNext 16 und den gängigen deutschen Apps, versioniert in der GitHub Container Registry. Steuerbote ist darin bereits enthalten; wer ERPNext neu aufsetzt oder im Container betreibt, braucht die Schritte oben nicht.
+[ERP-Germany](https://github.com/encircle360-oss/erp-germany) ist ein fertiges Container-Image mit ERPNext 16 und den gängigen deutschen Apps, versioniert in der GitHub Container Registry. Steuerbote ist darin bereits enthalten; wer ERPNext neu aufsetzt oder im Container betreibt, braucht die Schritte oben nicht.
 
 ### Wo finde ich Steuerbote?
 
@@ -186,6 +268,8 @@ Jeder Beitrag zählt. Du musst kein Steuerprofi sein, wir helfen beim Einstieg.
 ### Maintainer werden
 
 Wer dauerhaft Verantwortung übernehmen möchte, zeigt das am einfachsten durch Pull Requests und Hilfe in Issues und Discussions und schreibt dann an **oss@encircle360.com**. Ein Bereich reicht, es muss nicht das ganze Projekt sein.
+
+Wer die Projekte einsetzt, steht bei ERP-Germany unter [Im Einsatz bei](https://github.com/encircle360-oss/erp-germany/blob/main/ADOPTERS.md).
 
 ## Support und professionelle Dienstleistungen
 

@@ -58,33 +58,6 @@ FORMATS = {
 	),
 	"Annual Accounts": ("Jahresabschluss", ()),
 }
-# The headings of the print formats, none of which may end a page.
-HEADINGS = (
-	"Befunde",
-	"Berechnung",
-	"Anmerkungen",
-	"Bemerkungen",
-	"Abgabe",
-	"Offene Punkte",
-	"Bilanz",
-	"Kontennachweis",
-	"Überleitungsrechnung",
-	"Anlagenspiegel (brutto)",
-	"Steuerlicher Betriebsvermögensvergleich",
-	"Gewinn- und Verlustrechnung (Gesamtkostenverfahren)",
-	"Korrekturen gegenüber dem Hauptbuch",
-	"Korrekturen und Zeilen von Hand",
-	"Vorauszahlungssoll und Abschlusszahlung",
-	"Abgleich je Voranmeldungszeitraum",
-	"Abgleich je Kennzahl",
-	"Vordruck USt 1 H",
-	"Grundlage von Hand",
-	"Ergebnisverwendung",
-	"Angaben unter der Bilanz",
-	"Anhang",
-	"Feststellung und Unterzeichnung",
-	"Upload zum Unternehmensregister",
-)
 # What the print formats read from their document beyond its fields; a variant computes it once and changes it.
 PRINT_METHODS = (
 	"annual_print",
@@ -435,7 +408,7 @@ def proof(
 ) -> tuple[list[str], list[printouts.Page], list[printouts.Page]]:
 	"""The problems of a printout, its pages as pdftotext reads them and its pages with the text at its baselines."""
 	try:
-		pdf = render(doc, print_format, engine, bundle)
+		pdf, page_html = render(doc, print_format, engine, bundle)
 	except Exception as error:
 		return [f"nicht gedruckt: {error}"], [], []
 	path = out / f"{stem}.pdf"
@@ -450,11 +423,12 @@ def proof(
 		pages=(1, 60),
 		last_page_lines=8,
 		on_every_page=(doc.name,),
-		headings=HEADINGS,
+		headings=printouts.HEADINGS,
 		together=together,
 		somewhere=GERMAN.get(doc.doctype, ()),
 		nowhere=ENGLISH,
 		margins=MARGINS,
+		words=printouts.words_of(page_html),
 	)
 	return printouts.check(pages, expected), pages, baselines(path)
 
@@ -480,15 +454,19 @@ def baselines(path: Path) -> list[printouts.Page]:
 	return pages
 
 
-def render(doc, print_format: str, engine: str, bundle: bool) -> bytes:
-	"""The PDF of a document with one of the engines of Frappe. The Chromium-based one takes the assets of the bench
-	from disk. wkhtmltopdf would fetch Frappe's print bundle from the URL of the site, which the step of the CI makes
-	unreachable; it gets the HTML without that link, or with the bundle inlined, and fails on any other address the
-	print format would load (FETCHED)."""
+def render(doc, print_format: str, engine: str, bundle: bool) -> tuple[bytes, str]:
+	"""The PDF of a document with one of the engines of Frappe and the HTML it prints. The Chromium-based one takes
+	the assets of the bench from disk. wkhtmltopdf would fetch Frappe's print bundle from the URL of the site, which
+	the step of the CI makes unreachable; it gets the HTML without that link, or with the bundle inlined, and fails on
+	any other address the print format would load (FETCHED)."""
 	if engine == "chrome":
-		return frappe.get_print(
+		html = frappe.get_print(
+			doc.doctype, doc.name, print_format, doc=doc, no_letterhead=1, pdf_generator="chrome"
+		)
+		pdf = frappe.get_print(
 			doc.doctype, doc.name, print_format, doc=doc, no_letterhead=1, as_pdf=True, pdf_generator="chrome"
 		)
+		return pdf, html
 	html = frappe.get_print(
 		doc.doctype, doc.name, print_format, doc=doc, no_letterhead=1, pdf_generator="wkhtmltopdf"
 	)
@@ -499,7 +477,7 @@ def render(doc, print_format: str, engine: str, bundle: bool) -> bytes:
 	if bundle and bundle_link:
 		css = Path(frappe.local.sites_path, bundle_link.group(1).lstrip("/")).read_text()
 		html = html.replace("</head>", f"<style>{css}</style></head>", 1)
-	return get_pdf(html)
+	return get_pdf(html), html
 
 
 def slug(text: str) -> str:

@@ -56,23 +56,24 @@
 {%- endmacro -%}
 {%- macro account_columns() -%}
 		<colgroup>
-			<col class="sb-line">
+			<col class="sb-konto">
 			<col>
 			<col class="sb-num">
 		</colgroup>
 {%- endmacro -%}
 {%- macro account_row(account) -%}
 		<tr>
-			<td class="sb-line">{{ account.number | e }}</td>
+			<td class="sb-konto">{{ account.number | e }}</td>
 			<td>{{ account.label | e }}</td>
 			<td class="sb-num">{{ account.amount }}</td>
 		</tr>
 {%- endmacro -%}
+{%- set WIDE_ASSET_COLUMNS = ("Umbuchungen", "Zuschreibungen") -%}
 {%- macro asset_columns(columns) -%}
 		<colgroup>
 			<col>
 			{%- for column in columns %}
-			<col class="sb-num">
+			<col{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>
 			{%- endfor %}
 		</colgroup>
 {%- endmacro -%}
@@ -167,7 +168,7 @@
 			<tr>
 				<th>Position und Wertart</th>
 				{%- for column in columns %}
-				<th class="sb-num">{{ column | e | replace("schreibungen", "schrei&shy;bungen") | replace("buchungen", "bu&shy;chungen") }}</th>
+				<th{% if column in WIDE_ASSET_COLUMNS %} class="sb-num sb-wide"{% else %} class="sb-num"{% endif %}>{{ column | e }}</th>
 				{%- endfor %}
 			</tr>
 		</thead>
@@ -220,7 +221,7 @@
 		<thead>
 			<tr class="sb-caption"><th colspan="3"><h2>Kontennachweis</h2></th></tr>
 			<tr>
-				<th class="sb-line">Konto</th>
+				<th class="sb-konto">Konto</th>
 				<th>Bezeichnung</th>
 				<th class="sb-num">Kontosaldo</th>
 			</tr>

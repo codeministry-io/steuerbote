@@ -743,6 +743,22 @@ UNTEXTED_RULE = (
 	"STEUERBOTE_ERIC_DOC_DIR of the web and worker processes."
 )
 """A rule of the Jahresdokumentation where the site has no documentation to read its official text from."""
+OPERATOR_HINT_AFTER = "{1}."
+"""Where the rule and its condition end in UNTEXTED_RULE and in its translations, and the sentence for the operator
+of the server begins."""
+
+
+def printed_text(text: str, wordings: Iterable[str]) -> str:
+	"""The text of a finding as a printout shows it: a rule without its official text with its code and condition
+	alone, without the sentence that tells the operator of the server where the text would come from; the form keeps
+	it. wordings: UNTEXTED_RULE in every language a finding may have been stored in."""
+	for wording in wordings:
+		_rule, marker, operator_hint = wording.partition(OPERATOR_HINT_AFTER)
+		if marker and operator_hint and text.endswith(operator_hint):
+			return text[: -len(operator_hint)]
+	return text
+
+
 RULE_TEXT = "Fehler- /Hinweistext"
 """The column of the official text of a rule in the sheets „<Vordruck> - Regeln“ of a Jahresdokumentation."""
 

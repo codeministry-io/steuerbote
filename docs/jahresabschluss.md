@@ -203,6 +203,13 @@ Nach teilweiser Verwendung des Ergebnisses hält die Bilanz die Rücklage des Ja
 
 Das Druckformat druckt die Bilanz in Kontoform (§ 266 Abs. 1 Satz 1 HGB), Aktiva links und Passiva rechts, jeden Posten mit einem Betrag in einem der beiden Jahre (§ 265 Abs. 8 HGB) mit dem Betrag des Vorjahres, die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren, die Angaben nach § 264 Abs. 1a HGB mit den Angaben unter der Bilanz oder dem Anhang, den Tag der Feststellung und jede Unterschrift mit Ort, Datum und „gez.“, die Ergebnisverwendung, das Hochladen zum Unternehmensregister, die Korrekturen, die Befunde und die Anmerkungen. Es rechnet nichts. Die Vorschau der Offenlegung ist dasselbe Druckformat mit dem Teil `templates/includes/annual_accounts/offenlegung.html`.
 
+So sehen die erste Seite des Ausdrucks und die der Vorschau der Offenlegung aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-jahresabschluss.png"><img src="bilder/druck-jahresabschluss.png" width="400" alt="Ausdruck des Jahresabschlusses zum 31.12.2026 einer Kleinstkapitalgesellschaft, erste Seite: Kopf mit Größenklasse und Offenlegung, die Bilanz in Kontoform mit Vorjahr und die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren"></a>
+  <a href="bilder/druck-vorschau-offenlegung.png"><img src="bilder/druck-vorschau-offenlegung.png" width="400" alt="Vorschau der Offenlegung des Jahresabschlusses zum 31.12.2026, erste Seite: Hinterlegung der Bilanz mit den Angaben unter der Bilanz, die Gewinn- und Verlustrechnung nicht offengelegt, darunter die Bilanz in Kontoform, Firma, Sitz und Register, die Unterzeichnung und der Upload zum Unternehmensregister"></a>
+</p>
+
 ## Für die E-Bilanz
 
 Die E-Bilanz des Jahres nennt den Jahresabschluss im Feld „Jahresabschluss“, den festgestellten oder sonst seinen Entwurf, und „Berechnen“ an der E-Bilanz vergleicht ihre Handelsbilanz mit dem, was er offenlegt, in vollen Euro: bei HGBM jeden Posten der Bilanz, Summe Aktiva, Summe Passiva und den Jahresüberschuss/Jahresfehlbetrag, bei HAOE Summe Aktiva und Jahresüberschuss/Jahresfehlbetrag, siehe [Vergleich mit dem Jahresabschluss](ebilanz.md#vergleich-mit-dem-jahresabschluss). Weicht ein festgestellter Jahresabschluss ab, hält das die E-Bilanz von „Bereit“ ab; der übliche Grund ist eine Buchung nach der Feststellung, nach der er storniert, berichtigt und neu festgestellt wird. Der Jahresabschluss zeigt die E-Bilanzen, die ihn nennen, unter seinen Verbindungen. Stornieren lässt er sich auch, wenn eine abgegebene E-Bilanz ihn nennt: Sie bleibt, wie sie abgegeben ist, und ihre Berichtigung nennt die Berichtigung des Jahresabschlusses.

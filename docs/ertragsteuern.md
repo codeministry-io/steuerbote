@@ -310,6 +310,14 @@ Die Druckformate „Körperschaftsteuererklärung“ und „Gewerbesteuererklär
 
 Das Druckformat rechnet nichts. Es ist das Standard-Druckformat seines Belegs, über den Property Setter in `steuerbote/fixtures/property_setter.json`.
 
+So sehen die ersten beiden Seiten der Körperschaftsteuererklärung und die erste der Gewerbesteuererklärung aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-koerperschaftsteuererklaerung.png"><img src="bilder/druck-koerperschaftsteuererklaerung.png" width="400" alt="Ausdruck der Körperschaftsteuererklärung 2026, als vorläufig gekennzeichnet, erste Seite: Kopf mit Unternehmen, Geschäftsjahr und Vorgang, dann die Zeilen des Vordrucks KSt 1 mit Rechtsform, Wirtschaftsjahr und dem Anteilseigner"></a>
+  <a href="bilder/druck-koerperschaftsteuererklaerung-seite-2.png"><img src="bilder/druck-koerperschaftsteuererklaerung-seite-2.png" width="400" alt="Ausdruck der Körperschaftsteuererklärung 2026, zweite Seite: die Anlagen GK, ZVE und WA und der Vordruck KSt 1 F, vom Jahresüberschuss über die Einkünfte aus Gewerbebetrieb zum zu versteuernden Einkommen und zur Körperschaftsteuer"></a>
+  <a href="bilder/druck-gewerbesteuererklaerung.png"><img src="bilder/druck-gewerbesteuererklaerung.png" width="400" alt="Ausdruck der Gewerbesteuererklärung 2026, als vorläufig gekennzeichnet, erste Seite: Kopf mit Unternehmen, Geschäftsjahr und der Körperschaftsteuererklärung des Jahres, dann die Zeilen des Vordrucks GewSt 1 A mit Betriebsstätte, Gewinn aus Gewerbebetrieb und Mietzinsen, darunter die Berechnung vom Gewinn aus Gewerbebetrieb bis zur Abschlusszahlung"></a>
+</p>
+
 ## Bericht „Ertragsteuer-Kontennachweis“
 
 Der Bericht zeigt für ein Unternehmen und ein Jahr, aus welchen Buchungen jede Zeile der beiden Erklärungen besteht. Er liest dasselbe wie „Berechnen“: die Gewinn- und Verlustrechnung des Wirtschaftsjahres, das im Jahr endet, und die Kontenzuordnung Ertragsteuern (`report/ertragsteuer_kontennachweis/attribution.py`, ohne Frappe).

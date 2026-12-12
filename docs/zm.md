@@ -374,6 +374,12 @@ Dieselbe Einstellung gilt für jede Buchung, die nach der Abgabe ihres Monats ei
 
 Das Druckformat „Zusammenfassende Meldung“ zeigt Unternehmen, eigene USt-IdNr., Meldezeitraum, Fälligkeit, Meldeart und Status, dann die Zeilen der Datei je USt-IdNr. und Art mit dem Kunden und die Summen je Art, bei einer Berichtigung mit „Bisher gemeldet“, dazu die Korrekturen mit Begründung, die freigegebenen USt-IdNrn. mit Begründung, die Zeilen, die das Hauptbuch bucht, die Meldung aber nicht meldet („Nicht in der Meldung“), die offenen Fehler und die Anmerkungen. Der Ausdruck ist keine Abgabe. Liste und Kopf des Belegs zeigen den Status von Steuerbote (Entwurf, Berechnet, Bereit, Abgegeben, Ersetzt); eine abgegebene Meldung bietet „Stornieren“ nicht an. Der Dialog des Vermerks der Abgabe bleibt offen, wenn Steuerbote eine Eingabe ablehnt, etwa ein Transferticket in falscher Form, und ein Vermerk mit einem Tag vor dem Ende der Monate der Meldung sagt, dass später gebuchte Belege eine Berichtigung brauchen.
 
+So sieht der Ausdruck aus, mit den erfundenen Daten der Browsertests:
+
+<p>
+  <a href="bilder/druck-zusammenfassende-meldung.png"><img src="bilder/druck-zusammenfassende-meldung.png" width="400" alt="Ausdruck der Zusammenfassenden Meldung Oktober 2026: Kopf mit Unternehmen, eigener USt-IdNr., Meldezeitraum, Fälligkeit und Meldeart, dann die Meldezeile des Kunden in Österreich mit seiner USt-IdNr., Art S für sonstige Leistungen und der Summe der Bemessungsgrundlagen, darunter die Summen je Art"></a>
+</p>
+
 ## Offene Punkte
 
 - **ZMDO über ERiC:** Prüfen, Testsenden und Senden laufen am Beleg, bis zur Hersteller-ID als Simulation; ein Lauf mit echtem ERiC steht aus, siehe [Was noch fehlt](#was-noch-fehlt).
