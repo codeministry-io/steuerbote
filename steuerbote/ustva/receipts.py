@@ -27,17 +27,18 @@ invoice whose every part carries that rate: every account the invoice credits in
 (``Receipt.invoice_accounts``) is its account not yet due or a base account of the Verprobung of that account. A part
 payment that pays an invoice of two rates in part and one that pays in part an invoice with a part beside its rate
 that has no tax not yet due, such as a tax-free item, have no expected move; they are not compared here
-(``Transfer.expected`` is None) and are held as cases of their own. The result is one ordinary CheckResult per rate, „Umbuchung 19 %“ and „Umbuchung
-7 %“, with tolerance 0 and a Deviation per payment whose move differs, and per payment and invoice the base derived
-from the move next to the consideration received, the amount allocated less the moves.
+(``Transfer.expected`` is None) and are held as cases of their own. The result is one ordinary CheckResult per
+rate, „Umbuchung 19 %“ and „Umbuchung 7 %“, with tolerance 0 and a Deviation per payment whose move differs, and per
+payment and invoice the base derived from the move next to the consideration received, the amount allocated less the
+moves.
 
 At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
 Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 1080673), so the balance is the tax of the open invoices after their credit notes less their moves up to that day.
 Again without tolerance: the rests are what the invoices and the moves booked, rounded shares included. A settled
 invoice with a rest on the account not yet due, and an open one moved beyond its tax, is a Deviation naming the
-invoice; a difference no invoice explains is a Deviation without a voucher. The result is one CheckResult per rate, „Nicht fällige Umsatzsteuer 19 %
-gegen offene Posten“ and the same for 7 %.
+invoice; a difference no invoice explains is a Deviation without a voucher. The result is one CheckResult per rate,
+„Nicht fällige Umsatzsteuer 19 % gegen offene Posten“ and the same for 7 %.
 
 Some cases need a treatment that no source read for this module settles. Until a Steuerberatung names it with its
 source, each of them is named with its number, its voucher and its facts (find_cases), and holds the return, so that
