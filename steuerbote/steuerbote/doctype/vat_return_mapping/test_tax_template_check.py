@@ -372,18 +372,15 @@ class TestIstTaxTemplateCheck(IntegrationTestCase):
 		with helpers.ist_year(IST_COMPANY, 2026):
 			doc = self.calculated(9)
 		self.assertEqual(doc.taxation, "Ist")
+		warning = (
+			f"Die Steuervorlage „{self.on_due}“ bucht die Umsatzsteuer eines Inlandsumsatzes (Kz 81) auf das "
+			"fällige Konto 1776 Umsatzsteuer 19 %. Bei Ist-Versteuerung gehört die Steuer einer "
+			"Ausgangsrechnung bis zur Zahlung auf das nicht fällige Konto, und erst die Zahlung bucht sie um: "
+			"Stellen Sie die Vorlage auf das Konto 1766 der Vorgaben um."
+		)
 		self.assertEqual(
 			[(row.code, row.severity, row.text) for row in doc.hints if row.code == ON_DUE_ACCOUNT],
-			[
-				(
-					ON_DUE_ACCOUNT,
-					"Warnung",
-					f"Die Steuervorlage „{self.on_due}“ bucht die Umsatzsteuer eines Inlandsumsatzes (Kz 81) auf das "
-					"fällige Konto 1776 Umsatzsteuer 19 %. Bei Ist-Versteuerung gehört die Steuer einer "
-					"Ausgangsrechnung bis zur Zahlung auf das nicht fällige Konto, und erst die Zahlung bucht sie um: "
-					"Stellen Sie die Vorlage auf das Konto 1766 der Vorgaben um.",
-				)
-			],
+			[(ON_DUE_ACCOUNT, "Warnung", warning)],
 		)
 
 	def test_under_soll_berechnen_names_no_template_on_a_due_account(self):

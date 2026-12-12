@@ -464,28 +464,19 @@ class FindingsTest(TestCase):
 			),
 			Figures(),
 		)
+		advance = (
+			"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt "
+			"500.00 EUR ohne Zuordnung."
+		)
+		without_pair = (
+			"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
+			"Umbuchung auf ein fälliges Konto trägt."
+		)
 		self.assertEqual(
 			[(finding.code, finding.severity, finding.template, finding.values) for finding in found],
 			[
-				(
-					"SB-IST-FALL",
-					form.Severity.ERROR,
-					IST_CASE,
-					(
-						"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt "
-						"500.00 EUR ohne Zuordnung.",
-						"Payment Entry ZE-2, Kunde A",
-					),
-				),
-				(
-					"SB-IST-FALL",
-					form.Severity.ERROR,
-					IST_CASE_WITHOUT_VOUCHER,
-					(
-						"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
-						"Umbuchung auf ein fälliges Konto trägt.",
-					),
-				),
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE, (advance, "Payment Entry ZE-2, Kunde A")),
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (without_pair,)),
 			],
 		)
 		self.assertEqual(bridge.ist_case_findings((), Figures()), ())
