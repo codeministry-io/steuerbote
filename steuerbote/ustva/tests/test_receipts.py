@@ -239,19 +239,61 @@ class ValuesTest(TestCase):
 			TransferLine("Payment Entry:PE-1", "1766", "Actual", False, "Plus", d("190.00"), "RE-1")
 
 
-class WithoutExpectationTest(TestCase):
-	"""A part payment whose tax share has no whole cents, or that pays an invoice of two rates in part, has no expected
-	move until a Steuerberatung names the rule with its source: it is not compared here but held as a case of its own."""
+class RoundedShareTest(TestCase):
+	"""A part payment whose tax share has no whole cents moves it rounded to cents half up, and the payment that settles
+	the invoice moves the rest, so that the moves add up to the tax of the invoice (the operator's assumption, no
+	primary source; docs/ustva-kennzahlen.md)."""
 
-	def test_a_share_without_whole_cents_has_no_expected_move(self):
+	def test_a_part_payment_moves_its_share_rounded(self):
 		checks, rows = checked(
 			(receipt("PE-1", "RE-1", "100.00", {"1766": "190.00"}, settles=False),),
 			pair("PE-1", "RE-1", "15.97"),
 		)
-		self.assertTrue(checks[0].passed)
-		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", None, d("15.97")),))
-		self.assertEqual(checks[0].computed_tax, d("0.00"))
-		self.assertEqual(checks[0].booked_tax, d("15.97"))
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("15.97"), d("15.97")),))
+		self.assertEqual(checks[0].computed_tax, d("15.97"))
+
+	def test_a_move_a_cent_off_the_share_rounded_is_a_deviation(self):
+		for moved in ("15.96", "15.98"):
+			with self.subTest(moved=moved):
+				checks, _rows = checked(
+					(receipt("PE-1", "RE-1", "100.00", {"1766": "190.00"}, settles=False),),
+					pair("PE-1", "RE-1", moved),
+				)
+				self.assertEqual(
+					[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in checks[0].deviations],
+					[("Payment Entry:PE-1", d("15.97"), d(moved))],
+				)
+
+	def test_three_payments_move_the_shares_rounded_and_the_rest(self):
+		"""1,190.00 paid as 100.00, 500.00 and 590.00: 15.97, 79.83 and the rest 94.20, together 190.00."""
+		receipts = (
+			receipt("PE-1", "RE-1", "100.00", {"1766": "190.00"}, settles=False),
+			receipt("PE-2", "RE-1", "500.00", {"1766": "190.00"}, {"1766": "15.97"}, settles=False),
+			receipt("PE-3", "RE-1", "590.00", {"1766": "190.00"}, {"1766": "95.80"}),
+		)
+		transfers = (
+			*pair("PE-1", "RE-1", "15.97"),
+			*pair("PE-2", "RE-1", "79.83"),
+			*pair("PE-3", "RE-1", "94.20"),
+		)
+		checks, rows = checked(receipts, transfers)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual([row.transfers[0].expected for row in rows], [d("15.97"), d("79.83"), d("94.20")])
+		self.assertEqual(checks[0].computed_tax, d("190.00"))
+
+	def test_a_part_payment_at_7_percent_moves_its_share_rounded(self):
+		checks, rows = checked(
+			(receipt("PE-1", "RE-1", "100.00", {"1761": "70.00"}, settles=False),),
+			pair("PE-1", "RE-1", "6.54", "1761", "1771"),
+		)
+		self.assertTrue(all(check.passed for check in checks))
+		self.assertEqual(rows[0].transfers, (Transfer(d("7"), "1761", d("6.54"), d("6.54")),))
+
+
+class WithoutExpectationTest(TestCase):
+	"""A part payment that pays an invoice of two rates in part has no expected move until a Steuerberatung names the
+	rule with its source: it is not compared here but held as a case of its own."""
 
 	def test_a_part_payment_of_an_invoice_with_two_rates_has_no_expected_move(self):
 		checks, rows = checked(
@@ -832,9 +874,10 @@ class SpikeCaseTest(TestCase):
 		paid = case_receipt(allocated=d("1690.00"), invoice_accounts=("1766", "8120", "8400"))
 		self.assertEqual(spike_cases((paid,), pair("PE-1", "RE-1", "190.00")), [])
 
-	def test_14_a_part_payment_whose_share_has_no_whole_cents(self):
+	def test_14_is_retired_a_part_payment_whose_share_has_no_whole_cents_is_no_case(self):
+		"""Its share is rounded to cents half up (rounding.tax_share_of_payment), so it holds the return no longer."""
 		part = case_receipt(allocated=d("100.00"), settles=False)
-		self.assertEqual(spike_cases((part,)), [(14, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)])
+		self.assertEqual(spike_cases((part,), pair("PE-1", "RE-1", "15.97")), [])
 
 	def test_14_a_part_payment_with_a_share_in_whole_cents_is_no_case(self):
 		part = case_receipt(allocated=d("595.00"), settles=False)
@@ -1005,7 +1048,11 @@ class SpikeCaseTest(TestCase):
 
 
 class CaseNumbersTest(TestCase):
-	def test_the_cases_are_numbered_1_to_25(self):
+	def test_the_cases_are_numbered_1_to_25_and_14_is_retired_with_its_number(self):
+		"""Case 14, a part payment whose share has no whole cents, is retired since the share is rounded; the numbers
+		after it stay, so that a number in a return or a note keeps its meaning."""
 		from steuerbote.ustva.receipts import Case
 
-		self.assertEqual([case.value for case in Case], list(range(1, 26)))
+		self.assertEqual([case.value for case in Case], [n for n in range(1, 26) if n != 14])
+		with self.assertRaises(ValueError):
+			Case(14)
