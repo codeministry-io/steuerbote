@@ -355,14 +355,18 @@ class TaxShareOfPaymentTest(TestCase):
 		self.assertEqual(tax_share_of_payment(Decimal("0.01"), Decimal("100")), Decimal("0.01"))
 		self.assertEqual(tax_share_of_payment(Decimal("-0.01"), Decimal("100")), Decimal("-0.01"))
 
-	def test_is_exact_before_it_rounds(self):
-		"""1,190,000,000.01 at 19 % is 190,000,000.0016...: the share is rounded once, from the exact fraction."""
+	def test_is_rounded_once_from_the_exact_fraction(self):
+		"""1,190,000,000.01 at 19 % is 190,000,000.0016...; 10**30 + 0.01 at 19 % is beyond the 28 digits of a Decimal
+		division and is still rounded from the exact fraction."""
 		self.assertEqual(
 			tax_share_of_payment(Decimal("1190000000.01"), Decimal("19")), Decimal("190000000.00")
 		)
 		self.assertEqual(
 			tax_share_of_payment(Decimal("1190000000.00"), Decimal("19")), Decimal("190000000.00")
 		)
+		# 119 * 10**28 + 0.60 holds 19 * 10**28 + 0.0957...: a division to 28 digits would drop the cents altogether
+		big = Decimal(119 * 10**28) + Decimal("0.60")
+		self.assertEqual(tax_share_of_payment(big, Decimal("19")), Decimal(19 * 10**28) + Decimal("0.10"))
 
 	def test_a_refund_has_a_negative_share(self):
 		self.assertEqual(tax_share_of_payment(Decimal("-595.00"), Decimal("19")), Decimal("-95.00"))

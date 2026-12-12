@@ -110,13 +110,29 @@ class TestIstSpikeCases(IntegrationTestCase):
 		)
 		self.assert_case(13, "Payment Entry", "ZE-IS-13")
 
-	def test_case_14_a_part_payment_whose_tax_share_has_no_whole_cents(self):
-		"""100 euros of an invoice at 19 % hold a tax share of 15.966… euros (DATEV Dok.-Nr. 1080673)."""
+	def test_case_14_is_retired_a_part_payment_moves_its_tax_share_rounded(self):
+		"""100 euros of an invoice at 19 % hold a tax share of 15.966… euros (DATEV Dok.-Nr. 1080673), moved rounded to
+		cents half up (keine Primärquelle; Annahme des Betreibers, vorläufig); 500 euros move 79.83, and the 590 euros
+		that settle the invoice the rest, 94.20. No case holds the return, and both checks pass."""
 		self.invoice("RE-IS-14", f"{YEAR}-06-01")
-		self.payment(
-			"ZE-IS-14", f"{YEAR}-06-20", [("RE-IS-14", "100")], [("RE-IS-14", "1766", "1776", "15.97")]
+		for name, day, amount, moved in (
+			("ZE-IS-14", "06-10", "100", "15.97"),
+			("ZE-IS-14-2", "06-15", "500", "79.83"),
+			("ZE-IS-14-3", "06-20", "590", "94.20"),
+		):
+			self.payment(name, f"{YEAR}-{day}", [("RE-IS-14", amount)], [("RE-IS-14", "1766", "1776", moved)])
+		doc = self.calculated(6)
+		self.assertEqual([case for case in self.cases(doc) if case[2].startswith("ZE-IS-14")], [])
+		self.assertEqual(
+			sorted(
+				(row.payment, str(Decimal(row.expected_transfer).quantize(Decimal("0.01"))))
+				for row in doc.receipts
+			),
+			[("ZE-IS-14", "15.97"), ("ZE-IS-14-2", "79.83"), ("ZE-IS-14-3", "94.20")],
 		)
-		self.assert_case(14, "Payment Entry", "ZE-IS-14")
+		passed = {check.label: check.passed for check in doc.checks}
+		self.assertTrue(passed["Umbuchung 19 %"], doc.checks)
+		self.assertTrue(passed["Nicht fällige Umsatzsteuer 19 % gegen offene Posten"], doc.checks)
 
 	def test_case_15_a_payment_cancelled_in_the_next_month_is_named_in_both_returns(self):
 		self.invoice("RE-IS-15", f"{YEAR}-06-01")

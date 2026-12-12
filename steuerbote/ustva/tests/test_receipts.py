@@ -96,8 +96,8 @@ class TransferPairsTest(TestCase):
 
 
 class TransferCheckTest(TestCase):
-	"""Je Zahlung, Rechnung und Satz the move of the tax is checked on the cent, without tolerance and without rounding
-	(DATEV Dok.-Nr. 1080673, § 13 Absatz 1 Nummer 1 Buchstabe b UStG)."""
+	"""Je Zahlung, Rechnung und Satz the move of the tax is checked on the cent, without tolerance; the share of a part
+	payment is rounded to cents half up (DATEV Dok.-Nr. 1080673, § 13 Absatz 1 Nummer 1 Buchstabe b UStG)."""
 
 	def test_a_full_payment_moves_the_whole_tax(self):
 		checks, rows = checked(
@@ -879,7 +879,7 @@ class SpikeCaseTest(TestCase):
 		part = case_receipt(allocated=d("100.00"), settles=False)
 		self.assertEqual(spike_cases((part,), pair("PE-1", "RE-1", "15.97")), [])
 
-	def test_14_a_part_payment_with_a_share_in_whole_cents_is_no_case(self):
+	def test_a_part_payment_with_a_share_in_whole_cents_is_no_case_either(self):
 		part = case_receipt(allocated=d("595.00"), settles=False)
 		self.assertEqual(spike_cases((part,), pair("PE-1", "RE-1", "95.00")), [])
 
