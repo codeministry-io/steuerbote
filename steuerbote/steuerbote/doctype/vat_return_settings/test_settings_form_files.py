@@ -2,6 +2,8 @@
 the timeline as the form does, in German, and the settings warn when a change of the rules of the period touches
 filed periods; read from their files without a bench."""
 
+import csv
+import json
 import re
 from pathlib import Path
 from unittest import TestCase
@@ -16,6 +18,7 @@ FORMS = {
 	"VAT Return Extension": DOCTYPES / "vat_return_extension" / "vat_return_extension.js",
 }
 SETTINGS = DOCTYPES / "vat_return_settings" / "vat_return_settings.py"
+TRANSLATIONS = APP / "translations" / "de.csv"
 
 
 class TimelineValuesTest(TestCase):
@@ -46,6 +49,32 @@ class RuleChangeWarningTest(TestCase):
 		for field in ("period_basis", "late_documents"):
 			with self.subTest(field=field):
 				self.assertIn(f"{field}(frm) {{\n\t\twarn_of_filed_periods(frm);", form)
+
+
+class TaxationOfTheYearsWithoutARowTest(TestCase):
+	"""The read-only taxation_type is the taxation of the years without a row under Taxation per Year only. It stands
+	directly above that table and its label says so, so that the settings of a company whose year has the row Ist do
+	not read as Soll."""
+
+	def setUp(self):
+		self.definition = json.loads(
+			(DOCTYPES / "vat_return_settings" / "vat_return_settings.json").read_text(encoding="utf-8")
+		)
+
+	def test_the_field_names_the_years_without_a_row_in_english_and_in_german(self):
+		(field,) = (field for field in self.definition["fields"] if field["fieldname"] == "taxation_type")
+		self.assertEqual(field["label"], "Taxation of Years Without a Row")
+		with TRANSLATIONS.open(encoding="utf-8", newline="") as file:
+			german = dict(csv.reader(file))
+		self.assertEqual(german[field["label"]], "Besteuerung der Jahre ohne eigene Zeile")
+
+	def test_the_field_stands_directly_above_the_table_of_the_years(self):
+		order = self.definition["field_order"]
+		start = order.index("taxation_years_section")
+		self.assertEqual(
+			order[start : start + 3], ["taxation_years_section", "taxation_type", "taxation_years"]
+		)
+		self.assertEqual(order.count("taxation_type"), 1)
 
 
 class ListIndicatorTest(TestCase):
