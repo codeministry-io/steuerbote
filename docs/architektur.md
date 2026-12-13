@@ -82,6 +82,7 @@ Ein Dokument je Unternehmen, sein Name ist das Unternehmen. Anlegen und ändern 
 |---|---|---|
 | `company` | Unternehmen | Pflicht |
 | `chart` | Kontenrahmen | SKR03, SKR04 oder Eigener Kontenrahmen |
+| `current_taxation` | Aktuelle Besteuerung | virtuell und nur lesbar, oben im Formular: die Besteuerung des laufenden Kalenderjahres (`taxation_for`) und, wenn eine Zeile unter „Besteuerung je Jahr“ ein späteres Jahr anders besteuert, das erste solche Jahr, etwa „Soll (ab 2027: Ist)“; gespeichert wird nichts |
 | `tolerance` | Toleranz je Beleg | wie weit die gebuchte Steuer eines Belegs in der Verprobung abweichen darf, Vorgabe 0,01 EUR |
 | `period_basis` | Zuordnung zum Voranmeldungszeitraum | Pflicht, „nach Leistungsdatum (gesetzlicher Regelfall)“ (Vorgabe) oder „nach Buchungsdatum“, siehe [Zuordnung zum Voranmeldungszeitraum](ustva-kennzahlen.md#zuordnung-zum-voranmeldungszeitraum) |
 | `late_documents` | Belege für abgegebene Zeiträume | Pflicht, „Berichtigung des abgegebenen Zeitraums“ (Vorgabe) oder „im laufenden Zeitraum melden“, siehe [Belege für abgegebene Zeiträume](ustva-kennzahlen.md#belege-für-abgegebene-zeiträume) |

@@ -268,6 +268,19 @@ class VATReturnSettings(Document):
 		with settings_errors():
 			return rules.taxation_of(self.get_taxation_years(), cint(year), Taxation(self.taxation_type))
 
+	@property
+	def current_taxation(self) -> str:
+		"""The taxation of the current calendar year and the first later year that a row taxes otherwise, such as
+		„Soll (ab 2027: Ist)“, so that the top of the form shows the taxation of a company bei Ist and not only that
+		of the years without a row (virtual field current_taxation)."""
+		year = getdate().year
+		current = self.taxation_for(year)
+		later = sorted({row.year for row in self.get_taxation_years() if row.year > year})
+		change = next((later_year for later_year in later if self.taxation_for(later_year) != current), None)
+		if change is None:
+			return current.value
+		return _("{0} (from {1}: {2})").format(current.value, change, self.taxation_for(change).value)
+
 	def sondervorauszahlung(self, year: int) -> Decimal:
 		"""The Sondervorauszahlung of the year, deducted in Kz 39 of its last Voranmeldung."""
 		with settings_errors():
