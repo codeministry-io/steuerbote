@@ -556,6 +556,7 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 		meta = frappe.get_meta("VAT Return Settings")
 		field = meta.get_field("taxation_type")
 		self.assertEqual((field.options, field.default, field.read_only), ("Soll", "Soll", 1))
+		self.assertEqual(field.label, "Taxation of Years Without a Row")
 		self.assertIn("Taxation per Year", field.description)
 		self.assertNotIn("not supported", field.description)
 		table = meta.get_field("taxation_years")
