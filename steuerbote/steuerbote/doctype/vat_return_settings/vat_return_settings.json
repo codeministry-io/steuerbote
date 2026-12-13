@@ -87,7 +87,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "The taxation of the current calendar year under Taxation per Year and, if a later year has another one, the first such year.",
+   "description": "The taxation set under Taxation per Year (the row of the latest year), or Soll without a row.",
    "fieldname": "current_taxation",
    "fieldtype": "Data",
    "is_virtual": 1,
@@ -436,7 +436,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-13 18:00:00.000000",
+ "modified": "2026-12-13 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Settings",
