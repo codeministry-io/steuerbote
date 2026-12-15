@@ -5,6 +5,9 @@
 	form itself prints. The form computes the tax of lines 13, 14, 25 and 26 from the base in full euros; a return
 	calculated with the tax as booked (VAT Return Settings, „Steuer zu Umsätzen mit festem Steuersatz“) prints the tax
 	it files with Kz 83 instead (doc.statutory_taxes()).
+	2025 prints the form USt 1 A 2025 (BMF letter of 9 December 2024, GZ III C 3 - S 7344/19/10001 :006): the
+	labels of its Kennzahlen, Kz 26 among them, and Kz 23 in line 55 where 2026 has Kz 500 (doc.form_label,
+	doc.supplementary_kennzahl).
 	A year whose forms are provisional prints this form under the mark „vorläufig“ with the documentation of ERiC
 	and the form it takes (steuerbote/ustva/years.py), 2027 until the BMF letter with the form of 2027.
 	Text fields print as Frappe formats them, since Frappe sanitises their markup when a document is saved.
@@ -40,6 +43,7 @@
 	"4": "liegen mehrere der vorgenannten Gründe vor (Mehrfachauswahl).",
 } -%}
 {%- set overrides = rows | selectattr("override_reason") | list -%}
+{%- set supplementary_kz, supplementary_value = doc.supplementary_kennzahl() -%}
 
 {%- macro euros(value) -%}{{ frappe.utils.fmt_money(value, 0, None, "#.###,##") }}{%- endmacro -%}
 {%- macro cents(value) -%}{{ frappe.utils.fmt_money(value, 2, None, "#.###,##") }}{%- endmacro -%}
@@ -169,8 +173,8 @@
 		<tbody class="sb-group">
 			<tr><td class="sb-nest" colspan="6"><table class="sb-lines">{{- form_columns() }}
 			<tr class="sb-section"><td colspan="6">J. Sonstige Angaben</td></tr>
-			{{ flag_row(53, "29", "Verrechnung des Erstattungsbetrags erwünscht / Erstattungsbetrag ist abgetreten", "1 = Ja" if doc.offset_requested else "") }}
-			{{ flag_row(54, "26", "Das SEPA-Lastschriftmandat soll ausnahmsweise für diesen Voranmeldungszeitraum nicht verwendet werden", "1 = Ja" if doc.no_sepa_mandate else "") }}
+			{{ flag_row(53, "29", doc.form_label("29"), "1 = Ja" if doc.offset_requested else "") }}
+			{{ flag_row(54, "26", doc.form_label("26"), "1 = Ja" if doc.no_sepa_mandate else "") }}
 			</table></td></tr>
 		</tbody>
 		<tbody class="sb-group">
@@ -179,12 +183,12 @@
 			<tr>
 				<td class="sb-line">55</td>
 				<td>
-					Ergänzende Angaben zur Steueranmeldung (1 bis 4)
+					{{ doc.form_label(supplementary_kz) }}
 					{%- if doc.kz500() in supplementary %}<br><span class="sb-note">In dieser Steueranmeldung {{ supplementary[doc.kz500()] }}</span>{% endif %}
 					{%- if doc.kz500_begruendung %}<br><span class="sb-note">Begründung: {{ doc.get_formatted("kz500_begruendung") }}</span>{% endif %}
 				</td>
-				<td class="sb-kz">500</td>
-				<td class="sb-flag" colspan="3">{{ doc.kz500() or "" }}</td>
+				<td class="sb-kz">{{ supplementary_kz }}</td>
+				<td class="sb-flag" colspan="3">{{ supplementary_value or "" }}</td>
 			</tr>
 			</table></td></tr>
 		</tbody>

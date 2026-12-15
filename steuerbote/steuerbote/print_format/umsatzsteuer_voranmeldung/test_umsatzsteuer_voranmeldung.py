@@ -162,6 +162,39 @@ class TestUmsatzsteuerVoranmeldung(IntegrationTestCase):
 		):
 			self.assertIn(expected, text)
 
+	def test_a_return_of_2025_prints_the_form_of_2025_with_kz_23(self):
+		"""USt 1 A 2025 (BMF letter of 9 December 2024): Kz 26 „widerrufen“, and Kz 23 in line 55 with 1 for the code of
+		Kz 500 that the return keeps."""
+		frappe.db.savepoint("print_2025")
+		self.addCleanup(frappe.db.rollback, save_point="print_2025")
+		settings = frappe.get_doc("VAT Return Settings", COMPANY)
+		settings.append("period_rules", {"year": 2025, "rhythm": "monthly", "valid_from_month": 1})
+		settings.save()
+		doc = frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": COMPANY,
+				"year": 2025,
+				"rhythm": "monthly",
+				"period_index": 6,
+				"no_sepa_mandate": 1,
+				"supplementary_code": "3 = Facts are to be examined in depth by a person.",
+				"kz500_begruendung": "Siehe Anlage",
+			}
+		).insert()
+		doc.calculate()
+		doc.reload()
+		self.assertEqual(doc.supplementary_kennzahl(), ("23", "1"))
+		text = cells(self.printed(doc))
+		for expected in (
+			"54 | Das SEPA-Lastschriftmandat wird ausnahmsweise für diesen Voranmeldungszeitraum widerrufen | 26 | 1 = Ja |",
+			"| 23 | 1 |",
+			"sollen Sachverhalte personell vertieft geprüft werden",
+		):
+			self.assertIn(expected, text)
+		self.assertNotIn("| 500 |", text)
+		self.assertNotIn("vorläufig", text)
+
 	def test_an_override_is_printed_with_its_reason_and_the_remarks_follow(self):
 		doc = self.calculated_return(5)
 		doc.append(

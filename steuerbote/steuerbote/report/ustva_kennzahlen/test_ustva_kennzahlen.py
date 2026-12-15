@@ -178,6 +178,20 @@ class TestUStVAKennzahlen(IntegrationTestCase):
 			with cls.freeze_time("2026-06-03 12:00:00"):
 				cls.cancelled_in_june.cancel()
 
+	def setUp(self):
+		super().setUp()
+		# The fixture compares 2026 with 2025 as a year without Kennzahlen, as it was before Steuerbote knew 2025.
+		for_year = ustva.Mapping.for_year
+
+		def without_2025(mapping: ustva.Mapping, year: int) -> ustva.Mapping:
+			if year == 2025:
+				raise ustva.UnknownYearError("no Kennzahlen catalogue for 2025")
+			return for_year(mapping, year)
+
+		patcher = patch.object(ustva.Mapping, "for_year", without_2025)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
 	def rows(self, period: int, **values) -> list[dict]:
 		_columns, rows = execute(filters(period, **values))
 		return rows

@@ -23,6 +23,7 @@ from steuerbote.dauerfrist.form import (
 	Context,
 	Format,
 	FormError,
+	Layout,
 	Severity,
 	Ust1H,
 	layout_for,
@@ -410,6 +411,97 @@ class AntragTest(TestCase):
 		self.assertEqual(antrag().hints, ())
 
 
+class Layout2025Test(TestCase):
+	"""Form USt 1 H 2025 of the BMF letter of 9 December 2024 as Jahresdokumentation_UStVA_2025.ods of ERiC 45.2.6.0
+	has it: Kz 23, a yes field, where 2026 has Kz 500, in the Anmeldung right after Kz 10; Jahr in the Formatkennzeichen
+	O; the rules on Kz 23 named by their context; no hints on the W-IdNr. and on Kz 26."""
+
+	def setUp(self):
+		self.layout = layout_for(2025)
+
+	def test_knows_2025(self):
+		self.assertIs(self.layout, LAYOUTS[2025])
+		self.assertEqual(self.layout.supplementary, "Kz23")
+
+	def test_the_elements_follow_the_schema_of_2025(self):
+		self.assertEqual(
+			self.layout.elements(DF), ("Jahr", "Steuernummer", "WIdNr", "Kz09", "Kz23", "Kz23_Begruendung")
+		)
+		self.assertEqual(
+			self.layout.elements(SVZ),
+			(
+				"Jahr",
+				"Steuernummer",
+				"WIdNr",
+				"Kz09",
+				"Kz10",
+				"Kz23",
+				"Kz23_Begruendung",
+				"Kz26",
+				"Kz29",
+				"Kz38",
+			),
+		)
+
+	def test_jahr_has_the_formatkennzeichen_o_and_kz23_takes_1(self):
+		self.assertIs(self.layout.field(DF, "Jahr").format, Format.DIGITS)
+		kz23 = self.layout.field(SVZ, "Kz23")
+		self.assertEqual((kz23.format, kz23.line), (Format.YES, 12))
+		self.assertTrue(kz23.accepts("1"))
+		self.assertFalse(kz23.accepts("2"))
+
+	def test_the_labels_of_2025(self):
+		self.assertEqual(self.layout.field(SVZ, "Kz38").label, "Davon 1/11 = Sondervorauszahlung 2025")
+		self.assertIn("widerrufen", self.layout.field(SVZ, "Kz26").label)
+
+	def test_files_kz23_with_1_for_each_code_of_kz500(self):
+		for code in ("1", "2", "3", "4"):
+			for filing in (antrag, anmeldung):
+				with self.subTest(code=code, filing=filing.__name__):
+					form = filing(year=2025, supplementary_code=code, begruendung="Sachverhalt")
+					texts = form.texts()
+					self.assertEqual((texts["Kz23"], texts["Kz23_Begruendung"]), ("1", "Sachverhalt"))
+					self.assertNotIn("Kz500", texts)
+					self.assertEqual(form.supplementary_code, code)
+
+	def test_writes_the_anmeldung_in_the_order_of_the_schema(self):
+		filing = anmeldung(
+			year=2025, corrected=True, offset_requested=True, supplementary_code="2", begruendung="Anlage"
+		)
+		self.assertEqual(
+			list(filing.texts()),
+			["Jahr", "Kz10", "Kz23", "Kz23_Begruendung", "Kz29", "Kz38"],
+		)
+
+	def test_the_rules_on_kz23_carry_the_name_of_their_context(self):
+		with self.assertRaises(FormError) as caught:
+			anmeldung(year=2025, supplementary_code="1")
+		self.assertEqual(
+			(caught.exception.template, caught.exception.rule.name),
+			(CODE_WITHOUT_BEGRUENDUNG, "Svz_Kz23_Begr_Gemeinsam"),
+		)
+		with self.assertRaises(FormError) as caught:
+			antrag(year=2025, begruendung="Sachverhalt")
+		self.assertEqual(caught.exception.rule.name, "Df_Kz23_Begr_Gemeinsam")
+		with self.assertRaises(FormError) as caught:
+			antrag(year=2025, supplementary_code="5", begruendung="Sachverhalt")
+		self.assertEqual(caught.exception.template, UNKNOWN_CODE)
+
+	def test_hints_on_kz23_only(self):
+		filing = anmeldung(year=2025, no_sepa_mandate=True, supplementary_code="3", begruendung="Sachverhalt")
+		self.assertEqual(
+			[(rule.code, rule.name) for rule in filing.hints], [("110085049", "Svz_Kz23_Hinweis")]
+		)
+		self.assertEqual(anmeldung(year=2025, no_sepa_mandate=True).hints, ())
+
+	def test_a_layout_without_supplementary_fields_or_rule_is_named(self):
+		bare = Layout(year=2099, fields={DF: (), SVZ: ()}, rules=())
+		with self.assertRaisesRegex(KeyError, "form USt 1 H 2099 has no ergänzende Angaben"):
+			bare.supplementary  # noqa: B018
+		with self.assertRaisesRegex(KeyError, "has no rule Kz500_Hinweis"):
+			bare.rule_of(DF, "Kz500_Hinweis")
+
+
 class Kz500Test(TestCase):
 	def test_needs_its_begruendung(self):
 		for filing in (antrag, anmeldung):
@@ -460,7 +552,7 @@ class Ust1HTest(TestCase):
 
 	def test_needs_the_layout_of_its_year(self):
 		with self.assertRaises(FormError) as caught:
-			anmeldung(year=2025)
+			anmeldung(year=2024)
 		self.assertEqual(caught.exception.template, NO_LAYOUT)
 
 	def test_yes_fields_are_booleans(self):

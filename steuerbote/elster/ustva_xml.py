@@ -8,7 +8,9 @@ Fehlercode, and the ELSTER help "Benutzeranleitung zum Hochladen von Formulardat
 (https://download.elster.de/download/eric/eric_45/): UStVA-2027.xsd orders the elements as UStVA-2026.xsd does,
 gives Kz 09 five digits alone, which is what the writer writes there in every year, and takes the
 Wirtschafts-Identifikationsnummer with its Unterscheidungsmerkmal (type W_IdNr_mit_U_Merkmal of
-Jahresdokumentation_UStVA_2027.ods), where 2026 takes DE and nine digits (type W_IdNr).
+Jahresdokumentation_UStVA_2027.ods), where 2026 takes DE and nine digits (type W_IdNr). The schema of 2025,
+UStVA-2025.xsd of the documentation of ERiC 45.2.6.0, has the elements of 2026 but Kz 23, a yes field, with
+Kz23_Begruendung right after Kz 22, where 2026 has Kz 500 with its codes 1 to 4 and Kz500_Begruendung at the end.
 
 One tree serves both ways of filing:
 
@@ -45,6 +47,10 @@ The rules (JD, sheet "Allg. Information" for the formats):
   the check takes it instead of the tax of the base in full euros; nothing else of the file changes.
 - Kz 29 needs a surplus in Kz 83 or Kz 10 (11085149); Kz 500 and its Begründung go together (11085137);
   the date in Kz 70 lies in the year of the period (11085153).
+- A return keeps Kz 500 as the form of 2026 has it, a code 1 to 4 with its Begründung. The schema of 2025 has Kz 23
+  instead, „weitere oder abweichende Angaben oder Sachverhalte“ (USt 1 A 2025, line 55), which each of the four
+  reasons of Kz 500 is: for 2025 the writer files Kz 23 with 1 and the Begründung, and the code itself is not
+  transmitted (``supplementary_details``).
 - Texts use the ELSTER character set (charset.py) and have no blank at either end (JD "Formale Fehler").
 """
 
@@ -71,6 +77,8 @@ YES = "1"
 BASE_DIGITS = 13
 TAX_INTEGER_DIGITS = 11
 SUPPLEMENTARY_CODES = ("1", "2", "3", "4")
+# The Kennzahl of the ergänzende Angaben from 2026 on; 2025 has Kz 23 (Schema.supplementary).
+SUPPLEMENTARY_KENNZAHL = "500"
 BEGRUENDUNG_LENGTH = 180
 EXAMPLE_HERSTELLER_ID = "74931"
 STEUERNUMMER_PATTERN = re.compile("[0-9]{4}0[0-9]{8}")
@@ -188,7 +196,9 @@ class Schema:
 
 	``order`` lists the Kennzahlen as the xs:sequence of the element Umsatzsteuervoranmeldung does, which is
 	not their numeric order; ``unsigned`` holds those whose type takes no sign; ``unterscheidungsmerkmal`` says
-	whether the element WIdNr takes the W-IdNr. with its Unterscheidungsmerkmal or DE and nine digits alone.
+	whether the element WIdNr takes the W-IdNr. with its Unterscheidungsmerkmal or DE and nine digits alone;
+	``supplementary`` is the Kennzahl of the ergänzende Angaben, 500 from 2026 and 23 in 2025, whose Begründung
+	follows it.
 	"""
 
 	year: int
@@ -196,12 +206,17 @@ class Schema:
 	order: tuple[str, ...]
 	unsigned: frozenset[str]
 	unterscheidungsmerkmal: bool = False
+	supplementary: str = SUPPLEMENTARY_KENNZAHL
 
 	@property
 	def elements(self) -> tuple[str, ...]:
 		"""Every child of Umsatzsteuervoranmeldung, in the order of the schema."""
-		kennzahlen = tuple(f"Kz{number}" for number in self.order)
-		return ("Jahr", "Zeitraum", "Steuernummer", "WIdNr", "Kz09", *kennzahlen, "Kz500_Begruendung")
+		kennzahlen = []
+		for number in self.order:
+			kennzahlen.append(f"Kz{number}")
+			if number == self.supplementary:
+				kennzahlen.append(f"Kz{number}_Begruendung")
+		return ("Jahr", "Zeitraum", "Steuernummer", "WIdNr", "Kz09", *kennzahlen)
 
 	@property
 	def wid_nr_format(self) -> WidNrFormat:
@@ -227,8 +242,19 @@ _ORDER_2026 = (
 	*("94", "95", "96", "98", "500"),
 )
 _UNSIGNED_2026 = frozenset({"37", "39", "50"})
+# UStVA-2025.xsd: the order of 2026 with Kz 23 after Kz 22 and without Kz 500; the same Kennzahlen without sign.
+_ORDER_2025 = tuple(
+	number for kz in _ORDER_2026 if kz != "500" for number in ((kz, "23") if kz == "22" else (kz,))
+)
 SCHEMAS: MappingProxyType[int, Schema] = MappingProxyType(
 	{
+		2025: Schema(
+			year=2025,
+			namespace="http://finkonsens.de/elster/elsteranmeldung/ustva/v2025",
+			order=_ORDER_2025,
+			unsigned=_UNSIGNED_2026,
+			supplementary="23",
+		),
 		2026: Schema(
 			year=2026,
 			namespace="http://finkonsens.de/elster/elsteranmeldung/ustva/v2026",
@@ -550,7 +576,9 @@ def _further_details(schema: Schema, voranmeldung: Voranmeldung, balance: Decima
 	return {
 		**texts,
 		**regelbesteuerung_details(voranmeldung.regelbesteuerung_from, schema.year),
-		**supplementary_details(voranmeldung.supplementary_code, voranmeldung.begruendung),
+		**supplementary_details(
+			voranmeldung.supplementary_code, voranmeldung.begruendung, schema.supplementary
+		),
 	}
 
 
@@ -564,8 +592,13 @@ def regelbesteuerung_details(day: date | None, year: int) -> dict[str, str]:
 	return {"Kz70": day.strftime("%d.%m.%Y")}
 
 
-def supplementary_details(code: str | None, begruendung: str | None) -> dict[str, str]:
-	"""Kz 500 and its Begründung as written, which go together (JD 11085137), or nothing without a code."""
+def supplementary_details(
+	code: str | None, begruendung: str | None, kennzahl: str = SUPPLEMENTARY_KENNZAHL
+) -> dict[str, str]:
+	"""Kz 500 and its Begründung as written, which go together (JD 11085137), or nothing without a code.
+
+	``kennzahl`` is the Kennzahl of the year that takes them (``Schema.supplementary``): Kz 500 takes the code, Kz 23 of
+	2025 only says that there are ergänzende Angaben and is written as 1 for any of the four codes."""
 	text = elster_text(begruendung, BEGRUENDUNG_LABEL, BEGRUENDUNG_LENGTH)
 	if not code:
 		if text is not None:
@@ -575,7 +608,10 @@ def supplementary_details(code: str | None, begruendung: str | None) -> dict[str
 		raise XmlError(UNKNOWN_CODE, code)
 	if text is None:
 		raise XmlError(CODE_WITHOUT_BEGRUENDUNG)
-	return {"Kz500": code, "Kz500_Begruendung": text}
+	return {
+		f"Kz{kennzahl}": code if kennzahl == SUPPLEMENTARY_KENNZAHL else YES,
+		f"Kz{kennzahl}_Begruendung": text,
+	}
 
 
 def _tag(schema: Schema, name: str) -> str:

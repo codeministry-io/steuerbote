@@ -907,6 +907,17 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		"""The code of Kz 500 that the form shows and the Nutzdaten carry, for the key the return keeps."""
 		return bridge.supplementary_code(self.supplementary_code)
 
+	def supplementary_kennzahl(self) -> tuple[str, str | None]:
+		"""Line 55 of the form of the year with what it carries: Kz 500 with the code the return keeps, or Kz 23 of
+		2025 with 1 for any code (ustva_xml.supplementary_details)."""
+		number = ustva_xml.schema_for(cint(self.year)).supplementary
+		code = self.kz500()
+		return number, code if number == ustva_xml.SUPPLEMENTARY_KENNZAHL or not code else ustva_xml.YES
+
+	def form_label(self, number: str) -> str:
+		"""The label of a Kennzahl on form USt 1 A of the year of the return, such as Kz 26, whose wording changed."""
+		return ustva.catalogue_for(cint(self.year))[number].label
+
 	def _check_supplementary_details(self) -> None:
 		"""Kz 500 and its Begründung go together, the Begründung on one line ELSTER takes, and the date of the
 		switch to the Regelbesteuerung in Kz 70 lies in the year of the return."""

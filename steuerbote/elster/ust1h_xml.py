@@ -76,7 +76,7 @@ def build(filer: Filer, ust1h: Ust1H, created: date, hersteller_id: str) -> etre
 		"Steuernummer": filer.steuernummer,
 		"WIdNr": schema.wid_nr(filer.wid_nr),
 		"Kz09": require_hersteller_id(hersteller_id),
-		**supplementary_details(ust1h.supplementary_code, ust1h.begruendung),
+		**supplementary_details(ust1h.supplementary_code, ust1h.begruendung, schema.supplementary),
 	}
 	root, steuerfall = anmeldungssteuern(filer, schema, created)
 	context(steuerfall, schema, ust1h.context.value, texts, layout_for(ust1h.year).elements(ust1h.context))

@@ -1,7 +1,9 @@
 {#-
 	Form USt 1 H, Antrag auf Dauerfristverlängerung and Anmeldung der Sondervorauszahlung, in the order and wording
 	of the form of 2026 (BMF letter of 29 December 2025, GZ III C 3 - S 7344/00039/007/036), after the filed VAT
-	Returns of the previous year that make the base. Every amount is one the form keeps, the print computes
+	Returns of the previous year that make the base. 2025 prints form USt 1 H 2025 (BMF letter of 9 December 2024,
+	GZ III C 3 - S 7344/19/10001 :006): its wording of Kz 26 and Kz 23 in line 12 where 2026 has Kz 500
+	(doc.form_label, doc.supplementary_kennzahl). Every amount is one the form keeps, the print computes
 	none. A year whose form is provisional prints it under the mark „vorläufig“ with the documentation of ERiC and
 	the form it takes (steuerbote/ustva/years.py), 2027 until the BMF letter with the form of 2027. Text fields print
 	as Frappe formats them, since Frappe sanitises their markup when a document is saved.
@@ -15,6 +17,7 @@
 	"3": "sollen Sachverhalte personell vertieft geprüft werden.",
 	"4": "liegen mehrere der vorgenannten Gründe vor (Mehrfachauswahl).",
 } -%}
+{%- set supplementary_kz, supplementary_value = doc.supplementary_kennzahl() -%}
 {%- set filed_via = {"mein_elster": "Mein ELSTER", "other_way": "Auf anderem Weg", "eric": "ERiC"} -%}
 
 {%- macro euros(value) -%}{{ frappe.utils.fmt_money(value, 0, None, "#.###,##") }}{%- endmacro -%}
@@ -166,7 +169,7 @@
 			<tr><td class="sb-nest" colspan="4"><table class="sb-lines">{{- form_columns() }}
 			<tr class="sb-section"><td colspan="4">III. Sonstige Angaben</td></tr>
 			{{ flag_row(10, "29", "Verrechnung des Erstattungsbetrags erwünscht / Erstattungsbetrag ist abgetreten", doc.offset_requested) }}
-			{{ flag_row(11, "26", "Das SEPA-Lastschriftmandat soll ausnahmsweise (z. B. wegen Verrechnungswünschen) für die Sondervorauszahlung dieses Jahres nicht verwendet werden", doc.no_sepa_mandate) }}
+			{{ flag_row(11, "26", doc.form_label("Kz26"), doc.no_sepa_mandate) }}
 			</table></td></tr>
 		</tbody>
 		{%- endif %}
@@ -176,12 +179,12 @@
 			<tr>
 				<td class="sb-line">12</td>
 				<td>
-					In dieser Steueranmeldung (1 bis 4)
+					{{ doc.form_label("Kz" ~ supplementary_kz) }}{% if supplementary_kz == "500" %} (1 bis 4){% endif %}
 					{%- if doc.kz500() in supplementary %}<br><span class="sb-note">In dieser Steueranmeldung {{ supplementary[doc.kz500()] }}</span>{% endif %}
 					{%- if doc.kz500_begruendung %}<br><span class="sb-note">Begründung: {{ doc.get_formatted("kz500_begruendung") }}</span>{% endif %}
 				</td>
-				<td class="sb-kz">500</td>
-				<td class="sb-num">{{ doc.kz500() or "" }}</td>
+				<td class="sb-kz">{{ supplementary_kz }}</td>
+				<td class="sb-num">{{ supplementary_value or "" }}</td>
 			</tr>
 			</table></td></tr>
 		</tbody>
