@@ -165,6 +165,7 @@ TOWN_LABEL = "The town of the Datenlieferant"
 PHONE_LABEL = "The phone number of the Datenlieferant"
 EMAIL_LABEL = "The email address of the Datenlieferant"
 BEGRUENDUNG_LABEL = "The Begründung of Kennzahl 500"
+BEGRUENDUNG_WITH_REASON_LABEL = "The Begründung of Kennzahl 23 with the reason of the code in front"
 LABELS = (
 	NAME_LABEL,
 	STREET_LABEL,
@@ -173,6 +174,7 @@ LABELS = (
 	PHONE_LABEL,
 	EMAIL_LABEL,
 	BEGRUENDUNG_LABEL,
+	BEGRUENDUNG_WITH_REASON_LABEL,
 )
 
 
@@ -610,7 +612,7 @@ def supplementary_details(
 	if text is None:
 		raise XmlError(CODE_WITHOUT_BEGRUENDUNG)
 	if kennzahl != SUPPLEMENTARY_KENNZAHL:
-		text = elster_text(with_reason(code, text), BEGRUENDUNG_LABEL, BEGRUENDUNG_LENGTH)
+		text = elster_text(with_reason(code, text), BEGRUENDUNG_WITH_REASON_LABEL, BEGRUENDUNG_LENGTH)
 	return {
 		f"Kz{kennzahl}": code if kennzahl == SUPPLEMENTARY_KENNZAHL else YES,
 		f"Kz{kennzahl}_Begruendung": text,

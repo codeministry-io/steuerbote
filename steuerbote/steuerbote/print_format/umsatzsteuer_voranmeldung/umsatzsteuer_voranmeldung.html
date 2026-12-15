@@ -185,7 +185,7 @@
 				<td>
 					{{ doc.form_label(supplementary_kz) }}
 					{%- if doc.kz500() in supplementary %}<br><span class="sb-note">In dieser Steueranmeldung {{ supplementary[doc.kz500()] }}</span>{% endif %}
-					{%- if doc.kz500_begruendung %}<br><span class="sb-note">Begründung: {{ doc.get_formatted("kz500_begruendung") }}</span>{% endif %}
+					{%- if doc.filed_begruendung() %}<br><span class="sb-note">Begründung: {{ doc.filed_begruendung() | e }}</span>{% endif %}
 				</td>
 				<td class="sb-kz">{{ supplementary_kz }}</td>
 				<td class="sb-flag" colspan="3">{{ supplementary_value or "" }}</td>

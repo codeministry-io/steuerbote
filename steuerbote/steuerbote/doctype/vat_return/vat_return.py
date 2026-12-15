@@ -93,6 +93,7 @@ from steuerbote.ustva.defaults import (
 	deliberately_without_kennzahl,
 	purchase_rates,
 )
+from steuerbote.ustva.kennzahlen import with_reason
 from steuerbote.ustva.receipts import Receipts, transfer_pairs
 from steuerbote.vat_periods import VatLedger, filed_amounts
 from steuerbote.vatid import Details, UrllibFetch
@@ -921,6 +922,15 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			return ustva_xml.schema_for(cint(self.year)).supplementary
 		except ustva_xml.XmlError:
 			return ustva_xml.SUPPLEMENTARY_KENNZAHL
+
+	def filed_begruendung(self) -> str | None:
+		"""The Begründung as line 55 files it: as entered with Kz 500, with the reason of the code in front with Kz 23
+		of 2025 (ustva_xml.supplementary_details)."""
+		text = " ".join((self.kz500_begruendung or "").split()) or None
+		code = self.kz500()
+		if text is None or not code or self._supplementary_number() == ustva_xml.SUPPLEMENTARY_KENNZAHL:
+			return text
+		return with_reason(code, text)
 
 	def form_label(self, number: str) -> str:
 		"""The label of a Kennzahl on form USt 1 A of the year of the return, such as Kz 26, whose wording changed;

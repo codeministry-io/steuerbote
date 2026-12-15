@@ -43,6 +43,7 @@ from decimal import Decimal
 from enum import Enum
 from types import MappingProxyType
 
+from steuerbote.elster.charset import CharsetError, describe, transliterate
 from steuerbote.ustva.kennzahlen import with_reason
 from steuerbote.ustva.period import Rhythm
 from steuerbote.ustva.rounding import ZERO, require_decimal, to_full_euros
@@ -67,6 +68,8 @@ UNKNOWN_CODE = "Kennzahl 500 takes 1, 2, 3 or 4, not {0}."
 CODE_WITHOUT_BEGRUENDUNG = "Kennzahl 500 needs a Begründung."
 BEGRUENDUNG_WITHOUT_CODE = "A Begründung is only filed with Kennzahl 500."
 BEGRUENDUNG_TOO_LONG = "The Begründung of Kennzahl 500 has {0} characters, ELSTER takes at most {1}."
+REASON_TOO_LONG = "The Begründung of Kennzahl 23 with the reason of the code in front has {0} characters, ELSTER takes at most {1}."
+BEGRUENDUNG_CHARACTERS = "The Begründung of Kennzahl 500 contains characters ELSTER does not take: {0}."
 MESSAGES = (
 	NO_LAYOUT,
 	NOT_IN_CONTEXT,
@@ -79,6 +82,8 @@ MESSAGES = (
 	CODE_WITHOUT_BEGRUENDUNG,
 	BEGRUENDUNG_WITHOUT_CODE,
 	BEGRUENDUNG_TOO_LONG,
+	REASON_TOO_LONG,
+	BEGRUENDUNG_CHARACTERS,
 )
 
 
@@ -551,9 +556,14 @@ def _supplementary(
 	if text is None:
 		raise FormError(CODE_WITHOUT_BEGRUENDUNG, rule=together)
 	field = layout.field(context, supplementary + BEGRUENDUNG)
-	filed = _supplementary_begruendung(supplementary, key, text)
+	try:
+		# Counted as the XML writes it (ustva_xml.elster_text): transliterated into the character set of ELSTER.
+		filed = " ".join(transliterate(_supplementary_begruendung(supplementary, key, text)).split())
+	except CharsetError as error:
+		raise FormError(BEGRUENDUNG_CHARACTERS, ", ".join(describe(c) for c in error.characters)) from None
 	if not field.accepts(filed):
-		raise FormError(BEGRUENDUNG_TOO_LONG, len(filed), field.max_length)
+		too_long = BEGRUENDUNG_TOO_LONG if supplementary == "Kz500" else REASON_TOO_LONG
+		raise FormError(too_long, len(filed), field.max_length)
 	return key, text
 
 

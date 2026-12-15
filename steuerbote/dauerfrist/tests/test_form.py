@@ -6,6 +6,7 @@ from unittest import TestCase
 from lxml import etree
 
 from steuerbote.dauerfrist.form import (
+	BEGRUENDUNG_CHARACTERS,
 	BEGRUENDUNG_TOO_LONG,
 	BEGRUENDUNG_WITHOUT_CODE,
 	CODE_WITHOUT_BEGRUENDUNG,
@@ -17,6 +18,7 @@ from steuerbote.dauerfrist.form import (
 	NOT_IN_CONTEXT,
 	NOT_WHOLE_EUROS,
 	OFFSET_WITHOUT_CORRECTION,
+	REASON_TOO_LONG,
 	SONDERVORAUSZAHLUNG_MISSING,
 	TOO_MANY_DIGITS,
 	UNKNOWN_CODE,
@@ -474,13 +476,29 @@ class Layout2025Test(TestCase):
 			antrag(year=2025, supplementary_code="2", begruendung="x" * room).texts()["Kz23_Begruendung"],
 			f"Abweichende Rechtsauffassung: {'x' * room}",
 		)
-		with self.assertRaises(FormError):
+		with self.assertRaises(FormError) as caught:
 			antrag(year=2025, supplementary_code="2", begruendung="x" * (room + 1))
+		# The message says that the reason in front counts, so the number of characters it names is no riddle.
+		self.assertEqual((caught.exception.template, caught.exception.values), (REASON_TOO_LONG, (181, 180)))
+		with self.assertRaises(FormError) as caught:
+			antrag(year=2026, supplementary_code="2", begruendung="x" * 181)
+		self.assertEqual(caught.exception.template, BEGRUENDUNG_TOO_LONG)
 		# 2026 files the Begründung as entered, with all 180 characters.
 		self.assertEqual(
 			antrag(year=2026, supplementary_code="2", begruendung="x" * 180).texts()["Kz500_Begruendung"],
 			"x" * 180,
 		)
+
+	def test_the_begruendung_is_counted_and_checked_as_elster_takes_it(self):
+		# An ellipsis becomes three characters in the character set of ELSTER, as the XML writes it.
+		with self.assertRaises(FormError) as caught:
+			antrag(year=2026, supplementary_code="2", begruendung="x" * 178 + "\u2026")
+		self.assertEqual(
+			(caught.exception.template, caught.exception.values), (BEGRUENDUNG_TOO_LONG, (181, 180))
+		)
+		with self.assertRaises(FormError) as caught:
+			antrag(year=2026, supplementary_code="2", begruendung="Siehe Anlage \U0001f600")
+		self.assertEqual(caught.exception.template, BEGRUENDUNG_CHARACTERS)
 
 	def test_writes_the_anmeldung_in_the_order_of_the_schema(self):
 		filing = anmeldung(
@@ -599,6 +617,8 @@ class MessagesTest(TestCase):
 				CODE_WITHOUT_BEGRUENDUNG,
 				BEGRUENDUNG_WITHOUT_CODE,
 				BEGRUENDUNG_TOO_LONG,
+				REASON_TOO_LONG,
+				BEGRUENDUNG_CHARACTERS,
 			},
 		)
 
