@@ -855,8 +855,8 @@ class DefaultsTest(TestCase):
 	def test_default_mapping_by_chart_and_year(self):
 		self.assertEqual(default_mapping("SKR03", LATEST_YEAR), SKR03)
 		self.assertEqual(default_mapping("SKR04", 2026).year, 2026)
-		with self.assertRaisesRegex(UnknownYearError, "2025"):
-			default_mapping("SKR03", 2025)
+		with self.assertRaisesRegex(UnknownYearError, "2024"):
+			default_mapping("SKR03", 2024)
 		with self.assertRaisesRegex(
 			KeyError, "no default mapping for chart 'SKR05'; known charts: SKR03, SKR04"
 		):

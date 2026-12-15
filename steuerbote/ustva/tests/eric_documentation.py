@@ -70,6 +70,7 @@ OTHER_FIELDS = {
 	"WIdNr": "C",
 	"Kz09": "C",
 	"Kz500_Begruendung": "C",
+	"Kz23_Begruendung": "C",
 }
 
 

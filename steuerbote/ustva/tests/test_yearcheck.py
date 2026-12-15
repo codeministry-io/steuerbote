@@ -532,6 +532,13 @@ class ProvisionalYearTest(SyntheticTestCase):
 	"""A provisional year may come from the documentation of a later release, which a documentation of an earlier one
 	does not hold, as the 44.3.6.0 of the CI knew nothing of 2027, whose data came from the beta 45.1.5.0."""
 
+	def setUp(self):
+		super().setUp()
+		# The final years before 2026 are checked whenever no year is named, so the documentation holds them too.
+		for year in YEARS:
+			if year < 2026 and not YEARS[year].provisional:
+				eric_documentation.write(self.directory, eric_documentation.documented(data_for(year)))
+
 	def run_main(self, *arguments: str) -> tuple[int, str, str]:
 		stdout, stderr = io.StringIO(), io.StringIO()
 		with mock.patch.object(yearcheck, "YEARS", MappingProxyType({**YEARS, UNKNOWN_YEAR: PROVISIONAL})):

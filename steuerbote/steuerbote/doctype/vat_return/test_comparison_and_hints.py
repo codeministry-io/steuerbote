@@ -19,6 +19,7 @@ from steuerbote.tests.helpers import (
 	make_mapping,
 	make_settings,
 	post_journal_entry,
+	without_the_catalogue_of,
 )
 from steuerbote.ustva.plausibility import NO_VAT_ID_ADVICE
 from steuerbote.vatid.exemption import consequence
@@ -136,6 +137,12 @@ class TestComparison(IntegrationTestCase):
 		)
 		make_mapping(STRICT_COMPANY)
 		post_sales_of_august_and_september(STRICT_COMPANY, strict_account)
+
+	def setUp(self):
+		super().setUp()
+		# The fixture has no books before 2026 and compares with 2025 as a year without Kennzahlen, the path of
+		# every year Steuerbote has no catalogue for.
+		without_the_catalogue_of(self)
 
 	def test_the_verified_november_gives_only_the_reconciliation_and_the_missing_catalogue(self):
 		with self.freeze_time("2026-12-15 09:00:00", tick=True):

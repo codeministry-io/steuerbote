@@ -6,6 +6,11 @@ catalogue is therefore chosen by the year of the period, so earlier periods and 
 their own Kennzahlen and a new year's catalogue can be added whenever it is published. CATALOGUES
 holds the years of YEARS in steuerbote/ustva/years.py, which names what else a year needs.
 
+2025: BMF letter of 9 December 2024 (GZ III C 3 - S 7344/19/10001 :006), Vordruckmuster USt 1 A 2025 and its
+Anleitung. The lines are those of 2026; four labels differ (Kz 43, 66, 69 and 26), and line 55 holds Kz 23, a yes
+field „Über die Angaben in der Steueranmeldung hinaus sind weitere oder abweichende Angaben oder Sachverhalte zu
+berücksichtigen“, where the form of 2026 has Kz 500 with its codes 1 to 4.
+
 2026: BMF letter of 29 December 2025 (GZ III C 3 - S 7344/00039/007/036), Vordruckmuster USt 1 A 2026
 and its Anleitung. Line numbers (Zeile) and labels follow that form. Lines 37, 45 and 48 are sums the
 form computes itself and have no Kennzahl. Every Kennzahl that changes the amount owed lies in one of
@@ -18,7 +23,7 @@ same Vordruckzeile, Formatkennzeichen and Beschreibung, so 2027 keeps the Kennza
 A 2026 until the BMF letter with the form of 2027 (steuerbote/ustva/years.py).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import Enum
 from types import MappingProxyType
@@ -379,6 +384,54 @@ _FORM_2026 = (
 
 _FORM_2027 = _FORM_2026
 
+# USt 1 A 2025: the form of 2026 with the labels of 2025 and Kz 23 in line 55 instead of Kz 500.
+_LABELS_2025 = {
+	"43": "Weitere steuerfreie Umsätze mit Vorsteuerabzug (z. B. Ausfuhrlieferungen, Umsätze nach § 4 Nummer 2 "
+	"bis 7 UStG)",
+	"66": "Vorsteuerbeträge aus Rechnungen von anderen Unternehmern (§ 15 Absatz 1 Satz 1 Nummer 1 UStG), aus "
+	"Leistungen im Sinne des § 13a Absatz 1 Nummer 6 UStG (§ 15 Absatz 1 Satz 1 Nummer 5 UStG) und aus "
+	"innergemeinschaftlichen Dreiecksgeschäften (§ 25b Absatz 5 UStG)",
+	"69": "In Rechnungen unrichtig oder unberechtigt ausgewiesene Steuerbeträge (§ 14c UStG) sowie "
+	"Steuerbeträge, die nach § 6a Absatz 4 Satz 2, § 17 Absatz 1 Satz 7, § 25b Absatz 2 UStG oder von "
+	"einem Auslagerer oder Lagerhalter nach § 13a Absatz 1 Nummer 6 UStG geschuldet werden",
+	"26": "Das SEPA-Lastschriftmandat wird ausnahmsweise für diesen Voranmeldungszeitraum widerrufen",
+}
+_KZ_23 = Kennzahl(
+	"23",
+	55,
+	"Über die Angaben in der Steueranmeldung hinaus sind weitere oder abweichende Angaben oder Sachverhalte zu "
+	"berücksichtigen",
+	Kind.FLAG,
+)
+# The reasons Kz 500 of 2026 gives by its codes 1 to 4 (Anleitung USt 1 E 2026, Zeile 55). Kz 23 of 2025 is only a
+# yes; the Anleitung USt 1 E 2025 names the cases in prose, weitere oder abweichende Angaben or Sachverhalte and a
+# Rechtsauffassung that is not the one of the administration, to be explained in the ergänzende Angaben. So that the
+# Finanzamt reads the reason a code stands for, above all an abweichende Rechtsauffassung (code 2), the Begründung of a
+# return of 2025 starts with it (with_reason).
+SUPPLEMENTARY_REASONS = MappingProxyType(
+	{
+		"1": "Steuererhebliche Sachverhalte nicht erklärt",
+		"2": "Abweichende Rechtsauffassung",
+		"3": "Sachverhalte personell vertieft prüfen",
+		"4": "Mehrere Gründe",
+	}
+)
+
+
+def with_reason(code: str, begruendung: str) -> str:
+	"""The Begründung of Kz 23 of 2025: the reason the code of Kz 500 stands for, then the Begründung."""
+	return f"{SUPPLEMENTARY_REASONS[code]}: {begruendung}"
+
+
+_FORM_2025 = tuple(
+	_KZ_23
+	if kennzahl.number == "500"
+	else replace(kennzahl, label=_LABELS_2025[kennzahl.number])
+	if kennzahl.number in _LABELS_2025
+	else kennzahl
+	for kennzahl in _FORM_2026
+)
+
 
 BALANCE_KENNZAHL = "83"
 SONDERVORAUSZAHLUNG_KENNZAHL = "39"
@@ -418,7 +471,7 @@ def _index(form: tuple[Kennzahl, ...]) -> MappingProxyType[str, Kennzahl]:
 
 
 CATALOGUES: MappingProxyType[int, MappingProxyType[str, Kennzahl]] = MappingProxyType(
-	{2026: _index(_FORM_2026), 2027: _index(_FORM_2027)}
+	{2025: _index(_FORM_2025), 2026: _index(_FORM_2026), 2027: _index(_FORM_2027)}
 )
 LATEST_YEAR = max(CATALOGUES)
 
