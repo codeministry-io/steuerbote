@@ -182,16 +182,7 @@ class TestUStVAKennzahlen(IntegrationTestCase):
 		super().setUp()
 		# The fixture compares 2026 with 2025 as a year without Kennzahlen, as it was before Steuerbote knew 2025:
 		# the path of every year without a catalogue, 2024 now. test_2025_has_its_kennzahlen stops the patch.
-		for_year = ustva.Mapping.for_year
-
-		def without_2025(mapping: ustva.Mapping, year: int) -> ustva.Mapping:
-			if year == 2025:
-				raise ustva.UnknownYearError("no Kennzahlen catalogue for 2025")
-			return for_year(mapping, year)
-
-		self.without_2025 = patch.object(ustva.Mapping, "for_year", without_2025)
-		self.without_2025.start()
-		self.addCleanup(self.without_2025.stop)
+		self.without_2025 = helpers.without_the_catalogue_of(self)
 
 	def rows(self, period: int, **values) -> list[dict]:
 		_columns, rows = execute(filters(period, **values))

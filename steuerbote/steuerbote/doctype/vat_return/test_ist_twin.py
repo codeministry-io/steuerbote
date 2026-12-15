@@ -62,6 +62,8 @@ class TestIstTwin(IntegrationTestCase):
 	def setUp(self):
 		frappe.db.savepoint("ist_twin_test")
 		self.addCleanup(frappe.db.rollback, save_point="ist_twin_test")
+		# The twin compares Soll and Ist without the year before: 2025 as a year without Kennzahlen.
+		helpers.without_the_catalogue_of(self)
 		self.book_the_month()
 
 	def book_the_month(self) -> None:

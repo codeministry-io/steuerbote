@@ -33,6 +33,26 @@ ROOT_ACCOUNTS = {
 type Amount = Decimal | float | int | str
 
 
+def without_the_catalogue_of(test, year: int = 2025):
+	"""Until the end of ``test``, ``year`` is a year without Kennzahlen for the comparisons of a VAT Return and the
+	report UStVA Kennzahlen: ustva.Mapping.for_year refuses it as for every year Steuerbote has no catalogue for (2024,
+	since 2025 came). Fixtures written while 2025 had no catalogue keep their meaning; a test of the real 2025 stops
+	the patcher this returns."""
+	from steuerbote import ustva
+
+	for_year = ustva.Mapping.for_year
+
+	def refusing(mapping, wanted: int):
+		if wanted == year:
+			raise ustva.UnknownYearError(f"no Kennzahlen catalogue for {year}")
+		return for_year(mapping, wanted)
+
+	patcher = patch.object(ustva.Mapping, "for_year", refusing)
+	patcher.start()
+	test.addCleanup(patcher.stop)
+	return patcher
+
+
 def make_company(name: str, abbr: str, currency: str = "EUR", country: str = "Germany") -> str:
 	"""A company without ERPNext's chart of accounts; make_account adds the accounts a test needs."""
 	if frappe.db.exists("Company", name):

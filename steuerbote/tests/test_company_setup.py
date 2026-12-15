@@ -219,6 +219,14 @@ class CompanySetupTest(IntegrationTestCase):
 			setup.set_up()
 
 	def test_reports_what_it_made_and_what_is_left_to_the_user(self):
+		# The rhythm of 2026 from the tax of 2025 as for a year without Kennzahlen (2024 since 2025 came).
+		without_2025 = patch.object(
+			setup,
+			"CATALOGUES",
+			{year: catalogue for year, catalogue in setup.CATALOGUES.items() if year != 2025},
+		)
+		without_2025.start()
+		self.addCleanup(without_2025.stop)
 		done = setup.run(SKR03_COMPANY, TODAY)
 		settings = result_of(done, "vat_return_settings")
 		self.assertEqual(settings.document, (SETTINGS, SKR03_COMPANY))
