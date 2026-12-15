@@ -150,6 +150,41 @@ class Catalogue2027Test(TestCase):
 		self.assertIsNot(CATALOGUES[2027], CATALOGUES[2026])
 
 
+class Catalogue2025Test(TestCase):
+	"""Form USt 1 A 2025 of the BMF letter of 9 December 2024: the lines of 2026, four labels of its own and Kz 23 in
+	line 55 where 2026 has Kz 500."""
+
+	def test_covers_the_kennzahlen_of_2026_with_kz_23_instead_of_kz_500(self):
+		self.assertEqual(set(CATALOGUES[2025]), set(FORM_UST_1_A_2026) - {"500"} | {"23"})
+
+	def test_kz_23_is_a_yes_field_in_line_55(self):
+		kz23 = CATALOGUES[2025]["23"]
+		self.assertEqual((kz23.line, kz23.kind, kz23.effect, kz23.holds_amount), (55, F, NONE, False))
+		self.assertTrue(kz23.label.startswith("Über die Angaben in der Steueranmeldung hinaus sind weitere"))
+
+	def test_every_other_kennzahl_keeps_line_kind_effect_rate_and_tax_kennzahl_of_2026(self):
+		for number, kennzahl in CATALOGUES[2025].items():
+			if number == "23":
+				continue
+			with self.subTest(kennzahl=number):
+				self.assertEqual(replace(kennzahl, label=""), replace(CATALOGUE_2026[number], label=""))
+
+	def test_the_labels_of_2025_differ_in_kz_43_66_69_and_26(self):
+		differing = {
+			number
+			for number, kennzahl in CATALOGUES[2025].items()
+			if number in CATALOGUE_2026 and kennzahl.label != CATALOGUE_2026[number].label
+		}
+		self.assertEqual(differing, {"43", "66", "69", "26"})
+		self.assertIn("§ 13a Absatz 1 Nummer 6 UStG", CATALOGUES[2025]["66"].label)
+		self.assertIn("§ 13a Absatz 1 Nummer 6 UStG", CATALOGUES[2025]["69"].label)
+		self.assertNotIn("Verordnungen der EU", CATALOGUES[2025]["43"].label)
+		self.assertIn("widerrufen", CATALOGUES[2025]["26"].label)
+
+	def test_is_its_own_catalogue_of_its_year(self):
+		self.assertIs(catalogue_for(2025), CATALOGUES[2025])
+
+
 class FormSumsTest(TestCase):
 	"""Every Kennzahl that changes the amount owed has to enter one of the sums the form computes."""
 
@@ -228,7 +263,7 @@ class CatalogueByYearTest(TestCase):
 
 	def test_unknown_year_is_refused_with_the_known_years(self):
 		with self.assertRaisesRegex(
-			UnknownYearError, "no Kennzahlen catalogue for 2019; known years: 2026, 2027"
+			UnknownYearError, "no Kennzahlen catalogue for 2019; known years: 2025, 2026, 2027"
 		):
 			catalogue_for(2019)
 		self.assertTrue(issubclass(UnknownYearError, ValueError))

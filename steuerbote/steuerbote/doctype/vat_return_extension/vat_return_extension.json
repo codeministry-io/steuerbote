@@ -322,7 +322,7 @@
    "options": "\n1 = Facts relevant to the tax could not be explained.\n2 = A legal view deliberately deviating from the view of the administration is taken.\n3 = Facts are to be examined in depth by a person.\n4 = Several of the reasons above apply (multiple choice)."
   },
   {
-   "description": "Required with Kz 500: at most 180 characters on one line.",
+   "description": "Required with Kz 500: at most 180 characters on one line; for 2025 the reason of the code is filed in front of it (Kennzahl 23) and counts towards them.",
    "fieldname": "kz500_begruendung",
    "fieldtype": "Small Text",
    "label": "Explanation for Kz 500",

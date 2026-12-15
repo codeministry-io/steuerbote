@@ -746,10 +746,17 @@ class PrintFormatFilesTest(TestCase):
 		)
 
 	def test_the_labels_of_the_flags_are_those_of_the_catalogue(self):
-		for number in ("10", "22", "70", "29", "26"):
+		for number in ("10", "22", "70"):
 			with self.subTest(kennzahl=number):
 				self.assertIn(f'"{KENNZAHLEN[number].label}"', self.template)
-		self.assertIn(KENNZAHLEN["500"].label, self.template)
+		# Kz 29, Kz 26 and the ergänzende Angaben (Kz 500, Kz 23 of 2025) carry the label of the year of the return.
+		for number in ("29", "26"):
+			with self.subTest(kennzahl=number):
+				self.assertIn(
+					f'flag_row({KENNZAHLEN[number].line}, "{number}", doc.form_label("{number}"),',
+					self.template,
+				)
+		self.assertIn("{{ doc.form_label(supplementary_kz) }}", self.template)
 		self.assertIn(f'"{KENNZAHLEN["83"].label}", "83"', self.template)
 
 	def test_the_derived_rates_are_those_of_the_catalogue(self):

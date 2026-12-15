@@ -17,11 +17,11 @@ Das Schreiben führt für die Voranmeldungszeiträume ab Januar 2026 vier Vordru
 | USt 1 H | Antrag auf Dauerfristverlängerung und Anmeldung der Sondervorauszahlung 2026 | Zeilen und Bezeichnungen des Vordrucks, siehe [Dauerfristverlängerung](dauerfristverlaengerung.md) |
 | USt 5 E | Anleitung zum Antrag auf Dauerfristverlängerung/zur Anmeldung der Sondervorauszahlung 2026 | Sondervorauszahlung und Fristen, siehe [Dauerfristverlängerung](dauerfristverlaengerung.md) |
 
-Für 2027 gibt es noch kein solches Schreiben; Steuerbote kennt 2027 vorläufig aus der Dokumentation von ERiC 45.2.6.0, siehe [Jahrgang 2027, vorläufig](#jahrgang-2027-vorläufig).
+Für 2027 gibt es noch kein solches Schreiben; Steuerbote kennt 2027 vorläufig aus der Dokumentation von ERiC 45.2.6.0, siehe [Jahrgang 2027, vorläufig](#jahrgang-2027-vorläufig). Das Jahr davor, 2025, folgt seinem eigenen Schreiben, siehe [Jahrgang 2025](#jahrgang-2025).
 
-[`kennzahlen.py`](../steuerbote/ustva/kennzahlen.py) führt einen Katalog je Jahr des Vordrucks (`CATALOGUES`), für 2026 und vorläufig für 2027, für die Jahre der Jahrestabelle `YEARS` in [`years.py`](../steuerbote/ustva/years.py). Der Katalog 2026 folgt dem Vordruck USt 1 A 2026 Zeile für Zeile. [`test_kennzahlen.py`](../steuerbote/ustva/tests/test_kennzahlen.py) hält jede Kennzahl mit Zeile, Art, Wirkung, Steuersatz und Steuer-Kennzahl so fest, wie sie auf dem Vordruck steht, und prüft den Katalog dagegen. `catalogue_for(year)` wählt den Katalog nach dem Jahr des Zeitraums, `KENNZAHLEN` ist der neueste (`LATEST_YEAR`). Für ein Jahr ohne Katalog gibt es einen `UnknownYearError`.
+[`kennzahlen.py`](../steuerbote/ustva/kennzahlen.py) führt einen Katalog je Jahr des Vordrucks (`CATALOGUES`), für 2025, 2026 und vorläufig für 2027, für die Jahre der Jahrestabelle `YEARS` in [`years.py`](../steuerbote/ustva/years.py). Der Katalog 2026 folgt dem Vordruck USt 1 A 2026 Zeile für Zeile. [`test_kennzahlen.py`](../steuerbote/ustva/tests/test_kennzahlen.py) hält jede Kennzahl mit Zeile, Art, Wirkung, Steuersatz und Steuer-Kennzahl so fest, wie sie auf dem Vordruck steht, und prüft den Katalog dagegen. `catalogue_for(year)` wählt den Katalog nach dem Jahr des Zeitraums, `KENNZAHLEN` ist der neueste (`LATEST_YEAR`). Für ein Jahr ohne Katalog gibt es einen `UnknownYearError`.
 
-Vordruck und Anleitung ändern sich jedes Jahr. Deshalb kommt zu jedem Jahreswechsel ein Katalog für das neue Jahr dazu, Zeile für Zeile gegen das neue BMF-Schreiben geprüft, siehe [Jahreswechsel](#jahreswechsel). Der erste Katalog ist der für 2026; Kataloge für frühere Jahre sind nicht geplant, siehe [Roadmap](roadmap.md#grundsätze).
+Vordruck und Anleitung ändern sich jedes Jahr. Deshalb kommt zu jedem Jahreswechsel ein Katalog für das neue Jahr dazu, Zeile für Zeile gegen das neue BMF-Schreiben geprüft, siehe [Jahreswechsel](#jahreswechsel). Der erste Katalog ist der für 2025, damit sich die Voranmeldungen 2025 aus einer Historie im Hauptbuch nachrechnen und mit den abgegebenen vergleichen lassen; frühere Jahre sind nicht geplant, siehe [Roadmap](roadmap.md#grundsätze).
 
 Die Kontenbezeichnungen auf dieser Seite stammen aus den DATEV-Kontenrahmen nach dem Bilanzrichtlinie-Umsetzungsgesetz, gültig für 2026:
 
@@ -137,6 +137,24 @@ Hinweise:
 - Negative Werte sind überall möglich. Zu Zeile 44 schreibt die Anleitung: „Handelt es sich bei den Berichtigungsbeträgen um zurückzuzahlende Vorsteuerbeträge, tragen Sie bitte vor dem Betrag ein Minuszeichen ein.“ Ein negativer Betrag in Kz 64 mindert die Summe der Vorsteuer und erhöht damit Kz 83.
 - Die Zeilen 1 bis 9 (Steuernummer, Wirtschafts-Identifikationsnummer, Finanzamt, Unternehmer, Voranmeldungszeitraum) sind Kopfdaten und keine Kennzahlen.
 - Kz 500 nimmt einen der Schlüssel 1 bis 4 auf, die der Vordruck in Zeile 55 erklärt.
+
+## Jahrgang 2025
+
+BMF-Schreiben vom 9. Dezember 2024, GZ III C 3 - S 7344/19/10001 :006, DOK 2024/1007955: „Umsatzsteuer; Muster der Vordrucke im Umsatzsteuer-Voranmeldungs- und -Vorauszahlungsverfahren für das Kalenderjahr 2025“, mit USt 1 A, USt 1 E, USt 1 H und USt 5 E 2025:
+
+<https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2024-12-09-voranmeldungs-vorauszahlungsverf-2025.pdf>
+
+Das BMF hat das Schreiben inzwischen von seiner Seite genommen; das Internet Archive hält das PDF vom 10. Dezember 2024 unter derselben Adresse (<https://web.archive.org/web/20251013040554/https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2024-12-09-voranmeldungs-vorauszahlungsverf-2025.pdf?__blob=publicationFile&v=4>, 18 Seiten, SHA-256 `817e0eb4373045cfc824a30798034ca3f51a2024df28a1fdda22f193a6e9b023`). Schema, Jahresdokumentation und Beispiele 2025 stehen in der Dokumentation von ERiC 45.2.6.0 (`UStVA-2025.xsd`, `Jahresdokumentation_UStVA_2025.ods`, `UStVA_2025.xml`, `UStVA_Df_2025.xml`, `UStVA_SoVZ_2025.xml`); die Jahresprüfung 2025 gibt gegen sie nichts aus.
+
+| Teil | 2025 | 2026 | In Steuerbote |
+|---|---|---|---|
+| Zeilen und Kennzahlen USt 1 A | dieselben Zeilen; Zeile 55 Kz 23, ein Ja-Feld „Über die Angaben in der Steueranmeldung hinaus sind weitere oder abweichende Angaben oder Sachverhalte zu berücksichtigen“ | Zeile 55 Kz 500 mit den Schlüsseln 1 bis 4 | Katalog 2025 mit Kz 23 statt Kz 500 |
+| Bezeichnungen USt 1 A | Kz 43 ohne „Umsätze nach Verordnungen der EU“; Kz 66 und Kz 69 nennen § 13a Absatz 1 Nummer 6 UStG; Kz 26 „wird ausnahmsweise … widerrufen“ | Kz 66 und Kz 69 nennen § 27 Absatz 40a UStG; Kz 26 „soll ausnahmsweise … nicht verwendet werden“ | Katalog und Druckformat nehmen die Bezeichnung des Jahres |
+| Schema | Namensraum `…/ustva/v2025`; `Kz23` und `Kz23_Begruendung` folgen auf `Kz22` | `Kz500` und `Kz500_Begruendung` am Ende | `SCHEMAS` in `elster/ustva_xml.py`, `Schema.supplementary` |
+| USt 1 H | Jahr mit Formatkennzeichen O; Kz 23 in Zeile 12, in der Anmeldung nach Kz 10; Regeln `Df_Kz23_…` und `Svz_Kz23_…`; kein Hinweis zur W-IdNr. und zu Kz 26 | Kz 500, Regeln `Kz500_…`, Hinweise 11085154 und 11085155 | `LAYOUTS` in `dauerfrist/form.py` |
+| W-IdNr., Kz 09, Rundung, Fristen, Kz 39 | wie 2026 | | |
+
+Die Belege halten Kz 500, wie der Vordruck 2026 es hat, mit Schlüssel und Begründung. Für 2025 schreibt Steuerbote daraus Kz 23 mit 1 und die Begründung. Die Anleitung USt 1 E 2025 nennt zu Zeile 55 zwei Fälle: weitere oder abweichende Angaben oder Sachverhalte, und eine Rechtsauffassung, die nicht der Verwaltungsauffassung entspricht. Dass jeder der vier Schlüssel von Kz 500 darunter fällt, ist die Lesart von Steuerbote, keine Aussage des BMF; den Schlüssel „personell vertieft prüfen“ (3) kennt 2025 nicht. Weil Kz 23 nur ein Ja trägt, stellt Steuerbote für 2025 den Grund des Schlüssels der Begründung voran (`with_reason` in `kennzahlen.py`), etwa „Abweichende Rechtsauffassung: …“, damit das Finanzamt ihn liest; Grund und Begründung zusammen müssen in die 180 Zeichen passen, sonst lässt sich der Beleg nicht speichern. Der Schlüssel selbst geht für 2025 nicht an ELSTER.
 
 ## Jahrgang 2027, vorläufig
 

@@ -296,12 +296,15 @@ class RulesTest(TestCase):
 			supplementary_code="2", begruendung=f"{LOW_QUOTE}Abweichende Auffassung{LEFT_QUOTE}"
 		)
 		self.assertEqual(dict(elements(written(filing)))["Kz500_Begruendung"], '"Abweichende Auffassung"')
-		with self.assertRaises(XmlError) as raised:
-			written(anmeldung(supplementary_code="2", begruendung="Łódź"))
+		# The form refuses what the XML could not write, before the document is saved (form._supplementary).
+		with self.assertRaises(FormError) as raised:
+			anmeldung(supplementary_code="2", begruendung="Łódź")
+		self.assertEqual(raised.exception.template, dauerfrist_form.BEGRUENDUNG_CHARACTERS)
 		self.assertEqual(
-			(raised.exception.template, raised.exception.label),
-			(ustva_xml.TEXT_CHARACTERS, ustva_xml.BEGRUENDUNG_LABEL),
+			(raised_xml := self._xml_error(lambda: ustva_xml.supplementary_details("2", "Łódź"))).template,
+			ustva_xml.TEXT_CHARACTERS,
 		)
+		self.assertEqual(raised_xml.label, ustva_xml.BEGRUENDUNG_LABEL)
 
 	def test_the_begruendung_has_at_most_180_characters_as_written(self):
 		self.assertEqual(
@@ -310,11 +313,20 @@ class RulesTest(TestCase):
 			],
 			"." * 180,
 		)
-		with self.assertRaises(XmlError) as raised:
-			written(anmeldung(supplementary_code="1", begruendung=ELLIPSIS * 61))
+		with self.assertRaises(FormError) as raised:
+			anmeldung(supplementary_code="1", begruendung=ELLIPSIS * 61)
 		self.assertEqual(
-			(raised.exception.template, raised.exception.values), (ustva_xml.TEXT_TOO_LONG, (183, 180))
+			(raised.exception.template, raised.exception.values),
+			(dauerfrist_form.BEGRUENDUNG_TOO_LONG, (183, 180)),
 		)
+
+	@staticmethod
+	def _xml_error(write) -> XmlError:
+		try:
+			write()
+		except XmlError as error:
+			return error
+		raise AssertionError("no XmlError")
 
 
 class FilerTest(TestCase):

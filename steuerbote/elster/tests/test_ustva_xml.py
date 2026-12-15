@@ -209,8 +209,8 @@ class OrderTest(TestCase):
 
 	def test_refuses_a_year_without_schema(self):
 		with self.assertRaises(XmlError) as raised:
-			to_import_file(filer(), voranmeldung({"83": d("0")}, Period.month(2025, 12)), CREATED)
-		self.assertEqual((raised.exception.template, raised.exception.values), (ustva_xml.NO_SCHEMA, (2025,)))
+			to_import_file(filer(), voranmeldung({"83": d("0")}, Period.month(2024, 12)), CREATED)
+		self.assertEqual((raised.exception.template, raised.exception.values), (ustva_xml.NO_SCHEMA, (2024,)))
 
 
 class FormatTest(TestCase):
@@ -550,7 +550,7 @@ class FilerTest(TestCase):
 	def test_the_schema_of_each_year_says_whether_the_wid_nr_carries_its_unterscheidungsmerkmal(self):
 		self.assertEqual(
 			{year: schema.unterscheidungsmerkmal for year, schema in SCHEMAS.items()},
-			{2026: False, 2027: True},
+			{2025: False, 2026: False, 2027: True},
 		)
 		self.assertIsNone(SCHEMAS[2027].wid_nr(None))
 

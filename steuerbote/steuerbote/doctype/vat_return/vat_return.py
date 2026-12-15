@@ -93,6 +93,7 @@ from steuerbote.ustva.defaults import (
 	deliberately_without_kennzahl,
 	purchase_rates,
 )
+from steuerbote.ustva.kennzahlen import with_reason
 from steuerbote.ustva.receipts import Receipts, transfer_pairs
 from steuerbote.vat_periods import VatLedger, filed_amounts
 from steuerbote.vatid import Details, UrllibFetch
@@ -907,11 +908,46 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		"""The code of Kz 500 that the form shows and the Nutzdaten carry, for the key the return keeps."""
 		return bridge.supplementary_code(self.supplementary_code)
 
+	def supplementary_kennzahl(self) -> tuple[str, str | None]:
+		"""Line 55 of the form of the year with what it carries: Kz 500 with the code the return keeps, or Kz 23 of
+		2025 with 1 for any code (ustva_xml.supplementary_details)."""
+		number = self._supplementary_number()
+		code = self.kz500()
+		return number, code if number == ustva_xml.SUPPLEMENTARY_KENNZAHL or not code else ustva_xml.YES
+
+	def _supplementary_number(self) -> str:
+		"""The Kennzahl of the ergänzende Angaben of the year; Kz 500 for a year without schema, whose return is
+		printed and entered by hand like one of the latest year."""
+		try:
+			return ustva_xml.schema_for(cint(self.year)).supplementary
+		except ustva_xml.XmlError:
+			return ustva_xml.SUPPLEMENTARY_KENNZAHL
+
+	def filed_begruendung(self) -> str | None:
+		"""The Begründung as line 55 files it: as entered with Kz 500, with the reason of the code in front with Kz 23
+		of 2025 (ustva_xml.supplementary_details)."""
+		text = " ".join((self.kz500_begruendung or "").split()) or None
+		code = self.kz500()
+		if text is None or not code or self._supplementary_number() == ustva_xml.SUPPLEMENTARY_KENNZAHL:
+			return text
+		return with_reason(code, text)
+
+	def form_label(self, number: str) -> str:
+		"""The label of a Kennzahl on form USt 1 A of the year of the return, such as Kz 26, whose wording changed;
+		for a year without catalogue that of the latest year."""
+		try:
+			catalogue = ustva.catalogue_for(cint(self.year))
+		except ustva.UnknownYearError:
+			catalogue = ustva.KENNZAHLEN
+		return catalogue[number].label
+
 	def _check_supplementary_details(self) -> None:
 		"""Kz 500 and its Begründung go together, the Begründung on one line ELSTER takes, and the date of the
 		switch to the Regelbesteuerung in Kz 70 lies in the year of the return."""
 		with xml_errors(_("VAT Return")):
-			ustva_xml.supplementary_details(self.kz500(), self.kz500_begruendung)
+			ustva_xml.supplementary_details(
+				self.kz500(), self.kz500_begruendung, self._supplementary_number()
+			)
 			ustva_xml.regelbesteuerung_details(bridge.to_date(self.regelbesteuerung_from), cint(self.year))
 
 	def _require_import_file(self) -> None:

@@ -57,6 +57,7 @@ from steuerbote.steuerbote.doctype.vat_return_settings import rules
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import settings_errors, xml_errors
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.ustva import Period
+from steuerbote.ustva.kennzahlen import with_reason
 
 DOCTYPE = "VAT Return Extension"
 
@@ -152,6 +153,34 @@ class VATReturnExtension(Filing, Transmittable, Document):
 	def kz500(self) -> str | None:
 		"""The code of Kz 500 that the form shows and the Nutzdaten carry, for the key the document keeps."""
 		return vat_return_bridge.supplementary_code(self.supplementary_code)
+
+	def supplementary_kennzahl(self) -> tuple[str, str | None]:
+		"""Line 12 of form USt 1 H of the year with what it carries: Kz 500 with the code the document keeps, or
+		Kz 23 of 2025 with 1 for any code."""
+		element = self._layout().supplementary
+		code = self.kz500()
+		return element.removeprefix("Kz"), code if element == "Kz500" or not code else "1"
+
+	def filed_begruendung(self) -> str | None:
+		"""The Begründung as line 12 files it: as entered with Kz 500, with the reason of the code in front with Kz 23
+		of 2025 (form._supplementary_begruendung)."""
+		text = " ".join((self.kz500_begruendung or "").split()) or None
+		code = self.kz500()
+		if text is None or not code or self._layout().supplementary == "Kz500":
+			return text
+		return with_reason(code, text)
+
+	def form_label(self, element: str) -> str:
+		"""The label of a field of the context on form USt 1 H of the year, such as Kz26, whose wording changed."""
+		return self._layout().field(Context(self.context), element).label
+
+	def _layout(self) -> dauerfrist.Layout:
+		"""The layout of the form of the year for the print; for a year without one, which is entered in Mein ELSTER
+		by hand (_check_form), that of the latest year."""
+		try:
+			return layout_for(cint(self.year))
+		except FormError:
+			return layout_for(dauerfrist.LATEST_YEAR)
 
 	def onload(self) -> None:
 		self.set_onload("elster", self.elster_state())

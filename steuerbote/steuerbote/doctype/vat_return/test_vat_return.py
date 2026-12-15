@@ -575,8 +575,8 @@ class TestVATReturn(IntegrationTestCase):
 			frappe.get_doc({"doctype": "VAT Return", "company": COMPANY, "year": 2026}).insert()
 
 	def test_a_year_without_kennzahlen_is_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "no Kennzahlen for 2025"):
-			self.new_return(1, year=2025)
+		with self.assertRaisesRegex(frappe.ValidationError, "no Kennzahlen for 2024"):
+			self.new_return(1, year=2024)
 
 	def test_a_rhythm_other_than_the_settings_prescribe_is_refused(self):
 		with self.assertRaisesRegex(

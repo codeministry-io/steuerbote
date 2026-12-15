@@ -21,6 +21,13 @@ says. The fields and rules of a year are data, taken from the JD of that year: t
 2026 has Kz 500. LAYOUTS holds one layout for each year of YEARS in steuerbote/ustva/years.py, and
 python -m steuerbote.ustva.yearcheck compares it with the JD and the schema of its year.
 
+2025 comes from form USt 1 H 2025 of the BMF letter of 9 December 2024 (GZ III C 3 - S 7344/19/10001 :006) and
+Jahresdokumentation_UStVA_2025.ods and UStVA-2025.xsd of the documentation of ERiC 45.2.6.0: Kz 23, a yes field with
+its Begründung in line 12, where 2026 has Kz 500; in the Anmeldung it follows Kz 10. Jahr has the Formatkennzeichen
+O, the rules carry the context in their names (Df_Kz23_Begr_Gemeinsam, Svz_Kz23_Hinweis), and there are no hints on a
+missing W-IdNr. or on Kz 26. The form keeps Kz 500 as 2026 has it, and the writer files Kz 23 with 1 for any of its
+four codes, which are all „weitere oder abweichende Angaben oder Sachverhalte“; the code is not transmitted.
+
 2027 comes provisionally from Jahresdokumentation_UStVA_2027.ods of the documentation of ERiC 45.2.6.0 and its
 UStVA-2027.xsd: the fields of 2026 in both contexts, but Kz 09 of five digits alone, without the data of a Berater
 that 2026 took after them, and so without the rules Df_Kz09_Laenge and Svz_Kz09_Laenge (110085046) on its length,
@@ -36,10 +43,15 @@ from decimal import Decimal
 from enum import Enum
 from types import MappingProxyType
 
+from steuerbote.elster.charset import CharsetError, describe, transliterate
+from steuerbote.ustva.kennzahlen import with_reason
 from steuerbote.ustva.period import Rhythm
 from steuerbote.ustva.rounding import ZERO, require_decimal, to_full_euros
 
 YES = "1"
+BEGRUENDUNG = "_Begruendung"
+# The codes of Kz 500, which every return keeps; 2025 files Kz 23 with YES for each of them.
+SUPPLEMENTARY_CODES = ("1", "2", "3", "4")
 # The JD writes its expressions for Java, whose \Q...\E quotes what Python's re.escape does.
 _JAVA_QUOTE = re.compile(r"\\Q(.*?)\\E")
 
@@ -56,6 +68,8 @@ UNKNOWN_CODE = "Kennzahl 500 takes 1, 2, 3 or 4, not {0}."
 CODE_WITHOUT_BEGRUENDUNG = "Kennzahl 500 needs a Begründung."
 BEGRUENDUNG_WITHOUT_CODE = "A Begründung is only filed with Kennzahl 500."
 BEGRUENDUNG_TOO_LONG = "The Begründung of Kennzahl 500 has {0} characters, ELSTER takes at most {1}."
+REASON_TOO_LONG = "The Begründung of Kennzahl 23 with the reason of the code in front has {0} characters, ELSTER takes at most {1}."
+BEGRUENDUNG_CHARACTERS = "The Begründung of Kennzahl 500 contains characters ELSTER does not take: {0}."
 MESSAGES = (
 	NO_LAYOUT,
 	NOT_IN_CONTEXT,
@@ -68,6 +82,8 @@ MESSAGES = (
 	CODE_WITHOUT_BEGRUENDUNG,
 	BEGRUENDUNG_WITHOUT_CODE,
 	BEGRUENDUNG_TOO_LONG,
+	REASON_TOO_LONG,
+	BEGRUENDUNG_CHARACTERS,
 )
 
 
@@ -105,6 +121,8 @@ class Format(Enum):
 	LIST = "H"
 	# „JaFeld mit Wert für Ja 1“
 	YES = "J"
+	# „optionales Formatkennzeichen für Strings, die nur aus Ziffern bestehen dürfen und für Datum mit Format JJJJ“
+	DIGITS = "O"
 	# „Zahl ohne Nachkommastellen bzw. GeldbetragOhneCent, Ohne Vorzeichen, Null erlaubt“
 	WHOLE_EUROS = "U"
 
@@ -178,6 +196,22 @@ class Layout:
 				return rule
 		raise KeyError(f"{context} has no rule {name}")
 
+	@property
+	def supplementary(self) -> str:
+		"""The element of the ergänzende Angaben, Kz500 from 2026 and Kz23 in 2025: the one with a Begründung."""
+		for field in self.fields[Context.DAUERFRISTVERLAENGERUNG]:
+			if field.element.endswith(BEGRUENDUNG):
+				return field.element.removesuffix(BEGRUENDUNG)
+		raise KeyError(f"form USt 1 H {self.year} has no ergänzende Angaben")
+
+	def rule_of(self, context: Context, field_rule: str) -> Rule:
+		"""The rule of the context on a field by the end of its name, which 2025 begins with Df_ or Svz_ and 2026 with
+		nothing, such as Kz500_Begr_Gemeinsam or Svz_Kz23_Begr_Gemeinsam."""
+		for rule in self.rules:
+			if rule.context is context and (rule.name == field_rule or rule.name.endswith(f"_{field_rule}")):
+				return rule
+		raise KeyError(f"{context} has no rule {field_rule}")
+
 
 DF = Context.DAUERFRISTVERLAENGERUNG
 SVZ = Context.UMSATZSTEUERSONDERVORAUSZAHLUNG
@@ -241,6 +275,13 @@ _SONDERVORAUSZAHLUNG_FIELDS_2026 = (
 	),
 )
 
+# Form USt 1 H 2025 words Kz 26 and Kz 38 for its year.
+_SONDERVORAUSZAHLUNG_LABELS_2025 = {
+	"Kz26": "Das SEPA-Lastschriftmandat wird ausnahmsweise (z. B. wegen Verrechnungswünschen) für die "
+	"Sondervorauszahlung dieses Jahres widerrufen",
+	"Kz38": "Davon 1/11 = Sondervorauszahlung 2025",
+}
+
 # The rules of the JD sheet "Anmeldungssteuern - Regeln" on the two contexts, in its order.
 _RULES_2026 = (
 	Rule("110085099", "UStVA_Df_oder_Svz", Severity.ERROR),
@@ -274,6 +315,63 @@ _LAYOUT_2026 = Layout(
 	rules=_RULES_2026,
 )
 
+_FIELDS_OF_THE_FILER_2025 = tuple(
+	replace(field, format=Format.DIGITS) if field.element == "Jahr" else field
+	for field in _FIELDS_OF_THE_FILER_2026
+)
+_SUPPLEMENTARY_FIELDS_2025 = (
+	Field(
+		"Kz23",
+		"Über die Angaben in der Steueranmeldung hinaus sind weitere oder abweichende Angaben oder Sachverhalte zu "
+		"berücksichtigen.",
+		Format.YES,
+		"1",
+		None,
+		None,
+		line=12,
+	),
+	replace(_SUPPLEMENTARY_FIELDS_2026[1], element="Kz23_Begruendung"),
+)
+_SONDERVORAUSZAHLUNG_FIELDS_2025 = tuple(
+	replace(field, label=_SONDERVORAUSZAHLUNG_LABELS_2025[field.element])
+	if field.element in _SONDERVORAUSZAHLUNG_LABELS_2025
+	else field
+	for field in _SONDERVORAUSZAHLUNG_FIELDS_2026
+)
+_RULES_2025 = (
+	Rule("110085099", "UStVA_Df_oder_Svz", Severity.ERROR),
+	Rule("110085046", "Df_Kz09_Laenge", Severity.ERROR),
+	Rule("110085046", "Svz_Kz09_Laenge", Severity.ERROR),
+	Rule("110085044", "Steuernummer_Pflichtfeld", Severity.ERROR, DF),
+	Rule("110085045", "Df_Kz09_Pflichtfeld", Severity.ERROR, DF),
+	Rule("110085130", "Df_Jahr_gleich_VZ", Severity.ERROR, DF),
+	Rule("110085048", "Df_Jahr_Pflichtfeld", Severity.ERROR, DF),
+	Rule("11085137", "Df_Kz23_Begr_Gemeinsam", Severity.ERROR, DF),
+	Rule("110085049", "Df_Kz23_Hinweis", Severity.HINT, DF),
+	Rule("110085044", "Steuernummer_Pflichtfeld", Severity.ERROR, SVZ),
+	Rule("110085045", "Svz_Kz09_Pflichtfeld", Severity.ERROR, SVZ),
+	Rule("110085143", "Svz_Kz38_Pflichtfeld", Severity.ERROR, SVZ),
+	Rule("110085131", "Svz_Jahr_gleich_VZ", Severity.ERROR, SVZ),
+	Rule("110085048", "Svz_Jahr_Pflichtfeld", Severity.ERROR, SVZ),
+	Rule("11085137", "Svz_Kz23_Begr_Gemeinsam", Severity.ERROR, SVZ),
+	Rule("110085049", "Svz_Kz23_Hinweis", Severity.HINT, SVZ),
+	Rule("11085150", "Svz_Kz29_ohne_Kz10", Severity.ERROR, SVZ),
+)
+
+_LAYOUT_2025 = Layout(
+	year=2025,
+	fields={
+		DF: (*_FIELDS_OF_THE_FILER_2025, *_SUPPLEMENTARY_FIELDS_2025),
+		SVZ: (
+			*_FIELDS_OF_THE_FILER_2025,
+			_SONDERVORAUSZAHLUNG_FIELDS_2025[0],
+			*_SUPPLEMENTARY_FIELDS_2025,
+			*_SONDERVORAUSZAHLUNG_FIELDS_2025[1:],
+		),
+	},
+	rules=_RULES_2025,
+)
+
 _HERSTELLER_ID_2027 = Field("Kz09", "Hersteller-ID", Format.GENERAL, r"^(?=.{5,5}$)[0-9]+", 5, 5, line=6)
 _WID_NR_2027 = Field(
 	"WIdNr",
@@ -305,7 +403,7 @@ _LAYOUT_2027 = Layout(
 
 # Each layout under the year it names, so that a year cannot carry the layout of another.
 LAYOUTS: MappingProxyType[int, Layout] = MappingProxyType(
-	{layout.year: layout for layout in (_LAYOUT_2026, _LAYOUT_2027)}
+	{layout.year: layout for layout in (_LAYOUT_2025, _LAYOUT_2026, _LAYOUT_2027)}
 )
 LATEST_YEAR = max(LAYOUTS)
 
@@ -387,16 +485,20 @@ class Ust1H:
 
 		Steuernummer, WIdNr and Kz 09 come from the filer and the Hersteller-ID; the XML writer adds them.
 		"""
+		layout = layout_for(self.year)
+		supplementary = layout.supplementary
 		values = {
 			"Jahr": str(self.year),
 			"Kz10": YES if self.corrected else None,
 			"Kz26": YES if self.no_sepa_mandate else None,
 			"Kz29": YES if self.offset_requested else None,
 			"Kz38": None if self.sondervorauszahlung is None else format(self.sondervorauszahlung, "f"),
-			"Kz500": self.supplementary_code,
-			"Kz500_Begruendung": self.begruendung,
+			supplementary: _supplementary_text(supplementary, self.supplementary_code),
+			supplementary + BEGRUENDUNG: _supplementary_begruendung(
+				supplementary, self.supplementary_code, self.begruendung
+			),
 		}
-		elements = layout_for(self.year).elements(self.context)
+		elements = layout.elements(self.context)
 		return {element: text for element in elements if (text := values.get(element)) is not None}
 
 	@property
@@ -405,13 +507,19 @@ class Ust1H:
 
 		The hint on a missing Wirtschafts-Identifikationsnummer (JD 11085154) depends on the filer.
 		"""
+		layout = layout_for(self.year)
 		triggered = {
 			"Kz26_Hinweis": self.no_sepa_mandate,
-			"Kz500_Hinweis": self.supplementary_code is not None,
+			f"{layout.supplementary}_Hinweis": self.supplementary_code is not None,
 		}
-		rules = layout_for(self.year).rules
 		return tuple(
-			rule for rule in rules if rule.context is self.context and triggered.get(rule.name, False)
+			rule
+			for rule in layout.rules
+			if rule.context is self.context
+			and any(
+				(rule.name == name or rule.name.endswith(f"_{name}")) and given
+				for name, given in triggered.items()
+			)
 		)
 
 
@@ -435,19 +543,42 @@ def _supplementary(
 ) -> tuple[str | None, str | None]:
 	key = _text(code, "Kennzahl 500") or None
 	text = " ".join(_text(begruendung, "The Begründung of Kennzahl 500").split()) or None
-	together = layout.rule(context, "Kz500_Begr_Gemeinsam")
+	supplementary = layout.supplementary
+	together = layout.rule_of(context, f"{supplementary}_Begr_Gemeinsam")
 	if key is None:
 		if text is not None:
 			raise FormError(BEGRUENDUNG_WITHOUT_CODE, rule=together)
 		return None, None
-	if not layout.field(context, "Kz500").accepts(key):
+	if key not in SUPPLEMENTARY_CODES or not layout.field(context, supplementary).accepts(
+		_supplementary_text(supplementary, key)
+	):
 		raise FormError(UNKNOWN_CODE, key)
 	if text is None:
 		raise FormError(CODE_WITHOUT_BEGRUENDUNG, rule=together)
-	field = layout.field(context, "Kz500_Begruendung")
-	if not field.accepts(text):
-		raise FormError(BEGRUENDUNG_TOO_LONG, len(text), field.max_length)
+	field = layout.field(context, supplementary + BEGRUENDUNG)
+	try:
+		# Counted as the XML writes it (ustva_xml.elster_text): transliterated into the character set of ELSTER.
+		filed = " ".join(transliterate(_supplementary_begruendung(supplementary, key, text)).split())
+	except CharsetError as error:
+		raise FormError(BEGRUENDUNG_CHARACTERS, ", ".join(describe(c) for c in error.characters)) from None
+	if not field.accepts(filed):
+		too_long = BEGRUENDUNG_TOO_LONG if supplementary == "Kz500" else REASON_TOO_LONG
+		raise FormError(too_long, len(filed), field.max_length)
 	return key, text
+
+
+def _supplementary_begruendung(element: str, code: str | None, begruendung: str | None) -> str | None:
+	"""The Begründung as filed: as entered for Kz 500, with the reason of the code in front for Kz 23 of 2025."""
+	if begruendung is None or code is None or element == "Kz500":
+		return begruendung
+	return with_reason(code, begruendung)
+
+
+def _supplementary_text(element: str, code: str | None) -> str | None:
+	"""What the element of the ergänzende Angaben takes for the code of Kz 500: the code itself, or 1 for Kz 23 of 2025."""
+	if code is None or element == "Kz500":
+		return code
+	return YES
 
 
 def _text(value: str | None, name: str) -> str:
