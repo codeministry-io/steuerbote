@@ -67,7 +67,7 @@ from lxml import etree
 
 from steuerbote.elster.charset import CharsetError, describe, transliterate
 from steuerbote.ustva import Kennzahl, Kind, Mapping, Period, StatutoryTax, calculate, catalogue_for
-from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL
+from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL, with_reason
 from steuerbote.ustva.rounding import ZERO, require_decimal, to_cents, to_full_euros
 from steuerbote.vatid.ustid import WID_NR_WITH_UNTERSCHEIDUNGSMERKMAL, has_german_check_digit
 
@@ -598,7 +598,8 @@ def supplementary_details(
 	"""Kz 500 and its Begründung as written, which go together (JD 11085137), or nothing without a code.
 
 	``kennzahl`` is the Kennzahl of the year that takes them (``Schema.supplementary``): Kz 500 takes the code, Kz 23 of
-	2025 only says that there are ergänzende Angaben and is written as 1 for any of the four codes."""
+	2025 only says that there are ergänzende Angaben and is written as 1 for any of the four codes, with the reason of
+	the code in front of the Begründung (``with_reason``), which then has to fit the 180 characters as a whole."""
 	text = elster_text(begruendung, BEGRUENDUNG_LABEL, BEGRUENDUNG_LENGTH)
 	if not code:
 		if text is not None:
@@ -608,6 +609,8 @@ def supplementary_details(
 		raise XmlError(UNKNOWN_CODE, code)
 	if text is None:
 		raise XmlError(CODE_WITHOUT_BEGRUENDUNG)
+	if kennzahl != SUPPLEMENTARY_KENNZAHL:
+		text = elster_text(with_reason(code, text), BEGRUENDUNG_LABEL, BEGRUENDUNG_LENGTH)
 	return {
 		f"Kz{kennzahl}": code if kennzahl == SUPPLEMENTARY_KENNZAHL else YES,
 		f"Kz{kennzahl}_Begruendung": text,

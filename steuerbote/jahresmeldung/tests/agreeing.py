@@ -14,6 +14,7 @@ from steuerbote.ustjahr import form as ustjahr_form
 from steuerbote.ustjahr import rules as ustjahr_rules
 from steuerbote.ustva import yearcheck as ustva_yearcheck
 from steuerbote.ustva.tests import eric_documentation
+from steuerbote.ustva.years import YEARS as USTVA_YEARS
 
 MAIN_FORM = "USt2A"
 
@@ -273,6 +274,13 @@ class Documentation:
 		root = directory / "ERiC-44.3.6.0" / "Dokumentation"
 		if self.ustva is not None:
 			eric_documentation.write(directory, self.ustva)
+			# The final years of the UStVA before it agree as well: the check of the UStVA takes every year of
+			# its table (2025 with the BMF letter of 9 December 2024).
+			for year, entry in USTVA_YEARS.items():
+				if year < self.ustva.year and not entry.provisional:
+					eric_documentation.write(
+						directory, eric_documentation.documented(ustva_yearcheck.data_for(year))
+					)
 		for kind, documented in self.jahresdokumentationen.items():
 			target = jahresdokumentation_path(root, kind)
 			target.parent.mkdir(parents=True, exist_ok=True)

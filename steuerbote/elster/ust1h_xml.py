@@ -44,6 +44,10 @@ The rules (JD, sheet "Anmeldungssteuern - Regeln"):
 - Kz 38 is required in the Anmeldung, 0 if need be (110085143), in whole euros without sign (Formatkennzeichen U);
   Kz 29 goes only with Kz 10 (11085150); Kz 500 and its Begründung go together (11085137). dauerfrist.form.Ust1H
   keeps these, and the Begründung takes the character set of ELSTER here, as in the Voranmeldung (charset.py).
+- 2025 has Kz 23 and Kz23_Begruendung in place of Kz 500 (Jahresdokumentation_UStVA_2025.ods and UStVA-2025.xsd of
+  ERiC 45.2.6.0, rules Df_Kz23_Begr_Gemeinsam and Svz_Kz23_Begr_Gemeinsam): Kz 23 is a yes, written as 1 for any code
+  of Kz 500 the document keeps, and the Begründung starts with the reason of the code
+  (steuerbote.ustva.kennzahlen.with_reason); dauerfrist.form.Layout.supplementary names the element of the year.
 """
 
 from datetime import date

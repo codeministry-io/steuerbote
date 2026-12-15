@@ -154,7 +154,7 @@ Das BMF hat das Schreiben inzwischen von seiner Seite genommen; das Internet Arc
 | USt 1 H | Jahr mit Formatkennzeichen O; Kz 23 in Zeile 12, in der Anmeldung nach Kz 10; Regeln `Df_Kz23_…` und `Svz_Kz23_…`; kein Hinweis zur W-IdNr. und zu Kz 26 | Kz 500, Regeln `Kz500_…`, Hinweise 11085154 und 11085155 | `LAYOUTS` in `dauerfrist/form.py` |
 | W-IdNr., Kz 09, Rundung, Fristen, Kz 39 | wie 2026 | | |
 
-Die Belege halten Kz 500, wie der Vordruck 2026 es hat, mit Schlüssel und Begründung. Für 2025 schreibt Steuerbote daraus Kz 23 mit 1 und die Begründung: Jeder der vier Gründe von Kz 500 ist eine „weitere oder abweichende Angabe“ im Sinne von Kz 23. Der Schlüssel selbst geht für 2025 nicht an ELSTER; der Ausdruck nennt ihn unter Zeile 55 als Text.
+Die Belege halten Kz 500, wie der Vordruck 2026 es hat, mit Schlüssel und Begründung. Für 2025 schreibt Steuerbote daraus Kz 23 mit 1 und die Begründung. Die Anleitung USt 1 E 2025 nennt zu Zeile 55 zwei Fälle: weitere oder abweichende Angaben oder Sachverhalte, und eine Rechtsauffassung, die nicht der Verwaltungsauffassung entspricht. Dass jeder der vier Schlüssel von Kz 500 darunter fällt, ist die Lesart von Steuerbote, keine Aussage des BMF; den Schlüssel „personell vertieft prüfen“ (3) kennt 2025 nicht. Weil Kz 23 nur ein Ja trägt, stellt Steuerbote für 2025 den Grund des Schlüssels der Begründung voran (`with_reason` in `kennzahlen.py`), etwa „Abweichende Rechtsauffassung: …“, damit das Finanzamt ihn liest; Grund und Begründung zusammen müssen in die 180 Zeichen passen, sonst lässt sich der Beleg nicht speichern. Der Schlüssel selbst geht für 2025 nicht an ELSTER.
 
 ## Jahrgang 2027, vorläufig
 

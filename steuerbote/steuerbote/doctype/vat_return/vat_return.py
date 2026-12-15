@@ -910,19 +910,34 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 	def supplementary_kennzahl(self) -> tuple[str, str | None]:
 		"""Line 55 of the form of the year with what it carries: Kz 500 with the code the return keeps, or Kz 23 of
 		2025 with 1 for any code (ustva_xml.supplementary_details)."""
-		number = ustva_xml.schema_for(cint(self.year)).supplementary
+		number = self._supplementary_number()
 		code = self.kz500()
 		return number, code if number == ustva_xml.SUPPLEMENTARY_KENNZAHL or not code else ustva_xml.YES
 
+	def _supplementary_number(self) -> str:
+		"""The Kennzahl of the ergänzende Angaben of the year; Kz 500 for a year without schema, whose return is
+		printed and entered by hand like one of the latest year."""
+		try:
+			return ustva_xml.schema_for(cint(self.year)).supplementary
+		except ustva_xml.XmlError:
+			return ustva_xml.SUPPLEMENTARY_KENNZAHL
+
 	def form_label(self, number: str) -> str:
-		"""The label of a Kennzahl on form USt 1 A of the year of the return, such as Kz 26, whose wording changed."""
-		return ustva.catalogue_for(cint(self.year))[number].label
+		"""The label of a Kennzahl on form USt 1 A of the year of the return, such as Kz 26, whose wording changed;
+		for a year without catalogue that of the latest year."""
+		try:
+			catalogue = ustva.catalogue_for(cint(self.year))
+		except ustva.UnknownYearError:
+			catalogue = ustva.KENNZAHLEN
+		return catalogue[number].label
 
 	def _check_supplementary_details(self) -> None:
 		"""Kz 500 and its Begründung go together, the Begründung on one line ELSTER takes, and the date of the
 		switch to the Regelbesteuerung in Kz 70 lies in the year of the return."""
 		with xml_errors(_("VAT Return")):
-			ustva_xml.supplementary_details(self.kz500(), self.kz500_begruendung)
+			ustva_xml.supplementary_details(
+				self.kz500(), self.kz500_begruendung, self._supplementary_number()
+			)
 			ustva_xml.regelbesteuerung_details(bridge.to_date(self.regelbesteuerung_from), cint(self.year))
 
 	def _require_import_file(self) -> None:

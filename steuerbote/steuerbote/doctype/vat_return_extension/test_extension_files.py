@@ -324,13 +324,16 @@ class PrintFormatFilesTest(TestCase):
 
 	def test_the_lines_carry_the_labels_of_the_form(self):
 		layout = layout_for(2026)
-		for element, line in (("Kz10", 7), ("Kz29", 10), ("Kz26", 11)):
+		for element, line in (("Kz10", 7), ("Kz29", 10)):
 			field = layout.field(SVZ, element)
 			with self.subTest(element=element):
 				self.assertEqual(field.line, line)
 				self.assertIn(
 					f'flag_row({line}, "{element.removeprefix("Kz")}", "{field.label}",', self.template
 				)
+		# Kz 26 carries the label of the year of the document: 2025 says „widerrufen“.
+		self.assertEqual(layout.field(SVZ, "Kz26").line, 11)
+		self.assertIn('flag_row(11, "26", doc.form_label("Kz26"),', self.template)
 		kz38 = layout.field(SVZ, "Kz38")
 		self.assertEqual((kz38.line, kz38.label), (9, "Davon 1/11 = Sondervorauszahlung 2026"))
 		self.assertIn("<td>Davon 1/11 = Sondervorauszahlung {{ doc.year }}</td>", self.template)

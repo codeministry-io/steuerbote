@@ -43,6 +43,7 @@ from decimal import Decimal
 from enum import Enum
 from types import MappingProxyType
 
+from steuerbote.ustva.kennzahlen import with_reason
 from steuerbote.ustva.period import Rhythm
 from steuerbote.ustva.rounding import ZERO, require_decimal, to_full_euros
 
@@ -488,7 +489,9 @@ class Ust1H:
 			"Kz29": YES if self.offset_requested else None,
 			"Kz38": None if self.sondervorauszahlung is None else format(self.sondervorauszahlung, "f"),
 			supplementary: _supplementary_text(supplementary, self.supplementary_code),
-			supplementary + BEGRUENDUNG: self.begruendung,
+			supplementary + BEGRUENDUNG: _supplementary_begruendung(
+				supplementary, self.supplementary_code, self.begruendung
+			),
 		}
 		elements = layout.elements(self.context)
 		return {element: text for element in elements if (text := values.get(element)) is not None}
@@ -508,7 +511,10 @@ class Ust1H:
 			rule
 			for rule in layout.rules
 			if rule.context is self.context
-			and any(rule.name.endswith(name) and given for name, given in triggered.items())
+			and any(
+				(rule.name == name or rule.name.endswith(f"_{name}")) and given
+				for name, given in triggered.items()
+			)
 		)
 
 
@@ -545,9 +551,17 @@ def _supplementary(
 	if text is None:
 		raise FormError(CODE_WITHOUT_BEGRUENDUNG, rule=together)
 	field = layout.field(context, supplementary + BEGRUENDUNG)
-	if not field.accepts(text):
-		raise FormError(BEGRUENDUNG_TOO_LONG, len(text), field.max_length)
+	filed = _supplementary_begruendung(supplementary, key, text)
+	if not field.accepts(filed):
+		raise FormError(BEGRUENDUNG_TOO_LONG, len(filed), field.max_length)
 	return key, text
+
+
+def _supplementary_begruendung(element: str, code: str | None, begruendung: str | None) -> str | None:
+	"""The Begründung as filed: as entered for Kz 500, with the reason of the code in front for Kz 23 of 2025."""
+	if begruendung is None or code is None or element == "Kz500":
+		return begruendung
+	return with_reason(code, begruendung)
 
 
 def _supplementary_text(element: str, code: str | None) -> str | None:

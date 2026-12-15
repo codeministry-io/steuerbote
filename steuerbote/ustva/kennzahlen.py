@@ -403,6 +403,26 @@ _KZ_23 = Kennzahl(
 	"berücksichtigen",
 	Kind.FLAG,
 )
+# The reasons Kz 500 of 2026 gives by its codes 1 to 4 (Anleitung USt 1 E 2026, Zeile 55). Kz 23 of 2025 is only a
+# yes; the Anleitung USt 1 E 2025 names the cases in prose, weitere oder abweichende Angaben or Sachverhalte and a
+# Rechtsauffassung that is not the one of the administration, to be explained in the ergänzende Angaben. So that the
+# Finanzamt reads the reason a code stands for, above all an abweichende Rechtsauffassung (code 2), the Begründung of a
+# return of 2025 starts with it (with_reason).
+SUPPLEMENTARY_REASONS = MappingProxyType(
+	{
+		"1": "Steuererhebliche Sachverhalte nicht erklärt",
+		"2": "Abweichende Rechtsauffassung",
+		"3": "Sachverhalte personell vertieft prüfen",
+		"4": "Mehrere Gründe",
+	}
+)
+
+
+def with_reason(code: str, begruendung: str) -> str:
+	"""The Begründung of Kz 23 of 2025: the reason the code of Kz 500 stands for, then the Begründung."""
+	return f"{SUPPLEMENTARY_REASONS[code]}: {begruendung}"
+
+
 _FORM_2025 = tuple(
 	_KZ_23
 	if kennzahl.number == "500"

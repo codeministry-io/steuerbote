@@ -31,6 +31,7 @@ from steuerbote.dauerfrist.form import (
 from steuerbote.dauerfrist.tests import jahresdokumentation
 from steuerbote.elster.tests import eric_schema
 from steuerbote.ustva import Rhythm
+from steuerbote.ustva.kennzahlen import SUPPLEMENTARY_REASONS
 
 DF = Context.DAUERFRISTVERLAENGERUNG
 SVZ = Context.UMSATZSTEUERSONDERVORAUSZAHLUNG
@@ -460,9 +461,26 @@ class Layout2025Test(TestCase):
 				with self.subTest(code=code, filing=filing.__name__):
 					form = filing(year=2025, supplementary_code=code, begruendung="Sachverhalt")
 					texts = form.texts()
-					self.assertEqual((texts["Kz23"], texts["Kz23_Begruendung"]), ("1", "Sachverhalt"))
+					self.assertEqual(
+						(texts["Kz23"], texts["Kz23_Begruendung"]),
+						("1", f"{SUPPLEMENTARY_REASONS[code]}: Sachverhalt"),
+					)
 					self.assertNotIn("Kz500", texts)
 					self.assertEqual(form.supplementary_code, code)
+
+	def test_the_reason_counts_towards_the_180_characters_of_the_begruendung(self):
+		room = 180 - len(f"{SUPPLEMENTARY_REASONS['2']}: ")
+		self.assertEqual(
+			antrag(year=2025, supplementary_code="2", begruendung="x" * room).texts()["Kz23_Begruendung"],
+			f"Abweichende Rechtsauffassung: {'x' * room}",
+		)
+		with self.assertRaises(FormError):
+			antrag(year=2025, supplementary_code="2", begruendung="x" * (room + 1))
+		# 2026 files the Begründung as entered, with all 180 characters.
+		self.assertEqual(
+			antrag(year=2026, supplementary_code="2", begruendung="x" * 180).texts()["Kz500_Begruendung"],
+			"x" * 180,
+		)
 
 	def test_writes_the_anmeldung_in_the_order_of_the_schema(self):
 		filing = anmeldung(

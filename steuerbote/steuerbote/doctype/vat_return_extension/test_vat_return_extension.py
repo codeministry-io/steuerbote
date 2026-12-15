@@ -401,6 +401,33 @@ class TestVATReturnExtension(IntegrationTestCase):
 			("Berechnet", f"Steuerbote does not know form USt 1 H for {year} yet.", 0),
 		)
 
+	def test_a_year_whose_form_steuerbote_does_not_know_still_prints(self):
+		"""The form of such a year is entered in Mein ELSTER by hand from its print: the print takes the labels and
+		the ergänzende Angaben of the latest form."""
+		doc = self.calculated(
+			year=dauerfrist_form.LATEST_YEAR + 1,
+			base_override=44000,
+			base_override_reason="Januar bis November im Altsystem abgegeben",
+		)
+		self.assertEqual(doc.supplementary_kennzahl(), ("500", None))
+		self.assertIn("Ergänzende Angaben", self.printed(doc))
+
+	def test_the_form_of_2025_carries_kz_23_and_the_labels_of_2025(self):
+		for context, sepa in (
+			("Umsatzsteuersondervorauszahlung", "für die Sondervorauszahlung dieses Jahres widerrufen"),
+		):
+			doc = frappe.get_doc({"doctype": DOCTYPE, "year": 2025, "context": context})
+			with self.subTest(context=context):
+				self.assertEqual(doc.supplementary_kennzahl(), ("23", None))
+				self.assertTrue(doc.form_label("Kz26").endswith(sepa))
+				self.assertTrue(
+					doc.form_label("Kz23").startswith("Über die Angaben in der Steueranmeldung hinaus")
+				)
+		doc.supplementary_code = (
+			"2 = A legal view deliberately deviating from the view of the administration is taken."
+		)
+		self.assertEqual(doc.supplementary_kennzahl(), ("23", "1"))
+
 	def test_the_form_of_2027_is_provisional_and_not_ready(self):
 		"""Form USt 1 H 2027 comes provisionally from ERiC 45.2.6.0 and the form of 2026
 		(steuerbote/ustva/years.py), so a form of 2027 is not ready even with all it needs."""

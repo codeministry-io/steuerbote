@@ -28,10 +28,12 @@ from steuerbote.elster.ustva_xml import (
 	DATENLIEFERANT,
 	SCHEMAS,
 	Filer,
+	XmlError,
 	to_import_file,
 	to_nutzdaten,
 )
 from steuerbote.ustva import Kind, Period, Rhythm, catalogue_for
+from steuerbote.ustva.kennzahlen import SUPPLEMENTARY_REASONS, with_reason
 
 YEAR = 2025
 XS = "{http://www.w3.org/2001/XMLSchema}"
@@ -104,7 +106,7 @@ class ImportFileTest(Schema2025TestCase):
 			no_sepa_mandate=True,
 			offset_requested=True,
 			supplementary_code="2",
-			begruendung="x" * BEGRUENDUNG_LENGTH,
+			begruendung="x" * (BEGRUENDUNG_LENGTH - len(with_reason("2", ""))),
 			regelbesteuerung_from=date(YEAR, 12, 31),
 		)
 		longest = filer(
@@ -125,7 +127,7 @@ class ImportFileTest(Schema2025TestCase):
 				)
 				self.assertRegex(
 					text,
-					r"<Kz22>1</Kz22>\s*<Kz23>1</Kz23>\s*<Kz23_Begruendung>Siehe Anlage</Kz23_Begruendung>\s*<Kz45>",
+					rf"<Kz22>1</Kz22>\s*<Kz23>1</Kz23>\s*<Kz23_Begruendung>{SUPPLEMENTARY_REASONS[code]}: Siehe Anlage</Kz23_Begruendung>\s*<Kz45>",
 				)
 				self.assertNotIn("Kz500", text)
 				self.assert_valid(self.nutzdaten, text)
@@ -225,9 +227,13 @@ class Ust1HTest(Schema2025TestCase):
 				no_sepa_mandate=True,
 				offset_requested=True,
 				supplementary_code="4",
-				begruendung="x" * BEGRUENDUNG_LENGTH,
+				begruendung="x" * (BEGRUENDUNG_LENGTH - len(with_reason("4", ""))),
 			),
-			antrag(year=YEAR, supplementary_code="1", begruendung="x" * BEGRUENDUNG_LENGTH),
+			antrag(
+				year=YEAR,
+				supplementary_code="1",
+				begruendung="x" * (BEGRUENDUNG_LENGTH - len(with_reason("1", ""))),
+			),
 		):
 			with self.subTest(context=filing.context):
 				self.assert_valid(self.nutzdaten, self.nutzdaten_of(filing, **longest))
@@ -240,7 +246,10 @@ class Ust1HTest(Schema2025TestCase):
 			):
 				text = self.nutzdaten_of(filing)
 				with self.subTest(code=code, context=filing.context):
-					self.assertRegex(text, r"<Kz23>1</Kz23>\s*<Kz23_Begruendung>Anlage</Kz23_Begruendung>")
+					self.assertRegex(
+						text,
+						rf"<Kz23>1</Kz23>\s*<Kz23_Begruendung>{SUPPLEMENTARY_REASONS[code]}: Anlage</Kz23_Begruendung>",
+					)
 					self.assert_valid(self.nutzdaten, text)
 
 	def test_the_envelope_follows_the_schema(self):
@@ -295,3 +304,35 @@ class ExamplesTest(Schema2025TestCase):
 				kz09.text = HERSTELLER_ID
 				ours = ust1h_xml.build(Filer(**EXAMPLE_FILER), filing, EXAMPLE_CREATED, HERSTELLER_ID)
 				self.assertEqual(canonical(ours), canonical(example))
+
+
+class ReasonTest(Schema2025TestCase):
+	"""The reason of the code of Kz 500 goes in front of the Begründung of 2025 and counts towards its 180 characters."""
+
+	def test_the_reason_and_the_begruendung_together_fit_180_characters(self):
+		room = BEGRUENDUNG_LENGTH - len(with_reason("2", ""))
+		text = to_nutzdaten(
+			filer(), january(supplementary_code="2", begruendung="x" * room), CREATED, HERSTELLER_ID
+		)
+		self.assertIn(
+			f"<Kz23_Begruendung>Abweichende Rechtsauffassung: {'x' * room}</Kz23_Begruendung>", text
+		)
+		with self.assertRaises(XmlError):
+			to_nutzdaten(
+				filer(), january(supplementary_code="2", begruendung="x" * (room + 1)), CREATED, HERSTELLER_ID
+			)
+
+	def test_2026_files_the_begruendung_as_entered(self):
+		text = to_nutzdaten(
+			filer(),
+			voranmeldung(
+				{"83": Decimal("0")},
+				period=Period(2026, Rhythm.MONTHLY, 1),
+				supplementary_code="2",
+				begruendung="Anlage",
+			),
+			date(2026, 2, 3),
+			HERSTELLER_ID,
+		)
+		self.assertIn("<Kz500>2</Kz500>", text)
+		self.assertIn("<Kz500_Begruendung>Anlage</Kz500_Begruendung>", text)
