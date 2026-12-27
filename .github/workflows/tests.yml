@@ -355,8 +355,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      FRAPPE_VERSION: v16.60.2
-      ERPNEXT_VERSION: v16.60.0
+      FRAPPE_VERSION: v16.68.0
+      ERPNEXT_VERSION: v16.64.1
 
     services:
       redis-cache:
