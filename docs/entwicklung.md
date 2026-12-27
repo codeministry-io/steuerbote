@@ -301,7 +301,7 @@ Alle drei Workflows laufen bei Pull Requests, bei Pushes auf `main` und von Hand
 | Linters | Frappe semgrep rules | semgrep 1.185.0 mit den Regeln aus `frappe/semgrep-rules` und den Regeln `python/lang/correctness` aus `semgrep/semgrep-rules`, die die Registry als `r/python.lang.correctness` anbietet, beide auf einen Commit gepinnt; jeder Fund macht den Job rot. |
 | Security | Secret scan (gitleaks) | durchsucht die ganze Git-Historie nach Geheimnissen; gitleaks wird mit Prüfsumme geladen. |
 | Security | Workflow audit (zizmor) | prüft die GitHub-Actions-Workflows auf Sicherheitsprobleme. |
-| Security | Dependency audit (pip-audit) | prüft mit pip-audit 2.10.1 die Pakete aus `requirements-dev.txt` auf bekannte Schwachstellen. |
+| Security | Dependency audit (pip-audit) | prüft mit pip-audit 2.10.1 die Pakete aus `requirements-dev.txt` auf bekannte Schwachstellen. Ausgenommen ist nur GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) in Pillow, das über `arelle-release` kommt: Kein Release von Pillow behebt sie, und nichts hier ruft das betroffene ImageMath auf. Die Ausnahme fällt mit dem ersten Release, das sie behebt; Grund und Bedingung stehen im Workflow. |
 | Security | CodeQL | statische Analyse des Python-Codes. Läuft nur, solange das Repository öffentlich ist (`if: ${{ !github.event.repository.private }}`), weil CodeQL nur für öffentliche Repositories kostenlos ist. |
 | Code Scanning von GitHub | CodeQL | das Ergebnis der Analyse des Jobs CodeQL am Pull Request: ob der geänderte Code neue Befunde hat. |
 
@@ -317,7 +317,7 @@ Das Paket 6.10 kommt ebenso in die drei Jobs, mit `TAXONOMY_6_10` und `TAXONOMY_
 - **lxml** baut das XML für ELSTER. Frappe 16 bringt es selbst mit, ohne eine Version festzulegen. `pyproject.toml` verlangt deshalb nur `lxml>=6.0,<7`, damit die App neben Frappe kein anderes lxml erzwingt, und `requirements-dev.txt` pinnt die Version, mit der die Tests laufen.
 - **ERiC-Dokumentation** für die Schematests und die Jahresprüfung: Adresse und SHA-256-Summe der Zip-Datei stehen in `tests.yml`, die Version zusätzlich in `steuerbote/elster/tests/eric_schema.py`; `test_workflows.py` prüft, dass beide dieselbe Adresse nennen. Zum Jahreswechsel kommt eine Version, die das neue Jahr kennt, siehe [Jahreswechsel](#jahreswechsel).
 - **HGB-Taxonomie** für die Tests gegen die Taxonomie und den XBRL-Job: Adresse und SHA-256-Summe des Pakets stehen in `tests.yml` und in `steuerbote/xbrl/versions.py`, `test_workflows.py` prüft, dass beide übereinstimmen. Eine neue Version kommt als Eintrag in `TAXONOMIES` dazu, siehe [Jahreswechsel](#jahreswechsel).
-- **Arelle** (`arelle-release` 2.47.5, Apache-2.0) nur für den XBRL-Job der CI, exakt in `requirements-dev.txt`; die App selbst braucht es nicht.
+- **Arelle** (`arelle-release` 2.48.1, Apache-2.0) nur für den XBRL-Job der CI, exakt in `requirements-dev.txt`; die App selbst braucht es nicht.
 - **Neue Abhängigkeiten** nur mit Grund, exakt gepinnt und im Pull Request begründet.
 - **Dependabot** meldet jede Woche neue Versionen für pip und GitHub Actions.
 
