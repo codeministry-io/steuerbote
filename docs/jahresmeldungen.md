@@ -38,7 +38,7 @@ Jeder Beleg einer Jahresmeldung hat diese Felder mit diesen Feldnamen, Typen und
 | `status` | Status | setzt nur Steuerbote, siehe [Status](#status) |
 | `ready`, `remarks` | Bereit zur Abgabe, Anmerkungen | „Bereit zur Abgabe“ setzt „Berechnen“. Die Anmerkungen sind eine Notiz zum Beleg und geben nichts frei: Warum ein Beleg, der nicht bereit ist, trotzdem abgegeben wird, steht an jedem Fehler der Befunde, siehe [Bestätigte Fehler](#bestätigte-fehler); nach einem Senden ändern sich nur noch die Anmerkungen |
 | `deadline` | Fälligkeitsdatum | was `compute_deadline` des Moduls nennt, gesetzt mit dem Geschäftsjahr |
-| `is_correction`, `corrects` | Berichtigung, Berichtigt | setzt „Berichtigung anlegen“ beim Anlegen; jedes spätere Speichern behält sie |
+| `is_correction`, `corrects` | Berichtigung, Berichtigt | setzt „Berichtigung anlegen“ beim Anlegen; jedes spätere Speichern behält sie, und „Berechnen“ liest sie am gespeicherten Beleg, nicht an dem, den das Formular schickt |
 | `transmission_in_progress` | Übermittlung läuft | nur an Belegen, die über ERiC gehen: die Sperre während eines Vorgangs |
 | `filed_via`, `filed_on`, `transferticket`, `filed_by`, `filing_note` | Abgegeben über, Abgegeben am, Transferticket, Vermerkt von, Wie und wann abgegeben | die Abgabe, siehe [Abgabe](#abgabe); nur das Senden, die Vermerke und `move_on` setzen sie |
 | `findings` | Befunde | Tabelle „Befund einer Jahresmeldung“ (`Annual Filing Finding`) mit Art, Sperrt, Code, Nachricht und Referenz, siehe [Befunde](#befunde-und-bereit-zur-abgabe) |
