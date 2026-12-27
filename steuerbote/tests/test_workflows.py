@@ -271,3 +271,17 @@ class ChromiumStartTest(TestCase):
 				setting = "bench set-config -g --parse chromium_start_timeout 60"
 				self.assertIn(setting, job)
 				self.assertLess(job.index(setting), job.index("steuerbote.tests.print_proof.run"))
+
+
+class DependencyAuditTest(TestCase):
+	"""pip-audit fails on every known advisory of the development dependencies. An advisory without a fixed
+	release is excepted by its id, with the reason and the condition for its removal beside it in the workflow;
+	any further exception changes this test as well."""
+
+	def setUp(self):
+		self.job = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["dependencies"]
+
+	def test_excepts_only_the_pillow_advisory_without_a_fixed_release(self):
+		self.assertIn("pip-audit -r requirements-dev.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9\n", self.job)
+		self.assertEqual(re.findall(r"--ignore-vuln (\S+)", self.job), ["GHSA-rr9w-vmjp-9cg9"])
+		self.assertIn("Remove the exception", self.job)
