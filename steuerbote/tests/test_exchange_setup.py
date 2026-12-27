@@ -1,6 +1,7 @@
 """The step „Konten der Wechselkursdifferenzen“ of Steuerbote einrichten on a site: it proposes the accounts of the
 currency translation of the chart for ERPNext's two exchange accounts of the company, changes nothing while it only
-shows the status, and sets the empty ones by its action. Every name and number is invented."""
+shows the status, and sets the empty ones by its action, for a System Manager only on a company the System Manager may
+read. Every name and number is invented."""
 
 from types import SimpleNamespace
 
@@ -10,11 +11,14 @@ from frappe.tests import IntegrationTestCase
 from steuerbote.setup.chart import Basis, Detection
 from steuerbote.setup.steps import Outcome
 from steuerbote.steuerbote import exchange_setup
-from steuerbote.tests.helpers import make_account, make_company
+from steuerbote.tests.helpers import make_account, make_company, make_user
 
 COMPANY = "Steuerbote Test Wechselkurs GmbH"
 BARE = "Steuerbote Test Wechselkurs ohne Konten GmbH"
 SKR03 = SimpleNamespace(company=COMPANY, chart=Detection("SKR03", Basis.ACCOUNTS))
+# A System Manager limited to the company with the accounts by a User Permission on Company, and one without a limit.
+LIMITED_SYSTEM_MANAGER = "steuerbote-wechselkurs-system-erste@example.com"
+SYSTEM_MANAGER = "steuerbote-wechselkurs-system@example.com"
 
 
 def accounts(company: str) -> tuple:
@@ -31,6 +35,18 @@ class TestExchangeSetup(IntegrationTestCase):
 			COMPANY, "2151", "Aufwendungen aus der Währungsumrechnung (nicht § 256a HGB)", "Expense"
 		)
 		cls.revalued = make_account(COMPANY, "2150", "Aufwendungen aus der Währungsumrechnung", "Expense")
+		make_user(LIMITED_SYSTEM_MANAGER, "System Manager")
+		make_user(SYSTEM_MANAGER, "System Manager")
+		if not frappe.db.exists("User Permission", {"user": LIMITED_SYSTEM_MANAGER, "allow": "Company"}):
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": LIMITED_SYSTEM_MANAGER,
+					"allow": "Company",
+					"for_value": COMPANY,
+					"apply_to_all_doctypes": 1,
+				}
+			).insert(ignore_permissions=True)
 
 	def setUp(self):
 		frappe.db.savepoint("exchange_setup_test")
@@ -68,3 +84,15 @@ class TestExchangeSetup(IntegrationTestCase):
 		self.assertEqual(missing.notes[0].values, (BARE, "6881, 6880"))
 		own = exchange_setup.check(SimpleNamespace(company=BARE, chart=Detection(None, Basis.NONE)))
 		self.assertEqual((own.outcome, own.notes[0].template), (Outcome.UNDECIDED, exchange_setup.OWN_CHART))
+
+	def test_a_system_manager_limited_to_one_company_sets_the_accounts_of_that_company_alone(self):
+		with self.set_user(LIMITED_SYSTEM_MANAGER):
+			with self.assertRaises(frappe.PermissionError):
+				exchange_setup.set_exchange_accounts(BARE)
+			exchange_setup.set_exchange_accounts(COMPANY)
+		self.assertEqual(accounts(COMPANY), (self.realised, self.revalued))
+
+	def test_a_system_manager_without_a_limit_sets_the_accounts_as_before(self):
+		with self.set_user(SYSTEM_MANAGER):
+			exchange_setup.set_exchange_accounts(COMPANY)
+		self.assertEqual(accounts(COMPANY), (self.realised, self.revalued))
