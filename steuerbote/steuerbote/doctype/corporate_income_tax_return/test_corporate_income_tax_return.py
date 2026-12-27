@@ -595,7 +595,8 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		return LIMITED
 
 	def ebilanz(self, company: str, name: str, net_income: str) -> str:
-		"""A calculated E-Bilanz of the Jahresabschluss of the year with its Jahresüberschuss, as the return reads it."""
+		"""A calculated Einheitsbilanz of the Jahresabschluss of the year, whose Jahresüberschuss is that of its GuV and
+		of its Steuerbilanz, as the return reads it."""
 		self.addCleanup(frappe.db.delete, EBILANZ, {"name": name})
 		return insert_record(
 			EBILANZ,
@@ -608,6 +609,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 			status="Berechnet",
 			docstatus=0,
 			net_income=net_income,
+			tax_net_income=net_income,
 		)
 
 	def test_the_computation_takes_no_e_bilanz_of_another_company_from_the_form(self):
