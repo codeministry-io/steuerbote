@@ -79,6 +79,7 @@ FILED_IN_MEIN_ELSTER = "mein_elster"
 REASON = "Gutschrift vom 30. Dezember 2026, gebucht im Januar"
 # The day the return is noted as filed in the tests, a Monday; the Abschlusszahlung is due a month later.
 FILED_ON = "2026-11-02"
+LIMITED = "steuerbote-test-uste-erste@example.com"
 
 
 def money(value) -> Decimal:
@@ -531,6 +532,52 @@ class TestAnnualVATReturn(Transmitting, IntegrationTestCase):
 		doc.reload()
 		self.assertEqual((doc.docstatus, doc.status, doc.filed_via), (1, "Abgegeben", FILED_IN_MEIN_ELSTER))
 		self.assertEqual(getdate(doc.payment_due), date(2026, 12, 2))
+
+	def limited_user(self) -> str:
+		"""An Accounts User limited to the company of the tests by a User Permission on Company."""
+		make_user(LIMITED, "Accounts User")
+		if not frappe.db.exists("User Permission", {"user": LIMITED, "allow": "Company"}):
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": LIMITED,
+					"allow": "Company",
+					"for_value": COMPANY,
+					"apply_to_all_doctypes": 1,
+				}
+			).insert(ignore_permissions=True)
+		return LIMITED
+
+	def test_berechnen_takes_what_a_return_corrects_as_it_is_stored(self):
+		"""A request sends the return as the form holds it: Berechnen reads whether and what the return corrects from the
+		stored return, so a copy that names a filed return of another company feeds none of its figures into the
+		Vorauszahlungssoll."""
+		foreign = self.new_return(MONTHLY_COMPANY)
+		frappe.db.set_value(DOCTYPE, foreign.name, {"kz816": 99999, "docstatus": 1, "status": "Abgegeben"})
+		doc = self.calculated()
+		for user in ("Administrator", self.limited_user()):
+			with self.subTest(user=user), self.set_user(user):
+				copy = frappe.get_doc(DOCTYPE, doc.name)
+				copy.update({"is_correction": 1, "corrects": foreign.name})
+				copy.calculate()
+				doc.reload()
+				self.assertEqual(money(doc.soll_computed), Decimal("507.00"))
+				self.assertEqual((doc.is_correction, doc.corrects), (0, None))
+
+	def test_a_berichtigung_takes_the_kz_816_only_of_a_return_of_its_company_and_year(self):
+		doc = self.calculated()
+		doc.mark_filed_outside(FILED_IN_MEIN_ELSTER, filed_on=FILED_ON)
+		correction = frappe.get_doc(DOCTYPE, doc.make_correction())
+		foreign = self.new_return(MONTHLY_COMPANY)
+		frappe.db.set_value(DOCTYPE, foreign.name, "kz816", 99999)
+		self.assertEqual(correction._previous_kz816(), Decimal("526.00"))
+		correction.corrects = foreign.name
+		self.assertIsNone(correction._previous_kz816())
+		with self.set_user(self.limited_user()):
+			correction = frappe.get_doc(DOCTYPE, correction.name)
+			correction.calculate()
+		correction.reload()
+		self.assertEqual(money(correction.soll_computed), Decimal("526.00"))
 
 	def test_a_berichtigung_files_kz_110_with_the_kz_816_of_the_return_it_corrects_as_its_soll(self):
 		doc = self.calculated()
