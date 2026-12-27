@@ -244,8 +244,8 @@ class PrintoutsOfTheImageJobTest(TestCase):
 		self.job = jobs((WORKFLOWS / "tests.yml").read_text(encoding="utf-8"))["printouts-image"]
 
 	def test_builds_the_bench_from_the_releases_of_the_image(self):
-		self.assertIn("FRAPPE_VERSION: v16.60.2", self.job)
-		self.assertIn("ERPNEXT_VERSION: v16.60.0", self.job)
+		self.assertIn("FRAPPE_VERSION: v16.68.0", self.job)
+		self.assertIn("ERPNEXT_VERSION: v16.64.1", self.job)
 		self.assertIn('--frappe-branch "$FRAPPE_VERSION"', self.job)
 		self.assertIn('bench get-app erpnext --branch "$ERPNEXT_VERSION"', self.job)
 
