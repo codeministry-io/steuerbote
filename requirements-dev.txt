@@ -1,9 +1,9 @@
-arelle-release==2.47.5
+arelle-release==2.48.1
 coverage==7.18.0
 lxml==6.2.1
-playwright==1.65.3
+playwright==1.66.0
 pre-commit==4.7.0
 pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.17.6
+ruff==0.17.7
 zizmor==1.33.1
