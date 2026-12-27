@@ -21,7 +21,14 @@ from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import Outcome
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.tests import income_tax
-from steuerbote.tests.helpers import acknowledge_errors, make_account, make_company, make_user, post_ledger
+from steuerbote.tests.helpers import (
+	acknowledge_errors,
+	insert_record,
+	make_account,
+	make_company,
+	make_user,
+	post_ledger,
+)
 from steuerbote.tests.income_tax import (
 	COMPANY,
 	MAPPING,
@@ -47,6 +54,8 @@ IGNORE_TEST_RECORD_DEPENDENCIES = [
 
 DOCTYPE = income_tax.CORPORATE
 WITHOUT_SETTINGS = "Steuerbote Test KSt ohne Einstellungen GmbH"
+EBILANZ = "Electronic Balance Sheet"
+LIMITED = "steuerbote-test-kst-erste@example.com"
 FILED_IN_MEIN_ELSTER = "mein_elster"
 VGA = "Miete an die Gesellschafterin über dem Marktniveau, Vertrag vom 2. Januar 2026"
 REFUND = "Erstattung der Körperschaftsteuer 2025 mit der Vorauszahlung verrechnet"
@@ -569,6 +578,72 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertEqual(money(correction.zve), d("111200.00"))
 		acknowledge_errors(correction, REMARKS).mark_filed_outside(FILED_IN_MEIN_ELSTER)
 		self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "status"), "Ersetzt")
+
+	def limited_user(self) -> str:
+		"""An Accounts User limited to the company of the tests by a User Permission on Company."""
+		make_user(LIMITED, "Accounts User")
+		if not frappe.db.exists("User Permission", {"user": LIMITED, "allow": "Company"}):
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": LIMITED,
+					"allow": "Company",
+					"for_value": COMPANY,
+					"apply_to_all_doctypes": 1,
+				}
+			).insert(ignore_permissions=True)
+		return LIMITED
+
+	def ebilanz(self, company: str, name: str, net_income: str) -> str:
+		"""A calculated Einheitsbilanz of the Jahresabschluss of the year, whose Jahresüberschuss is that of its GuV and
+		of its Steuerbilanz, as the return reads it."""
+		self.addCleanup(frappe.db.delete, EBILANZ, {"name": name})
+		return insert_record(
+			EBILANZ,
+			name=name,
+			company=company,
+			year=YEAR,
+			statement_type="Jahresabschluss",
+			accounting_standard="HAOE",
+			taxonomy_version="6.9",
+			status="Berechnet",
+			docstatus=0,
+			net_income=net_income,
+			tax_net_income=net_income,
+		)
+
+	def test_the_computation_takes_no_e_bilanz_of_another_company_from_the_form(self):
+		"""Rückstellungen vorschlagen and the Gewerbesteuererklärung compute on the return as it is held, which a
+		request sends as the form holds it: an E-Bilanz of another company gives line 11 no Jahresüberschuss."""
+		own = self.ebilanz(COMPANY, "EB-2026-STMIT-EIGEN", "50000.00")
+		foreign = self.ebilanz(WITHOUT_SETTINGS, "EB-2026-STKOE-FREMD", "999999.00")
+		doc = income_tax.new_return()
+		for user in ("Administrator", self.limited_user()):
+			with self.subTest(user=user), self.set_user(user):
+				copy = frappe.get_doc(DOCTYPE, doc.name)
+				copy.electronic_balance_sheet = foreign
+				self.assertEqual(money(copy.computation().values["net_income"]), WORKED_EXAMPLE["net_income"])
+				copy.electronic_balance_sheet = own
+				self.assertEqual(money(copy.computation().values["net_income"]), d("50000.00"))
+
+	def test_a_user_limited_to_one_company_learns_nothing_of_an_e_bilanz_of_another(self):
+		foreign = self.ebilanz(WITHOUT_SETTINGS, "EB-2026-STKOE-FREMD", "999999.00")
+		doc = income_tax.new_return()
+		with self.set_user(self.limited_user()):
+			changed = frappe.get_doc(DOCTYPE, doc.name)
+			changed.electronic_balance_sheet = foreign
+			with self.assertRaisesRegex(
+				frappe.ValidationError, "is no E-Bilanz that is not cancelled"
+			) as refused:
+				changed.save()
+		self.assertIn(foreign, str(refused.exception))
+		self.assertNotIn(WITHOUT_SETTINGS, str(refused.exception))
+		changed = frappe.get_doc(DOCTYPE, doc.name)
+		changed.electronic_balance_sheet = foreign
+		with self.assertRaisesRegex(
+			frappe.ValidationError, re.escape(f"is one of {WITHOUT_SETTINGS} for 2026")
+		):
+			changed.save()
 
 	def test_an_accounts_user_calculates_but_does_not_file(self):
 		user = make_user("steuerbote-test-kst-buchhaltung@example.com", "Accounts User")

@@ -438,6 +438,18 @@ def user_company() -> str | None:
 	return frappe.defaults.get_user_default("Company") or default_company()
 
 
+def readable(companies: Iterable[str | None]) -> set[str]:
+	"""The companies the user may read. A User Permission on Company limits a user to some companies of the site, and
+	frappe.db and frappe.get_all do not apply it."""
+	return {
+		company
+		for company in companies
+		if company
+		and frappe.db.exists("Company", company)
+		and frappe.has_permission("Company", "read", doc=company)
+	}
+
+
 def companies_asking(
 	party_type: str,
 	party: str,
@@ -445,9 +457,13 @@ def companies_asking(
 	source: tuple[str, str] | None,
 	number: Kind = Kind.CONFIRMABLE,
 	company: str | None = None,
+	companies: Collection[str] | None = None,
 ) -> list[CompanyPolicy]:
-	"""The companies that confirm the partner's number of the kind ``number`` for the trigger: the ``company`` given,
-	for an invoice its company, else those of companies_for."""
+	"""The companies that confirm the partner's number of the kind ``number`` for the trigger: the ``companies`` the
+	button was pressed for, the ``company`` given, for an invoice its company, else those of companies_for."""
+	if companies is not None:
+		chosen = (company_policy(name) for name in sorted(companies))
+		return [policy for policy in chosen if policy is not None and number.checked(policy.german)]
 	if company or (source and source[0] == "Sales Invoice"):
 		company = company or frappe.db.get_value("Sales Invoice", source[1], "company")
 		policy = company_policy(company) if company else None
@@ -462,8 +478,11 @@ def companies_for(
 	USt-IdNr. (decision of the owner); a partner that deals with none is asked about only by the button, for the
 	company of the user. A change asks only where the settings confirm on a change, and a supplier only where they
 	confirm suppliers, unless someone pressed the button; a German number only where the company checks German
-	numbers, whatever the trigger."""
-	companies = dealings(party_type, [party]).get(party) or ({user_company()} if trigger == MANUAL else set())
+	numbers, whatever the trigger. The button asks only for the companies the user may read: those of them the partner
+	deals with, else the company of the user while the user may read it."""
+	companies = dealings(party_type, [party]).get(party, set())
+	if trigger == MANUAL:
+		companies = readable(companies) or readable([user_company()])
 	chosen = []
 	for company in sorted(name for name in companies if name):
 		policy = company_policy(company)
@@ -590,7 +609,8 @@ def request(
 	if trigger == CHANGED and not at_once and partners.change_delay(policy.change_delay for policy in asking):
 		mark_pending(party_type, party)
 		return True
-	return _enqueue(party_type, party, trigger, source)
+	chosen = [policy.company for policy in asking] if trigger == MANUAL else None
+	return _enqueue(party_type, party, trigger, source, companies=chosen)
 
 
 def _enqueue(
@@ -600,6 +620,7 @@ def _enqueue(
 	source: tuple[str, str] | None = None,
 	company: str | None = None,
 	after_commit: bool = True,
+	companies: list[str] | None = None,
 ) -> bool:
 	job_id = party_job_id(party_type, party)
 	if is_job_enqueued(job_id):
@@ -616,6 +637,7 @@ def _enqueue(
 		source_doctype=source[0] if source else None,
 		source_name=source[1] if source else None,
 		company=company,
+		companies=companies,
 		user=frappe.session.user,
 	)
 	return True
@@ -694,12 +716,17 @@ def confirm_vat_id(party_type: str, party: str) -> bool:
 
 @frappe.whitelist(methods=["POST"])
 def confirm_invoice_customer(sales_invoice: str) -> bool:
-	"""The button „USt-IdNr. bestätigen“ of a draft Sales Invoice: the confirmation names the invoice."""
+	"""The button „USt-IdNr. bestätigen“ of a draft Sales Invoice: the confirmation names the invoice. An invoice the
+	user may not read is answered as one that does not exist."""
 	customer, docstatus = frappe.db.get_value("Sales Invoice", sales_invoice, ["customer", "docstatus"]) or (
 		None,
 		None,
 	)
-	if not customer or cint(docstatus) != 0:
+	if (
+		not customer
+		or cint(docstatus) != 0
+		or not frappe.has_permission("Sales Invoice", "read", doc=sales_invoice)
+	):
 		frappe.throw(_("Only the customer of a saved draft invoice is confirmed here."))
 	return request(CUSTOMER, customer, INVOICE, source=("Sales Invoice", sales_invoice), throw=True)
 
@@ -712,12 +739,13 @@ def run_party_confirmation(
 	source_name: str | None = None,
 	user: str | None = None,
 	company: str | None = None,
+	companies: list[str] | None = None,
 ) -> None:
-	"""The background job of request(): confirm the partner's number for each company that confirms it, or for
-	``company``, unless a query of today answers the question already, each confirmation committed at once as the
-	proof of queries the service received; then the status of the partner, which the end of the job commits, and a
-	notice to the user who started it. It asks with the values the partner has now, so a change that waits is answered
-	with it."""
+	"""The background job of request(): confirm the partner's number for each company that confirms it, for
+	``company``, or for the ``companies`` the button was pressed for, whoever runs the job, unless a query of today
+	answers the question already, each confirmation committed at once as the proof of queries the service received;
+	then the status of the partner, which the end of the job commits, and a notice to the user who started it. It asks
+	with the values the partner has now, so a change that waits is answered with it."""
 	stored, failed = 0, []
 	clear_pending(party_type, party)
 	try:
@@ -727,7 +755,9 @@ def run_party_confirmation(
 			number = vatid.normalize(tax_id)
 			details = party_details(party_type, party) if number_kind is Kind.CONFIRMABLE else None
 			source = (source_doctype, source_name) if source_doctype and source_name else None
-			for policy in companies_asking(party_type, party, trigger, source, number_kind, company):
+			for policy in companies_asking(
+				party_type, party, trigger, source, number_kind, company, companies
+			):
 				outcome = _confirm(policy, number, details, (party_type, party), trigger, source)
 				if outcome is Asked.FAILED:
 					failed.append(policy.company)
@@ -1060,8 +1090,8 @@ def _with_confirmations(data: dict, party_type: str) -> dict:
 
 @frappe.whitelist()
 def vat_id_state(party_type: str, party: str) -> dict:
-	"""For the form of a partner: the kind of its number and, per company that confirms it, where its confirmation
-	stands, with the day and the record of the latest answer."""
+	"""For the form of a partner: the kind of its number and, per company that confirms it and that the user may read,
+	where its confirmation stands, with the day and the record of the latest answer."""
 	if party_type not in PARTY_TYPES:
 		frappe.throw(_("Only the USt-IdNr. of a customer or a supplier is confirmed here."))
 	frappe.has_permission(party_type, "read", party, throw=True)
@@ -1100,7 +1130,7 @@ def vat_id_state(party_type: str, party: str) -> dict:
 		"problem": partners.reason(tax_id) if number_kind in (Kind.NOT_CONFIRMABLE, Kind.MALFORMED) else None,
 		"has_details": has_details and number_kind is Kind.CONFIRMABLE,
 		"companies": rows,
-		"assigned": bool(dealings(party_type, [party]).get(party)),
+		"assigned": bool(readable(dealings(party_type, [party]).get(party, ()))),
 		"can_ask": bool(rows) and may_ask(party_type, party),
 		"queued": is_job_enqueued(party_job_id(party_type, party)),
 		"pending_at": pending_at(party_type, party),

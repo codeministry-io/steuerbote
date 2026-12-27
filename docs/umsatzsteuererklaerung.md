@@ -22,7 +22,7 @@ Ein Beleg je Unternehmen und Jahr, benannt nach dem Jahr, für das er gilt (`USt
 | `lines` | Zeilen der Erklärung | Tabelle „Zeile der Umsatzsteuererklärung“ (`Annual VAT Return Line`): Feldkennung, Bezeichnung, Kennzahl, Zeile im Vordruck, Formatkennzeichen, Kennzahl der Voranmeldung, Paragraf der Steuerbefreiung, Betrag laut Hauptbuch, Betrag laut Vordruck, Korrigierter Betrag mit Begründung, Gemeldeter Betrag und Zeile von Hand |
 | `soll_voranmeldungen`, `soll_credited` | Kz 83 der Voranmeldungen, Kz 39 der Voranmeldungen | die Summen der jeweils letzten abgegebenen Voranmeldung jedes Zeitraums |
 | `sondervorauszahlung` | Sondervorauszahlung laut Einstellungen | aus den Einstellungen Umsatzsteuer-Voranmeldung, in einem Jahr mit Dauerfristverlängerung |
-| `soll_computed` | Vorauszahlungssoll berechnet | Kz 83 der Voranmeldungen und die Sondervorauszahlung, bei einer Berichtigung die Kz 816 der berichtigten Erklärung |
+| `soll_computed` | Vorauszahlungssoll berechnet | Kz 83 der Voranmeldungen und die Sondervorauszahlung, bei einer Berichtigung die Kz 816 der berichtigten Erklärung desselben Unternehmens und Jahres |
 | `soll_override`, `soll_override_reason` | Vorauszahlungssoll laut Finanzamt, Begründung des Vorauszahlungssolls | nur, wenn das Finanzamt ein anderes Soll festgesetzt hat; der Betrag zählt mit Begründung, auch 0, und ohne Begründung lehnt das Speichern ihn ab |
 | `vorauszahlungssoll` | Vorauszahlungssoll (Zeile 125) | was Zeile 125 meldet: das Soll laut Finanzamt oder das berechnete |
 | `kz816`, `kz820` | Verbleibende Umsatzsteuer oder verbleibender Überschuss (Kz 816), Abschlusszahlung oder Erstattungsanspruch (Kz 820) | aus den gemeldeten Zeilen |

@@ -14,12 +14,13 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, getdate
 
+from steuerbote import income_tax_sources
 from steuerbote.eric.result import Outcome
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge as corporate_bridge
 from steuerbote.steuerbote.doctype.trade_tax_return import bridge
 from steuerbote.steuerbote.doctype.trade_tax_return.trade_tax_return import latest_corporate_income_tax_return
 from steuerbote.tests import income_tax
-from steuerbote.tests.helpers import acknowledge_errors, make_company, post_ledger
+from steuerbote.tests.helpers import acknowledge_errors, make_company, make_user, post_ledger
 from steuerbote.tests.income_tax import (
 	AGS,
 	COMPANY,
@@ -46,6 +47,8 @@ IGNORE_TEST_RECORD_DEPENDENCIES = [
 
 DOCTYPE = income_tax.TRADE
 OTHER_COMPANY = "Steuerbote Test GewSt andere GmbH"
+LIMITED = "steuerbote-test-gewst-erste@example.com"
+NOT_A_RETURN = "is no Körperschaftsteuererklärung that is not cancelled"
 FILED_IN_MEIN_ELSTER = "mein_elster"
 REASON = "Gewinn laut Betriebsprüfung"
 REMARKS = (
@@ -226,6 +229,66 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 			[(row.recipient, money(row.amount), row.abroad) for row in doc.donations],
 			[("Musterverein e. V.", d("1000.00"), 0)],
 		)
+
+	def limited_user(self) -> str:
+		"""An Accounts User limited to the company of the tests by a User Permission on Company."""
+		make_user(LIMITED, "Accounts User")
+		if not frappe.db.exists("User Permission", {"user": LIMITED, "allow": "Company"}):
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": LIMITED,
+					"allow": "Company",
+					"for_value": COMPANY,
+					"apply_to_all_doctypes": 1,
+				}
+			).insert(ignore_permissions=True)
+		return LIMITED
+
+	def test_berechnen_takes_no_koerperschaftsteuererklaerung_of_another_company_from_the_form(self):
+		"""A request sends the return as the form holds it: Berechnen refuses the Körperschaftsteuererklärung of another
+		company the copy names before it reads anything of that company."""
+		income_tax.new_return()
+		doc = self.new_return()
+		other = income_tax.new_return(OTHER_COMPANY, tables={})
+		copy = frappe.get_doc(DOCTYPE, doc.name)
+		copy.corporate_income_tax_return = other.name
+		with (
+			patch.object(income_tax_sources, "mapping", wraps=income_tax_sources.mapping) as mapping,
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				re.escape(f"{other.name} is the Körperschaftsteuererklärung of {OTHER_COMPANY} for 2026"),
+			),
+		):
+			copy.calculate()
+		self.assertNotIn(OTHER_COMPANY, [call.args[0] for call in mapping.call_args_list])
+
+	def test_a_user_limited_to_one_company_learns_nothing_of_a_koerperschaftsteuererklaerung_of_another(self):
+		income_tax.new_return()
+		doc = self.new_return()
+		other = income_tax.new_return(OTHER_COMPANY, tables={})
+		with self.set_user(self.limited_user()):
+			copy = frappe.get_doc(DOCTYPE, doc.name)
+			copy.corporate_income_tax_return = other.name
+			with self.assertRaisesRegex(frappe.ValidationError, NOT_A_RETURN) as calculating:
+				copy.calculate()
+			changed = frappe.get_doc(DOCTYPE, doc.name)
+			changed.corporate_income_tax_return = other.name
+			with self.assertRaisesRegex(frappe.ValidationError, NOT_A_RETURN) as saving:
+				changed.save()
+		for refused in (calculating, saving):
+			with self.subTest(refused=str(refused.exception)):
+				self.assertIn(other.name, str(refused.exception))
+				self.assertNotIn(OTHER_COMPANY, str(refused.exception))
+
+	def test_a_user_limited_to_one_company_calculates_the_return_of_that_company(self):
+		income_tax.new_return()
+		doc = self.new_return()
+		with self.set_user(self.limited_user()):
+			doc = frappe.get_doc(DOCTYPE, doc.name)
+			doc.calculate()
+		doc.reload()
+		self.assertEqual(self.values(doc, *WORKED_EXAMPLE), WORKED_EXAMPLE)
 
 	def test_berechnen_needs_a_koerperschaftsteuererklaerung_of_its_company_and_year(self):
 		doc = self.new_return()

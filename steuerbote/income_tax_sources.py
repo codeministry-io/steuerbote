@@ -197,13 +197,13 @@ def settings(company: str, year: int) -> bridge.Settings | None:
 def ebilanz(name: str | None, company: str) -> bridge.EBilanz | None:
 	"""The E-Bilanz the return names, as Anlage GK line 11 takes it: its Bilanzierungsstandard, the Jahresüberschuss of
 	its GuV and of its Steuerbilanz, the number of the entries of its Überleitungsrechnung, and whether it reads the
-	finance book the return reads, that of the Handelsbilanz of the Annual Filing Settings; None without one or for a
-	cancelled one."""
+	finance book the return reads, that of the Handelsbilanz of the Annual Filing Settings; None without one, for a
+	cancelled one or for one of another company."""
 	if not name:
 		return None
 	found = frappe.db.get_value(
 		ebilanz_sources.DOCTYPE,
-		name,
+		{"name": name, "company": company},
 		[
 			"name",
 			"docstatus",

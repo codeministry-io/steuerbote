@@ -400,10 +400,13 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		return bridge.grundstuecke(self._rows(PROPERTIES))
 
 	def _previous_kz816(self) -> Decimal | None:
-		"""The Kz 816 of the return a Berichtigung corrects, its Vorauszahlungssoll (soll.vorauszahlungssoll)."""
+		"""The Kz 816 of the return a Berichtigung corrects, its Vorauszahlungssoll (soll.vorauszahlungssoll); None for a
+		return of another company or year."""
 		if not cint(self.is_correction) or not self.corrects:
 			return None
-		return to_amount(frappe.db.get_value(DOCTYPE, self.corrects, "kz816"))
+		key = {fieldname: self.get(fieldname) for fieldname in self.KEY_FIELDS}
+		corrected = frappe.db.get_value(DOCTYPE, {"name": self.corrects, **key}, ["kz816"], as_dict=True)
+		return None if corrected is None else to_amount(corrected.kz816)
 
 	def _refuse_a_year_without_return(self) -> None:
 		"""A year the Annual Filing Settings state no Umsatzsteuererklärung for has none in Steuerbote: the statement is

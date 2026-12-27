@@ -199,7 +199,8 @@ class TradeTaxReturn(AnnualFiling, Transmittable, Document):
 	# The rules of a save.
 
 	def _check_the_corporate_income_tax_return(self) -> None:
-		"""The return names a Körperschaftsteuererklärung of its company and year that is not cancelled."""
+		"""The return names a Körperschaftsteuererklärung of its company and year that is not cancelled and that the user
+		may read. One the user may not read is refused as one that does not exist, without its company and year."""
 		if not self.corporate_income_tax_return:
 			return
 		named = frappe.db.get_value(
@@ -208,7 +209,11 @@ class TradeTaxReturn(AnnualFiling, Transmittable, Document):
 			["name", "company", "year", "docstatus"],
 			as_dict=True,
 		)
-		if named is None or cint(named.docstatus) == 2:
+		if (
+			named is None
+			or cint(named.docstatus) == 2
+			or not frappe.has_permission(CORPORATE_INCOME_TAX_RETURN, "read", doc=named.name)
+		):
 			frappe.throw(
 				_("{0} is no Körperschaftsteuererklärung that is not cancelled.").format(
 					frappe.bold(self.corporate_income_tax_return)
@@ -248,10 +253,13 @@ class TradeTaxReturn(AnnualFiling, Transmittable, Document):
 	# Helpers.
 
 	def _corporate_income_tax_return(self):
+		"""The Körperschaftsteuererklärung Berechnen builds on, checked as a save checks it, since Berechnen runs on the
+		return as the request sent it."""
 		if not self.corporate_income_tax_return:
 			frappe.throw(
 				_(bridge.NO_CORPORATE_INCOME_TAX_RETURN).format(self.company, self.year), title=_(DOCTYPE)
 			)
+		self._check_the_corporate_income_tax_return()
 		return frappe.get_doc(CORPORATE_INCOME_TAX_RETURN, self.corporate_income_tax_return)
 
 	def _year(self) -> int:
