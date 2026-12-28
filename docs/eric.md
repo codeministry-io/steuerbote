@@ -29,9 +29,11 @@ Quelle ist die ERiC-Dokumentation 44.3.6.0: Entwicklerhandbuch (zitiert mit Kapi
    - prüft die SHA-256-Summe, bevor es etwas entpackt, und nimmt nur Archive bis 1 GiB;
    - entpackt nur die Dateien unter `ERiC-<version>/Linux-x86_64/lib/`, die Basisbibliotheken und darunter die Plugins (Kap. 3.1.4, Tabellen 3-2 und 3-3), und verlangt `libericapi.so` und das Plugin `libcommonData.so`, das ERiC immer braucht (Kap. 3.1.6.1);
    - weist Pfade außerhalb dieses Verzeichnisses, Links, doppelte Einträge und Bibliotheken zweier Pakete zurück;
-   - lädt die Bibliothek zur Probe einmal im Worker-Prozess (`EricInitialisiere`, `EricVersion`, `EricBeende`);
+   - schreibt jede Bibliothek mit den Rechten 0644, die es setzt, bevor es den Inhalt schreibt, und ändert danach nichts mehr an der Datei: Auf einem Netzwerkdateisystem (NFS) verwirft eine Änderung der Rechte nach dem Schreiben die zwischengespeicherten Seiten der Datei;
+   - lädt die Bibliothek zur Probe einmal im Worker-Prozess (`EricInitialisiere`, `EricVersion`, `EricBeende`) und wartet darauf bis zu fünf Minuten (`INSTALLATION_PROBE_TIMEOUT_SECONDS`). Liegt das Laufzeitverzeichnis auf einem Netzwerkdateisystem, liest dieser erste Start jede Bibliothek einmal vom Server und kann so lange dauern; gemessen auf einem NFS-4.1-Volume brauchte er für die 223 Bibliotheken eines Pakets 99 Sekunden, mit den Bibliotheken im Cache 2 Sekunden;
    - legt die Version erst danach als Ganzes unter `<Laufzeitverzeichnis>/<version>/` ab, mit dem Manifest `steuerbote-runtime.json`: SHA-256 des Archivs und jeder Datei, die Jahre der UStVA-Plugins, ob die Version eine Beta ist, die Produktversion jeder Bibliothek, wie `EricVersion` sie der Probe nennt, Zeitpunkt und Benutzer der Einrichtung. Die Produktversionen braucht der Abgleich mit der Mindestversionsliste, denn sie können von der Version des Release abweichen (Kap. 4.3), siehe [Betrieb und Updates](#betrieb-und-updates);
    - liest danach die Versionsinformationen des Pakets, die die Produktversion jeder Bibliothek nennen, und hält sie im Manifest fest, siehe [Die Versionsinformationen eines Pakets](#die-versionsinformationen-eines-pakets). Lassen sie sich nicht lesen, ist die Version trotzdem eingerichtet; das Fehlerprotokoll nennt den Grund, und die wöchentliche Prüfung liest sie nach.
+   - schreibt eine fehlgeschlagene Einrichtung in das Fehlerprotokoll („Installation von ERiC fehlgeschlagen“), damit sie auch zu finden ist, wenn niemand das Formular mehr offen hat; die Meldung im Formular nennt den Grund ebenso. Nur die Ablehnung einer anderen Plattform steht nicht darin, denn „Laufzeitumgebung prüfen“ nennt die Plattform jederzeit.
 5. Jede Version liegt in einem eigenen Verzeichnis, denn Basisbibliotheken verschiedener Pakete passen nur garantiert zusammen, wenn sie aus demselben Paket stammen (Kap. 3.1.6.2). Dasselbe Archiv noch einmal einzurichten ändert nichts, solange die Dateien der Version ihrem Manifest entsprechen, und nennt sonst die Abweichung; ein anderes Archiv mit derselben Version wird abgewiesen.
 6. Das Laufzeitverzeichnis liegt außerhalb jeder Site, unter `sites/eric/` der Bench oder dort, wo `steuerbote_eric_root` in der `common_site_config.json` es hinlegt. So wird ERiC weder ausgeliefert noch mit den Sicherungen einer Site gesichert. Steuerbote übergibt den Pfad der Bibliotheken nie an `ldconfig` und setzt kein `LD_LIBRARY_PATH` (Kap. 4.3.3, 4.2.2).
 
@@ -300,7 +302,7 @@ Steuerbote löscht nichts, was ein Lauf hinterlässt. Was bleibt, wo es liegt un
 | `proxy.py` | `Proxy`, die Proxy-URL der ERiC-Einstellungen geprüft und als Einstellungen von ERiC |
 | `fake.py` | die Simulation, mit den Prüfungen des Aufbaus von UStVA und ZMDO |
 | `simulation/` | die Prüfungen der Simulation für Erklärungen (`erklaerung.py`, `ust.py`, `kst.py`, `gewst.py`) und E-Bilanz (`bilanz.py`), die `fake.py` je Datenart aufruft |
-| `service.py` | `run` und `library_versions` für die Frappe-Schicht |
+| `service.py` | `run`, `library_versions` und die Probe einer Einrichtung (`probe_installation`) für die Frappe-Schicht |
 | `sealed.py` | `Sealed`, Bytes mit Zertifikat oder PIN, die sich in Tracebacks als Platzhalter zeigen |
 | `secrets.py` | Übergabe von Zertifikat und PIN an den Hintergrundjob, das einzige Modul mit Frappe |
 
