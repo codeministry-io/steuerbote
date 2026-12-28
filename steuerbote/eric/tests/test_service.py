@@ -545,6 +545,16 @@ class VersionTest(ServiceTestCase):
 			library_versions(replace(self.runtime, version=""), timeout_seconds=0)
 		self.assertIn("0 Sekunden", str(raised.exception))
 
+	def test_the_probe_of_an_installation_waits_longer_than_a_run(self):
+		"""A first start from a network file system (NFS) reads every library once: measured on an NFS 4.1 volume, the
+		223 libraries of a package took 99 seconds to load cold and 2 seconds warm."""
+		answered = WorkerOutput(0, json.dumps({"libraries": {"libericapi.so": "44, 3, 6, 0"}}).encode(), "")
+		with mock.patch.object(service, "call_worker", return_value=answered) as call:
+			self.assertEqual(library_versions(self.runtime), {"libericapi.so": "44, 3, 6, 0"})
+			self.assertEqual(service.probe_installation(self.runtime), {"libericapi.so": "44, 3, 6, 0"})
+		self.assertEqual([called.args[1] for called in call.call_args_list], [60, 300])
+		self.assertEqual(service.INSTALLATION_PROBE_TIMEOUT_SECONDS, 300)
+
 	def test_probes_an_installation_with_the_worker(self):
 		archive = self.directory / "ERiC-44.3.6.0-Linux-x86_64.jar"
 		lib = "ERiC-44.3.6.0/Linux-x86_64/lib"
