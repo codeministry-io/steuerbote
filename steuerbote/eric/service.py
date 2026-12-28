@@ -149,6 +149,11 @@ def run(
 		shutil.rmtree(work_dir, ignore_errors=True)
 
 
+# The first start of a new installation from a network file system (NFS) reads every library of the package once,
+# which takes minutes where a start with the libraries cached takes seconds.
+INSTALLATION_PROBE_TIMEOUT_SECONDS = 300
+
+
 def library_versions(runtime: RuntimeInfo, timeout_seconds: int = 60) -> dict[str, str]:
 	"""The product versions of the libraries of the runtime, read by the worker; a smoke test of a runtime."""
 	data = answer(call_worker({"command": "version", "runtime": runtime.to_dict()}, timeout_seconds))
@@ -156,6 +161,11 @@ def library_versions(runtime: RuntimeInfo, timeout_seconds: int = 60) -> dict[st
 	if not isinstance(libraries, Mapping):
 		raise WorkerError(str(data.get("error") if isinstance(data, Mapping) else data))
 	return dict(libraries)
+
+
+def probe_installation(runtime: RuntimeInfo) -> dict[str, str]:
+	"""library_versions for the probe of a new installation, which waits INSTALLATION_PROBE_TIMEOUT_SECONDS."""
+	return library_versions(runtime, INSTALLATION_PROBE_TIMEOUT_SECONDS)
 
 
 def steuernummer_valid(runtime: RuntimeInfo | None, number: str, timeout_seconds: int = 30) -> bool | None:

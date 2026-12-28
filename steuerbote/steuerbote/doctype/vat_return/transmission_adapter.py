@@ -161,7 +161,7 @@ def install_configured_archive() -> RuntimeInfo:
 		sha256,
 		runtime_root(),
 		installed_by=frappe.session.user,
-		probe=service.library_versions,
+		probe=service.probe_installation,
 	)
 
 
