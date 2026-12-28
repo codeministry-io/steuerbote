@@ -87,6 +87,7 @@ PLATFORM_MESSAGES = (UNSUPPORTED_SITE, NO_GLIBC, OLD_GLIBC, OTHER_PACKAGE)
 """The refusals of a platform, which the installation job translates (translations/de.csv)."""
 
 _CHUNK = 1 << 20
+_LIBRARY_MODE = 0o644
 _VERSION = re.compile(r"\d+\.\d+\.\d+\.\d+")
 _PACKAGE = re.compile(r"ERiC-(?P<version>\d+\.\d+\.\d+\.\d+)(?:-(?P<platform>.*))?")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -580,13 +581,20 @@ def _extract(archive: zipfile.ZipFile, info: zipfile.ZipInfo, destination: Path)
 	destination.parent.mkdir(parents=True, exist_ok=True)
 	digest = hashlib.sha256()
 	try:
-		with archive.open(info) as source, destination.open("xb") as target:
+		with (
+			archive.open(info) as source,
+			os.fdopen(
+				os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _LIBRARY_MODE), "wb"
+			) as target,
+		):
+			# On a network file system (NFS), a change of attributes after writing drops the cached pages of the
+			# file, and the probe would read every library from the server again; the mode is set while it is empty.
+			os.fchmod(target.fileno(), _LIBRARY_MODE)
 			while chunk := source.read(_CHUNK):
 				digest.update(chunk)
 				target.write(chunk)
 	except zipfile.BadZipFile as error:
 		raise RuntimeInstallError(f"Der Eintrag {info.filename} im Archiv ist beschädigt: {error}") from error
-	destination.chmod(0o644)
 	return digest.hexdigest()
 
 
