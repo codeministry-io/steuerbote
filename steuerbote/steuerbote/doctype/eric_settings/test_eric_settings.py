@@ -457,7 +457,7 @@ class TestERiCSettings(IntegrationTestCase):
 			install.call_args.args, (Path(ARCHIVE), CHECKSUM, transmission_adapter.runtime_root())
 		)
 		self.assertEqual(install.call_args.kwargs["installed_by"], "Administrator")
-		self.assertIs(install.call_args.kwargs["probe"], service.library_versions)
+		self.assertIs(install.call_args.kwargs["probe"], service.probe_installation)
 		settings = frappe.get_single(SETTINGS)
 		self.assertEqual(
 			(settings.installed_version, settings.lib_dir, settings.log_dir, settings.simulation),
