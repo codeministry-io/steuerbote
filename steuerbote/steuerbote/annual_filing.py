@@ -285,6 +285,7 @@ class AnnualFiling(Filing):
 		if self.transmits:
 			self.refuse_changes_while_transmitting()
 			self.refuse_if_sent()
+		self._take_insert_only_fields_as_stored()
 		self.set_period()
 		calculation = self.compute()
 		lines: list[dict[str, Any]] = []
@@ -752,6 +753,12 @@ class AnnualFiling(Filing):
 		before = self.get_doc_before_save()
 		if before is not None:
 			self.update({fieldname: before.get(fieldname) for fieldname in INSERT_ONLY_FIELDS})
+
+	def _take_insert_only_fields_as_stored(self) -> None:
+		"""Berechnen runs on the document as the request sent it; whether and what it corrects it reads as stored."""
+		stored = frappe.db.get_value(self.doctype, self.name, list(INSERT_ONLY_FIELDS), as_dict=True)
+		if stored:
+			self.update(stored)
 
 	def _check_correction(self) -> None:
 		"""A Berichtigung corrects a filed document of its key."""

@@ -349,7 +349,8 @@ class CorporateIncomeTaxReturn(ProposedJournalEntries, AnnualFiling, Transmittab
 
 	def _name_the_electronic_balance_sheet(self) -> None:
 		"""A new return names the E-Bilanz of its company and year that Berechnen would take; a return names no E-Bilanz
-		of another company, year or Bilanzart, and no cancelled one."""
+		of another company, year or Bilanzart, no cancelled one and none the user may not read. One the user may not read
+		is refused as one that does not exist, without its company, year and Bilanzart."""
 		if self.is_new() and not self.electronic_balance_sheet:
 			self.electronic_balance_sheet = ebilanz_sources.ebilanz_for_income_tax(
 				self.company, cint(self.year), None
@@ -362,7 +363,11 @@ class CorporateIncomeTaxReturn(ProposedJournalEntries, AnnualFiling, Transmittab
 			["name", "company", "year", "statement_type", "docstatus"],
 			as_dict=True,
 		)
-		if named is None or cint(named.docstatus) == 2:
+		if (
+			named is None
+			or cint(named.docstatus) == 2
+			or not frappe.has_permission(ebilanz_sources.DOCTYPE, "read", doc=named.name)
+		):
 			frappe.throw(
 				_("{0} is no E-Bilanz that is not cancelled.").format(
 					frappe.bold(self.electronic_balance_sheet)
@@ -455,10 +460,18 @@ class CorporateIncomeTaxReturn(ProposedJournalEntries, AnnualFiling, Transmittab
 			turnover_and_wages=self.turnover_and_wages,
 			previous_equity=self.previous_equity,
 			previous_nominal_capital=self.previous_nominal_capital,
-			ebilanz=income_tax_sources.ebilanz(self.electronic_balance_sheet, self.company),
+			ebilanz=self._ebilanz(),
 			prior_ebilanz=income_tax_sources.prior_ebilanz(self.company, cint(self.year)),
 			first_year=income_tax_sources.first_year(self.company, DOCTYPE, cint(self.year)),
 		)
+
+	def _ebilanz(self) -> bridge.EBilanz | None:
+		"""The E-Bilanz the return names, while it is one of its company that the user may read: Rückstellungen
+		vorschlagen computes on the return as the request sent it."""
+		found = income_tax_sources.ebilanz(self.electronic_balance_sheet, self.company)
+		if found is None or not frappe.has_permission(ebilanz_sources.DOCTYPE, "read", doc=found.name):
+			return None
+		return found
 
 
 @contextmanager

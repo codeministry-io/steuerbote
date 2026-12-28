@@ -66,9 +66,13 @@ jobs:
           python-version: '3.14'
 
       - name: Audit the pinned development dependencies
+        # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): ImageMath of Pillow crashes on an integer divide or modulo of
+        # INT32_MIN by -1. Every Pillow up to 13.0.0 is affected and no release fixes it. Pillow comes in only as a
+        # dependency of arelle-release, which the XBRL job alone uses, and nothing here calls ImageMath.
+        # Remove the exception once a Pillow release fixes the advisory.
         run: |
           pip install pip-audit==2.10.1
-          pip-audit -r requirements-dev.txt
+          pip-audit -r requirements-dev.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   codeql:
     name: CodeQL
@@ -84,10 +88,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: python
 
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: '/language:python'

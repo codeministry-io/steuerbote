@@ -189,8 +189,9 @@ def check_automatic_check(context) -> StepResult:
 @frappe.whitelist(methods=["POST"])
 def enable_automatic_check(company: str | None = None) -> None:
 	"""The action of vat_id_automatic_check: switch on the confirmation on a change and the daily renewal of the
-	company."""
+	company, for a System Manager who may read the company."""
 	frappe.only_for(MANAGER, message=True)
 	if not company or not frappe.db.exists(SETTINGS, company):
 		frappe.throw(_("There is no company {0}.").format(company or ""))
+	frappe.has_permission("Company", "read", doc=company, throw=True)
 	frappe.db.set_value(SETTINGS, company, dict.fromkeys(AUTOMATIC_FIELDS, 1))

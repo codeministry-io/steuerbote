@@ -10,7 +10,8 @@ realised differences SKR03 2151 and SKR04 6881 „Aufwendungen aus der Währungs
 Bilanzzuordnung takes a balance on the other side to the Erträge aus der Währungsumrechnung, and the hint
 BILANZ-WAEHRUNG-SALDIERT names an account that books both in a year, since § 277 Abs. 5 Satz 2 HGB shows them apart.
 
-The status changes nothing; the action, which only a System Manager runs, sets the accounts the company has not chosen.
+The status changes nothing; the action, which only a System Manager who may read the company runs, sets the accounts
+the company has not chosen.
 """
 
 import frappe
@@ -64,10 +65,12 @@ def check(context) -> StepResult:
 @frappe.whitelist(methods=["POST"])
 def set_exchange_accounts(company: str | None = None) -> None:
 	"""The action of exchange_accounts: give each exchange account of the company it has not chosen the account of its
-	chart, or, for a company whose chart Steuerbote cannot tell, of the chart whose two accounts the company has."""
+	chart, or, for a company whose chart Steuerbote cannot tell, of the chart whose two accounts the company has; for a
+	System Manager who may read the company."""
 	frappe.only_for(MANAGER, message=True)
 	if not company or not frappe.db.exists("Company", company):
 		frappe.throw(_("There is no company {0}.").format(company or ""))
+	frappe.has_permission("Company", "read", doc=company, throw=True)
 	from steuerbote.steuerbote.setup import company_chart
 
 	chart = company_chart(company).chart
