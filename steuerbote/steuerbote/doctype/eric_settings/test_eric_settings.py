@@ -559,6 +559,49 @@ class TestERiCSettings(IntegrationTestCase):
 		)
 		self.assertIn("erwartet war", message["error"])
 
+	def test_a_failed_installation_is_listed_in_the_error_log(self):
+		"""The installation runs in a background job, so whoever left the form finds the reason in the Error Log."""
+		self.settings()
+		logged = set(frappe.get_all("Error Log", pluck="name"))
+		with (
+			self.configured(**BENCH),
+			patch.object(
+				runtime,
+				"install_from_archive",
+				side_effect=RuntimeInstallError(
+					"Die Einrichtung von ERiC 44.3.6.0 ist fehlgeschlagen: ERiC hat nach 300 Sekunden nicht "
+					"geantwortet, der Prozess wurde beendet."
+				),
+			),
+			patch("frappe.publish_realtime") as publish,
+		):
+			run_installation()
+		(log,) = set(frappe.get_all("Error Log", pluck="name")) - logged
+		title, error = frappe.db.get_value("Error Log", log, ["method", "error"])
+		self.assertEqual(title, "Installation of ERiC failed")
+		self.assertIn("300 Sekunden", error)
+		self.assertEqual(
+			(publish.call_args.args[1]["ok"], publish.call_args.args[1]["error"]),
+			(
+				False,
+				"Die Einrichtung von ERiC 44.3.6.0 ist fehlgeschlagen: ERiC hat nach 300 Sekunden nicht "
+				"geantwortet, der Prozess wurde beendet.",
+			),
+		)
+
+	def test_an_installation_whose_archive_is_no_longer_named_is_listed_in_the_error_log(self):
+		"""Laufzeitumgebung installieren checks the archive before it starts the job; when common_site_config.json no
+		longer names it once the job runs, the Error Log says so as well as the notice."""
+		self.settings()
+		logged = set(frappe.get_all("Error Log", pluck="name"))
+		with self.configured(), patch("frappe.publish_realtime") as publish:
+			run_installation()
+		(log,) = set(frappe.get_all("Error Log", pluck="name")) - logged
+		title, error = frappe.db.get_value("Error Log", log, ["method", "error"])
+		self.assertEqual(title, "Installation of ERiC failed")
+		self.assertIn("common_site_config.json", error)
+		self.assertIn("common_site_config.json", publish.call_args.args[1]["error"])
+
 	def test_an_installation_on_another_platform_says_where_eric_runs(self):
 		"""ERiC for Linux runs on Intel 64 and AMD64 only (ERiC-Entwicklerhandbuch 44.3.6.0, Tabelle 2-1): the job refuses
 		the site before it reads the archive, and whoever started it reads why in their own language."""
