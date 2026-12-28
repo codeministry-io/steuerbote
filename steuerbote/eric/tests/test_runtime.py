@@ -119,6 +119,42 @@ class ArchiveTestCase(TestCase):
 
 
 class InstallTest(ArchiveTestCase):
+	def test_the_libraries_have_mode_0644_whatever_the_umask(self):
+		for umask in (0o077, 0o022):
+			with self.subTest(umask=umask):
+				shutil.rmtree(self.root, ignore_errors=True)
+				previous = os.umask(umask)
+				try:
+					self.install(LIBRARIES)
+				finally:
+					os.umask(previous)
+				lib = self.root / "44.3.6.0" / "lib"
+				self.assertEqual(
+					{path.stat().st_mode & 0o777 for path in lib.rglob("*") if path.is_file()}, {0o644}
+				)
+
+	def test_no_attribute_of_a_library_changes_after_it_is_written(self):
+		"""On a network file system (NFS), a change of attributes after writing drops the cached pages of the file, so
+		that the probe would read every library from the server again: measured on an NFS 4.1 volume, a whole package
+		then took 99 seconds to load instead of 2. Mode and times are set before the content is written, or not at all."""
+		changed: list[str] = []
+
+		def refuse_after_writing(original):
+			def changing(path, *args, **kwargs):
+				if os.path.isfile(path) and os.path.getsize(path):
+					changed.append(Path(path).name)
+				return original(path, *args, **kwargs)
+
+			return changing
+
+		with (
+			mock.patch.object(os, "chmod", side_effect=refuse_after_writing(os.chmod)),
+			mock.patch.object(os, "utime", side_effect=refuse_after_writing(os.utime)),
+		):
+			self.install()
+		self.assertEqual(changed, [])
+		self.assertEqual(verify(installations(self.root)[0]), ())
+
 	def test_extracts_only_the_linux_libraries(self):
 		info = self.install()
 		version_dir = self.root / "44.3.6.0"
