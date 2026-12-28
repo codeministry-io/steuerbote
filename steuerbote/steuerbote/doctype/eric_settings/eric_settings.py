@@ -348,7 +348,8 @@ def run_installation() -> None:
 	the runtime.
 
 	The user who started the installation gets a realtime notice either way, a refusal of the platform in their
-	language.
+	language. Every other failure is also listed in the Error Log, for whoever has left the form meanwhile; a refusal
+	of the platform is not, as Laufzeitumgebung prüfen names the platform at any time.
 	"""
 	runtime = None
 	error = None
@@ -357,8 +358,10 @@ def run_installation() -> None:
 	except UnsupportedPlatform as refused:
 		error = _(refused.template).format(*refused.values)
 	except RuntimeInstallError as refused:
+		frappe.log_error(title=_("Installation of ERiC failed"))
 		error = str(refused)
 	except frappe.ValidationError as refused:
+		frappe.log_error(title=_("Installation of ERiC failed"))
 		error = strip_html(str(refused))
 	except Exception as failure:
 		frappe.log_error(title=_("Installation of ERiC failed"))
