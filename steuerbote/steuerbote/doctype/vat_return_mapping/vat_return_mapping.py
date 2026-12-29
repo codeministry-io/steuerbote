@@ -25,9 +25,10 @@ A (mapping_sync.check_annual_rows), and to_split gives the annual return the lin
 The classifications under § 13b UStG (reverse_charge) are no rows of the mapping of a chart: they name suppliers,
 vouchers and tax templates of the company, which a person classified as a service of § 13b Absatz 1 UStG (Kz 46) or as
 another supply of § 13b UStG (Kz 84). steuerbote.suppliers reads them; Vorgaben laden, Vorgaben aktualisieren and the
-file leave them as they are. A purchase tax template with a tax case (steuerbote.taxcases) is classified by its case
-and takes no row. Steuervorlagen prüfen leaves out an account only templates name whose case feeds no Kennzahl, such
-as a supply declared in the One-Stop-Shop.
+file leave them as they are. A row is a person's statement and comes before the residence of the supplier and the
+tax case of a purchase tax template (steuerbote.taxcases), also for a template with a case; Vorgaben übernehmen of
+Steuerbote einrichten leaves such a template alone. Steuervorlagen prüfen leaves out an account only templates of a
+supply declared in the One-Stop-Shop name.
 """
 
 import re
@@ -67,7 +68,7 @@ from steuerbote.mapping_sync import (
 )
 from steuerbote.mappings import diff, taking_over, transfer
 from steuerbote.steuerbote import guards
-from steuerbote.tax_templates import classified_templates, purchase_template_cases, template_accounts
+from steuerbote.tax_templates import classified_templates, template_accounts
 from steuerbote.taxcases.check import without_kennzahl
 from steuerbote.ustjahr.split import Split, SplitError
 from steuerbote.ustjahr.years import LATEST_YEAR as ANNUAL_YEAR
@@ -105,8 +106,7 @@ FILE_MESSAGES = (
 	INVALID_FILE_MAPPING,
 )
 # The documents of a classification under § 13b UStG that belong to one company.
-TEMPLATE_DOCUMENT = "Purchase Taxes and Charges Template"
-COMPANY_DOCUMENTS = ("Purchase Invoice", "Journal Entry", TEMPLATE_DOCUMENT)
+COMPANY_DOCUMENTS = ("Purchase Invoice", "Journal Entry", "Purchase Taxes and Charges Template")
 FIELD_LABELS = {
 	"place": "Place in the Mapping",
 	"kennzahl": "Kennzahl",
@@ -205,9 +205,6 @@ class VATReturnMapping(Document):
 					)
 				)
 			seen.add(key)
-			if row.reference_doctype == TEMPLATE_DOCUMENT and purchase_template_cases([row.reference_name]):
-				message = _("{0} {1} has a tax case, which classifies it under § 13b UStG; remove its row.")
-				frappe.throw(message.format(_(row.reference_doctype), frappe.bold(row.reference_name)))
 			if (
 				row.reference_doctype in COMPANY_DOCUMENTS
 				and frappe.db.get_value(row.reference_doctype, row.reference_name, "company") != self.company

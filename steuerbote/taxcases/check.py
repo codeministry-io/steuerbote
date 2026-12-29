@@ -26,6 +26,7 @@ from steuerbote.taxcases.catalogue import (
 	STATUTORY_RATES,
 	Case,
 	Direction,
+	Notice,
 	Rates,
 	case_for,
 )
@@ -41,6 +42,7 @@ WRONG_RATE = "Tax template {0} is classified as „{1}“, which takes {2}, but 
 DEDUCTS = "Tax template {0} is classified as „{1}“, but it deducts {2} on account {3}: only a case in which the company owes the tax itself deducts it again."
 ADDS_AND_DEDUCTS_DIFFER = "Tax template {0} is classified as „{1}“, in which the company owes the tax itself and deducts it again, but it adds {2} and deducts {3}."
 ACCOUNT_OUTSIDE_CASE = "Account {0} of tax template {1} feeds Kz {2} in the VAT Return Mapping, but the tax case „{3}“ belongs to Kz {4}."
+EXEMPT_WITHOUT_REASON = "Tax template {0} is classified as „{1}“, but names no reason of the exemption, which its invoices must state (§ 14 Abs. 4 Satz 1 Nr. 8 UStG)."
 MESSAGES = (
 	NO_CASE,
 	UNKNOWN_CASE,
@@ -50,6 +52,7 @@ MESSAGES = (
 	DEDUCTS,
 	ADDS_AND_DEDUCTS_DIFFER,
 	ACCOUNT_OUTSIDE_CASE,
+	EXEMPT_WITHOUT_REASON,
 )
 ZERO = Decimal(0)
 
@@ -59,6 +62,7 @@ class Problem(StrEnum):
 	UNKNOWN_CASE = "unknown case"
 	RATE = "rate"
 	ACCOUNT = "account"
+	REASON = "reason"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,13 +82,15 @@ class Row:
 
 @dataclass(frozen=True, slots=True)
 class Template:
-	"""A template of the company: its name, its title, its kind, the case it stores (None without one) and its rows."""
+	"""A template of the company: its name, its title, its kind, the case it stores (None without one), its rows and
+	the reason of an exemption it names ("" for none, None where the site has no field for it)."""
 
 	name: str
 	title: str
 	direction: Direction
 	case: str | None
 	rows: tuple[Row, ...] = ()
+	exemption_reason: str | None = None
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "direction", Direction(self.direction))
@@ -115,18 +121,29 @@ def check(templates: Iterable[Template], mapping: Mapping | None = None) -> list
 			continue
 		rates = list(_rates(template, case))
 		found.extend(rates)
+		if case.notice is Notice.EXEMPT and template.exemption_reason == "":
+			found.append(
+				Finding(
+					template.name, Problem.REASON, EXEMPT_WITHOUT_REASON, (template.name, case.case.value)
+				)
+			)
 		if mapping is not None and not rates and template.direction is not Direction.ITEM:
 			found.extend(_accounts(template, case, mapping))
 	return found
 
 
 def without_kennzahl(templates: Iterable[Template]) -> frozenset[str]:
-	"""The templates whose case feeds no Kennzahl of the Voranmeldung, such as a supply declared in the One-Stop-Shop:
-	an account only they name needs no place in the Kontenzuordnung."""
+	"""The templates that carry the rates of another member state, a supply declared in the One-Stop-Shop: an account
+	only they name needs no place in the Kontenzuordnung. Every other case without Kennzahl charges no tax, so a rate
+	on its template is tax the Voranmeldung must see, and an Item Tax Template names the accounts of every case; their
+	accounts stay in the check."""
 	return frozenset(
 		template.name
 		for template in templates
-		if (case := case_for(template.direction, template.case)) is not None and not case.kennzahlen
+		if template.direction is not Direction.ITEM
+		and (case := case_for(template.direction, template.case)) is not None
+		and case.rates is Rates.FOREIGN
+		and not list(_rates(template, case))
 	)
 
 

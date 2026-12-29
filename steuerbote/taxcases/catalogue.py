@@ -26,6 +26,11 @@ ERPNext carry both accounts and leave the rate to the Item Tax Template of each 
 The § 19 UStG status of the company is no case of a template but of the company and its period; SMALL_BUSINESS is the
 template a small business invoices with, FROM_SMALL_BUSINESS the purchase from one.
 
+Category O (not subject to VAT) forbids the seller's VAT ID on the e-invoice (EN 16931-1, BR-O-02); leaving it out is
+the duty of whoever writes the e-invoice, not of the catalogue. The catalogue has no case yet for the margin scheme
+(§ 25a UStG), the triangular trade (§ 25b UStG, Kz 42), new vehicles (Kz 44 and 49) and tax-free intra-Community
+acquisitions (Kz 91); docs/roadmap.md lists them.
+
 This module is pure Python and never imports Frappe.
 """
 
@@ -323,6 +328,7 @@ CASES: tuple[Case, ...] = (
 		Rates.SELF_ASSESSED,
 		"§ 13b Absatz 2 Nummer 1 und Absatz 5, § 15 Absatz 1 Satz 1 Nummer 4 UStG; lines 32 and 41",
 	),
+	# The category of a purchase is the one the supplier's invoice carries: the supplier of an import exports (G).
 	Case(
 		_P,
 		TaxCase.IMPORT,
@@ -363,6 +369,8 @@ CASES: tuple[Case, ...] = (
 		Rates.NONE,
 		"§ 1 Absatz 1 UStG, EN 16931-1 BR-O",
 	),
+	# An item case names the Kennzahl of its rate for the reader; the check compares only the rates of an Item Tax
+	# Template, whose accounts belong to every case.
 	Case(
 		_I,
 		TaxCase.STANDARD_RATE,

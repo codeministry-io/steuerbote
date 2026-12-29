@@ -9,17 +9,19 @@ template sets them (set_derived_fields, doc_events validate), and every migrate 
 the installed version (refresh_derived_fields, after_migrate). Other apps read these fields by name and never import
 Steuerbote; where Steuerbote is not installed the fields are absent.
 
-is_small_business tells whether a company is a small business under § 19 UStG on a day. Until ERP-Germany keeps the
-tax regime of a company by period, it reads the year of that day in the Einstellungen Jahresmeldungen; it is the one
-function every app reads the status through, and the one place that changes when the regime moves.
+is_small_business tells whether a company is a small business under § 19 UStG on a day. The owner of the status is
+the tax regime of the company by period in ERP-Germany; this function asks it where ERP-Germany is installed and
+reads the year table of the Einstellungen Jahresmeldungen only on a site without it.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import getdate
+from frappe.utils.fixtures import sync_fixtures
 
 from steuerbote.setup.steps import Action, Note, Outcome, StepResult
 from steuerbote.steuerbote import setup
+from steuerbote.suppliers import TAX_TEMPLATE, classifications
 from steuerbote.tax_templates import CASE_FIELD, DIRECTIONS, classified_templates
 from steuerbote.taxcases import briefbote, check, presets
 from steuerbote.taxcases.catalogue import Case, Direction, TaxCase, case_for
@@ -40,7 +42,8 @@ ALL_CLASSIFIED = (
 PRESETS_FIT = "The presets for {0} know {1} templates without tax case by their title and accounts; the action gives them their case."
 APPLY_PRESETS = "Apply the Presets"
 NO_PRESETS = "No template without tax case of {0} matches a preset."
-MESSAGES = (NO_TEMPLATES, ALL_CLASSIFIED, PRESETS_FIT, APPLY_PRESETS, NO_PRESETS)
+NO_DAY = "The small-business status of {0} needs the day it is asked for."
+MESSAGES = (NO_TEMPLATES, ALL_CLASSIFIED, PRESETS_FIT, APPLY_PRESETS, NO_PRESETS, NO_DAY)
 
 
 def derived(direction: Direction, case: Case | None) -> dict[str, str]:
@@ -68,9 +71,19 @@ def refresh_derived_fields() -> None:
 				frappe.db.set_value(doctype, row.name, values, update_modified=False)
 
 
+ERP_GERMANY = "erp_germany"
+ERP_GERMANY_SMALL_BUSINESS = "erp_germany.identity.is_small_business"
+
+
 def is_small_business(company: str, day) -> bool:
-	"""Whether the company is a small business under § 19 UStG on the day: Kleinunternehmer in the row of the year of
-	the day of its Einstellungen Jahresmeldungen."""
+	"""Whether the company is a small business under § 19 UStG on the day. Where ERP-Germany is installed, its tax
+	regime of the company by period answers (erp_germany.identity.is_small_business, looked up at call time). The year
+	table of the Einstellungen Jahresmeldungen, Kleinunternehmer in the row of the year of the day, is the fallback of a
+	site without ERP-Germany. A missing day is refused, never taken as today."""
+	if not day:
+		frappe.throw(_(NO_DAY).format(company))
+	if ERP_GERMANY in frappe.get_installed_apps():
+		return bool(frappe.get_attr(ERP_GERMANY_SMALL_BUSINESS)(company, getdate(day)))
 	return bool(
 		frappe.db.get_value(
 			"Annual Filing Year",
@@ -95,13 +108,18 @@ def check_setup(context: setup.SetupContext) -> StepResult:
 		Note(finding.text, tuple(_value(value) for value in finding.values), open=True)
 		for finding in findings
 	]
-	proposed = presets.proposals(context.chart.chart, templates)
+	proposed = presets.proposals(context.chart.chart, templates, stated_templates(company))
 	if not proposed:
 		return StepResult(Outcome.UNDECIDED, tuple(notes))
 	notes.insert(0, Note(PRESETS_FIT, (context.chart.chart, len(proposed))))
 	return StepResult(
 		Outcome.UNDECIDED, tuple(notes), action=Action(APPLY_PRESETS, f"{__name__}.apply_presets")
 	)
+
+
+def stated_templates(company: str) -> frozenset[str]:
+	"""The purchase templates a row of the table „Einordnung nach § 13b UStG“ of the company's mapping classifies."""
+	return frozenset(name for doctype, name in classifications(company) if doctype == TAX_TEMPLATE)
 
 
 def _value(value: str) -> str:
@@ -118,7 +136,7 @@ def apply_presets(company: str | None = None) -> list[str]:
 	frappe.has_permission("Company", "read", doc=company, throw=True)
 	templates = classified_templates(company)
 	directions = {template.name: template.direction for template in templates}
-	proposed = presets.proposals(setup.company_chart(company).chart, templates)
+	proposed = presets.proposals(setup.company_chart(company).chart, templates, stated_templates(company))
 	if not proposed:
 		frappe.throw(_(NO_PRESETS).format(company))
 	for name, case in proposed.items():
@@ -134,19 +152,29 @@ BRIEFBOTE_TABLES = (
 	("Business Document Purchase Tax Case", "purchase_taxes_and_charges", Direction.PURCHASE),
 )
 EXEMPTION_REASON = "tax_exemption_reason"
+PURCHASE_REASON = "steuerbote_tax_exemption_reason"
+
+
+def take_over_after_install() -> None:
+	"""after_install: Frappe marks the patches of an app done when it installs it, so the take-over runs here too, on
+	Steuerbote's Custom Fields, which the install adds only after this hook."""
+	sync_fixtures("steuerbote")
+	take_over_from_briefbote()
 
 
 def take_over_from_briefbote() -> list[str]:
-	"""Give every template without case the case Briefbote's Einstellungen Geschäftspost gave it, and a sales template
-	without exemption reason Briefbote's reason, where erpnext_germany gives the template that field. Returns the
+	"""Give every template without case the case Briefbote's Einstellungen Geschäftspost gave it (steuerbote.taxcases.
+	briefbote), a sales template without exemption reason Briefbote's reason where erpnext_germany gives the template
+	that field, and a purchase template Briefbote's reason in steuerbote_tax_exemption_reason. Returns the
 	templates it classified; nothing where Briefbote's tables are gone. The tables are read as tables, since a migrate
 	removes their DocTypes once Briefbote no longer ships them and keeps their rows."""
 	classified: list[str] = []
 	for table, field, direction in BRIEFBOTE_TABLES:
-		if not frappe.db.table_exists(table):
+		if not frappe.db.table_exists(table, cached=False):
 			continue
 		doctype = DOCTYPES[direction]
-		reasons = direction is Direction.SALES and frappe.db.has_column(doctype, EXEMPTION_REASON)
+		reason_field = EXEMPTION_REASON if direction is Direction.SALES else PURCHASE_REASON
+		reasons = frappe.db.has_column(doctype, reason_field)
 		rows = frappe.qb.Table(f"tab{table}")
 		for row in (
 			frappe.qb.from_(rows).select(rows[field], rows.tax_case, rows.exemption_reason).run(as_dict=True)
@@ -155,16 +183,16 @@ def take_over_from_briefbote() -> list[str]:
 			if not name or not frappe.db.exists(doctype, name):
 				continue
 			current = frappe.db.get_value(
-				doctype, name, [CASE_FIELD, *([EXEMPTION_REASON] if reasons else [])], as_dict=True
+				doctype, name, ["title", CASE_FIELD, *([reason_field] if reasons else [])], as_dict=True
 			)
 			values = {}
-			case = briefbote.taken_over(direction, row.tax_case, current.get(CASE_FIELD))
+			case = briefbote.taken_over(direction, row.tax_case, current.get(CASE_FIELD), current.title or "")
 			if case is not None:
 				values[CASE_FIELD] = case.value
 				values.update(derived(direction, case_for(direction, case)))
 				classified.append(name)
-			if reasons and row.exemption_reason and not current.get(EXEMPTION_REASON):
-				values[EXEMPTION_REASON] = row.exemption_reason
+			if reasons and row.exemption_reason and not current.get(reason_field):
+				values[reason_field] = row.exemption_reason
 			if values:
 				frappe.db.set_value(doctype, name, values, update_modified=False)
 	return classified

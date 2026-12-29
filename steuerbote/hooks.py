@@ -157,6 +157,7 @@ scheduler_events = {
 
 # Uninstalling deletes the custom fields of the module with it (frappe.installer.remove_app deletes every record that
 # links to the Module Def), but not the Scheduled Job Types, which bench migrate removes only on the next run.
+after_install = ["steuerbote.steuerbote.tax_cases.take_over_after_install"]
 before_uninstall = ["steuerbote.uninstall.remove_scheduled_jobs"]
 
 # bench migrate runs after every update of the app; the ERiC Settings then show the version it brings, and each

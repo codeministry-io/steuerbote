@@ -44,7 +44,7 @@ from steuerbote.ustva.calculation import AccountBalance, DerivedBase, KennzahlVa
 from steuerbote.ustva.kennzahlen import Kennzahl
 from steuerbote.ustva.mapping import DERIVED_TURNOVER_KENNZAHLEN, AccountRule, Mapping, is_account_number
 from steuerbote.ustva.period import Period, day_label
-from steuerbote.ustva.residence import Finding, Problem, Residence, Source
+from steuerbote.ustva.residence import Classification, Finding, Problem, Residence, Source
 from steuerbote.ustva.rounding import CENT, EURO, HUNDRED, ZERO, tax_from_base, to_cents
 from steuerbote.vatid.exemption import consequence
 from steuerbote.vatid.result import Outcome, valid_through
@@ -77,6 +77,7 @@ class Code(StrEnum):
 	BEFORE_START = "VOR-START"
 	RESIDENCE_OPEN = "SITZ-OFFEN"
 	RESIDENCE_CONFLICT = "SITZ-WIDERSPRUCH"
+	RESIDENCE_CASE_CONFLICT = "SITZ-STEUERFALL-WIDERSPRUCH"
 	EU_SERVICE_OUTSIDE = "KZ46-OHNE-EU-SITZ"
 	ACQUISITION_OUTSIDE_EU = "ERWERB-AUS-DRITTLAND"
 	OVERRIDE_STALE = "KORREKTUR-UEBERHOLT"
@@ -117,6 +118,7 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.BASE_FROM_TAX: Severity.HINT,
 		Code.RESIDENCE_OPEN: Severity.HINT,
 		Code.RESIDENCE_CONFLICT: Severity.HINT,
+		Code.RESIDENCE_CASE_CONFLICT: Severity.WARNING,
 		Code.EU_SERVICE_OUTSIDE: Severity.WARNING,
 		Code.ACQUISITION_OUTSIDE_EU: Severity.WARNING,
 		Code.OVERRIDE_STALE: Severity.ERROR,
@@ -582,6 +584,7 @@ RESIDENCE_CODES: MappingProxyType[Problem, Code] = MappingProxyType(
 		Problem.ADDRESS_ELSEWHERE: Code.RESIDENCE_CONFLICT,
 		Problem.VAT_ID_PREFIX: Code.RESIDENCE_CONFLICT,
 		Problem.TEMPLATE_OTHER_FROM_MEMBER_STATE: Code.RESIDENCE_CONFLICT,
+		Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE: Code.RESIDENCE_CASE_CONFLICT,
 		Problem.STATED_EU_SERVICE_OUTSIDE: Code.EU_SERVICE_OUTSIDE,
 		Problem.EU_SERVICE_ACCOUNT_OUTSIDE: Code.EU_SERVICE_OUTSIDE,
 		Problem.ACQUISITION_OUTSIDE_EU: Code.ACQUISITION_OUTSIDE_EU,
@@ -664,6 +667,18 @@ def _residence_text(finding: Finding) -> str:
 				f"Kz {kz}: Die Steuervorlage {facts[0]} ist als andere Leistung nach § 13b Abs. 2 UStG eingeordnet, der "
 				f"Lieferant {supplier} ist aber im übrigen Gemeinschaftsgebiet ansässig. Ist es eine sonstige Leistung "
 				f"nach § 3a Abs. 2 UStG, gehört sie in Kz {other}: {CLASSIFY}"
+			)
+		case Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE:
+			line = (
+				"eine sonstige Leistung aus dem übrigen Gemeinschaftsgebiet"
+				if facts[1] == Classification.EU_SERVICE
+				else "eine andere Leistung nach § 13b Abs. 2 UStG"
+			)
+			return (
+				f"Kz {kz}: Die Steuervorlage {facts[0]} ist nach ihrem Steuerfall {line}, der Lieferant {supplier} ist "
+				f"aber {RESIDENCES[facts[2]]} ansässig. Steuerbote folgt dem Sitz und meldet die Bemessungsgrundlage in "
+				f"Kz {kz}. Gehört der Beleg doch in Kz {other}, ordnen Sie ihn in der Kontenzuordnung unter „Einordnung "
+				"nach § 13b UStG“ ein, sonst passen Sie den Steuerfall der Vorlage an"
 			)
 		case Problem.STATED_EU_SERVICE_OUTSIDE:
 			return (

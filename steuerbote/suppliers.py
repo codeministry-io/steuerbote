@@ -14,10 +14,9 @@ person stated in the VAT Return Mapping. The core decides; this module only read
   row of a Purchase Invoice or Journal Entry classifies that voucher, a row of a Supplier the supplier and a row of a
   Purchase Taxes and Charges Template every Purchase Invoice with that template.
 - **The tax case** of the Purchase Taxes and Charges Template of a Purchase Invoice (steuerbote_tax_case, see
-  steuerbote.taxcases) classifies every Purchase Invoice with that template: a reverse charge of a service from another
-  member state as EU Service, every other reverse charge as Other Reverse Charge (section_d_line). A template with a
-  case takes no row in the table (VAT Return Mapping.validate_reverse_charge); the row of a template without case
-  still classifies it.
+  steuerbote.taxcases): a reverse charge of a service from another member state as EU Service, every other reverse
+  charge as Other Reverse Charge (section_d_line). The core takes it last, after the rows of the table and the
+  residence of the supplier, and never over the residence (residence.place).
 """
 
 from collections.abc import Iterable
@@ -62,21 +61,10 @@ def load_vouchers(company: str, lines: Iterable[LedgerLine], mapping: Mapping) -
 			),
 			classification=stated.get((voucher_type, name)),
 			tax_template=template,
-			template_classification=_template_classification(template, cases, stated),
+			template_classification=stated.get((TAX_TEMPLATE, template)) if template else None,
+			template_case=section_d_line(cases.get(template)) if template else None,
 		)
 	return found
-
-
-def _template_classification(
-	template: str | None, cases: dict, stated: dict[tuple[str, str], Classification]
-) -> Classification | None:
-	"""The classification of a template: the one its tax case gives, else the row of the mapping for a template
-	without case."""
-	if not template:
-		return None
-	if template in cases:
-		return section_d_line(cases[template])
-	return stated.get((TAX_TEMPLATE, template))
 
 
 def classifications(company: str) -> dict[tuple[str, str], Classification]:

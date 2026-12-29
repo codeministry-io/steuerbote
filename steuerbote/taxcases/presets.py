@@ -17,7 +17,7 @@ Nummer 1 UStG).
 This module is pure Python and never imports Frappe.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -101,13 +101,16 @@ PRESETS = MappingProxyType(
 )
 
 
-def proposals(chart: str | None, templates: Iterable[Template]) -> dict[str, TaxCase]:
+def proposals(
+	chart: str | None, templates: Iterable[Template], stated: Collection[str] = ()
+) -> dict[str, TaxCase]:
 	"""The case the presets of the chart propose for each template without case, by the name of the template; nothing
-	for a chart without presets."""
+	for a chart without presets. A template of ``stated``, which a row of the table „Einordnung nach § 13b UStG“ of the
+	Kontenzuordnung classifies, is a person's statement the presets leave alone."""
 	presets = {(preset.direction, preset.title): preset for preset in PRESETS.get(chart or "", ())}
 	found: dict[str, TaxCase] = {}
 	for template in templates:
-		if template.case:
+		if template.case or template.name in stated:
 			continue
 		preset = presets.get((template.direction, template.title))
 		if preset is None:

@@ -93,6 +93,11 @@ DIRECTIONS = {
 	"Item Tax Template": Direction.ITEM,
 }
 CASE_FIELD = "steuerbote_tax_case"
+# The reason of an exemption: Steuerbote's own field on the purchase template, erpnext_germany's on the sales template.
+REASON_FIELDS = {
+	"Sales Taxes and Charges Template": "tax_exemption_reason",
+	"Purchase Taxes and Charges Template": "steuerbote_tax_exemption_reason",
+}
 
 
 def classified_templates(company: str) -> list[Template]:
@@ -100,14 +105,19 @@ def classified_templates(company: str) -> list[Template]:
 
 	The rate of a row of a sales or purchase template is its own or, where it has none, the rate of its account
 	(Account.tax_rate), from which ERPNext computes the tax of such a row; an Item Tax Template gives every account its
-	rate. Each kind of template comes in the order of TEMPLATES, its templates by name and their rows in their order.
+	rate. The reason of an exemption comes from REASON_FIELDS, None where the site has no such field, as a sales
+	template without erpnext_germany. Each kind of template comes in the order of TEMPLATES, its templates by name and
+	their rows in their order.
 	"""
 	found: list[Template] = []
 	for doctype, table, field in TEMPLATES:
+		reason_field = REASON_FIELDS.get(doctype)
+		if reason_field and not frappe.db.has_column(doctype, reason_field):
+			reason_field = None
 		templates = frappe.get_all(
 			doctype,
 			filters={"company": company, "disabled": 0},
-			fields=["name", "title", CASE_FIELD],
+			fields=["name", "title", CASE_FIELD, *([reason_field] if reason_field else [])],
 			order_by="name asc",
 		)
 		if not templates:
@@ -152,6 +162,7 @@ def classified_templates(company: str) -> list[Template]:
 				direction,
 				template.get(CASE_FIELD) or None,
 				tuple(by_template.get(template.name, ())),
+				(template.get(reason_field) or "").strip() if reason_field else None,
 			)
 			for template in templates
 		)
