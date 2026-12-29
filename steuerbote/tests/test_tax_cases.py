@@ -19,9 +19,6 @@ from steuerbote.taxcases.check import Row, Template
 from steuerbote.tests.helpers import insert_record, make_account, make_company, make_mapping
 from steuerbote.ustva import Classification
 
-# The companies, their accounts and templates are made by the tests themselves.
-IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
-
 COMPANY = "Steuerbote Test Steuerfälle GmbH"
 ABBR = "STSF"
 OTHER_COMPANY = "Steuerbote Test Andere Steuerfälle GmbH"
