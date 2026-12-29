@@ -56,6 +56,17 @@ USA = "Harbor Analytics Inc."
 SECTION_D = ("46", "47", "84", "85", "67", "83")
 
 
+def without_the_function(get_attr):
+	"""frappe.get_attr of an ERP-Germany that lacks is_small_business; every other path resolves as before."""
+
+	def lookup(path, *args, **kwargs):
+		if path == tax_cases.ERP_GERMANY_SMALL_BUSINESS:
+			raise AttributeError(path)
+		return get_attr(path, *args, **kwargs)
+
+	return lookup
+
+
 class IntegrationTestTaxCases(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -394,7 +405,7 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 		)
 		with (
 			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
-			patch.object(frappe, "get_attr", side_effect=AttributeError("is_small_business")),
+			patch.object(frappe, "get_attr", side_effect=without_the_function(frappe.get_attr)),
 		):
 			self.assertIs(tax_cases.is_small_business(COMPANY, date(2029, 3, 1)), True)
 
