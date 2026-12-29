@@ -6,7 +6,8 @@ a tax account of a Verprobung, nor watches enters no Kennzahl and holds nothing 
 books there drops out of the return unseen. The defaults leave some accounts without Kennzahl on purpose, such as the
 Umsatzsteuer of the OSS procedure, which the company declares in the Steuererklärung of the besonderes
 Besteuerungsverfahren instead (§ 18j Absatz 4 UStG); defaults.deliberately_without_kennzahl lists them, and they are
-not reported. An account without number has no place at all, since the mapping works with account numbers.
+not reported. Neither is an account that only templates name whose tax case feeds no Kennzahl, such as a template of
+the case „Supply to Consumers in Another Member State (OSS)“ of a chart of the company's own. An account without number has no place at all, since the mapping works with account numbers.
 
 Berechnen names each account without place with its templates and its balance in the period. An account without a
 balance in the period is a hint. A balance on it is an error that holds the return: the tax it carries is missing from
@@ -54,19 +55,25 @@ def without_place(
 	accounts: Iterable[TemplateAccount],
 	mapping: Mapping,
 	deliberately_without_kennzahl: Collection[str] = frozenset(),
+	templates_without_kennzahl: Collection[str] = frozenset(),
 ) -> tuple[TemplateAccount, ...]:
 	"""The accounts that have no place in the mapping, in the order given.
 
 	An account the defaults leave without Kennzahl on purpose, one of ``deliberately_without_kennzahl``, is left
-	out; an account without number never has a place.
+	out, and so is an account that only templates name whose tax case feeds no Kennzahl of the Voranmeldung, those of
+	``templates_without_kennzahl`` (steuerbote.taxcases.check.without_kennzahl); an account without number never has a
+	place.
 	"""
 	return tuple(
 		account
 		for account in accounts
-		if account.account_number is None
-		or not (
-			mapping.has_place(account.account_number)
-			or account.account_number in deliberately_without_kennzahl
+		if not set(account.templates) <= set(templates_without_kennzahl)
+		and (
+			account.account_number is None
+			or not (
+				mapping.has_place(account.account_number)
+				or account.account_number in deliberately_without_kennzahl
+			)
 		)
 	)
 

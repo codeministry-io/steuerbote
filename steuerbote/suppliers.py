@@ -13,6 +13,11 @@ person stated in the VAT Return Mapping. The core decides; this module only read
 - **Classifications** are the rows of the table „Einordnung nach § 13b UStG“ of the company's VAT Return Mapping: a
   row of a Purchase Invoice or Journal Entry classifies that voucher, a row of a Supplier the supplier and a row of a
   Purchase Taxes and Charges Template every Purchase Invoice with that template.
+- **The tax case** of the Purchase Taxes and Charges Template of a Purchase Invoice (steuerbote_tax_case, see
+  steuerbote.taxcases) classifies every Purchase Invoice with that template: a reverse charge of a service from another
+  member state as EU Service, every other reverse charge as Other Reverse Charge (section_d_line). A template with a
+  case takes no row in the table (VAT Return Mapping.validate_reverse_charge); the row of a template without case
+  still classifies it.
 """
 
 from collections.abc import Iterable
@@ -20,6 +25,8 @@ from datetime import date
 
 import frappe
 
+from steuerbote.tax_templates import purchase_template_cases
+from steuerbote.taxcases.catalogue import section_d_line
 from steuerbote.ustva import Classification, LedgerLine, Mapping, Supplier, Voucher, purchase_vouchers
 from steuerbote.vatid.partners import party_label
 
@@ -38,6 +45,7 @@ def load_vouchers(company: str, lines: Iterable[LedgerLine], mapping: Mapping) -
 	entries = _entries(company, keys)
 	suppliers = _suppliers({party for _, _, parties in entries.values() for party in parties})
 	templates = _templates([key.partition(":")[2] for key in keys if key.startswith(f"{PURCHASE_INVOICE}:")])
+	cases = purchase_template_cases(sorted(set(templates.values())))
 	found: dict[str, Voucher] = {}
 	for key in keys:
 		if key not in entries:
@@ -54,9 +62,21 @@ def load_vouchers(company: str, lines: Iterable[LedgerLine], mapping: Mapping) -
 			),
 			classification=stated.get((voucher_type, name)),
 			tax_template=template,
-			template_classification=stated.get((TAX_TEMPLATE, template)) if template else None,
+			template_classification=_template_classification(template, cases, stated),
 		)
 	return found
+
+
+def _template_classification(
+	template: str | None, cases: dict, stated: dict[tuple[str, str], Classification]
+) -> Classification | None:
+	"""The classification of a template: the one its tax case gives, else the row of the mapping for a template
+	without case."""
+	if not template:
+		return None
+	if template in cases:
+		return section_d_line(cases[template])
+	return stated.get((TAX_TEMPLATE, template))
 
 
 def classifications(company: str) -> dict[tuple[str, str], Classification]:

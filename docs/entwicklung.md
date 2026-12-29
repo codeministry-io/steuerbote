@@ -54,6 +54,7 @@ steuerbote/                    Repository
 │   ├── deadlines/             Fristen von Voranmeldung, ZM, Sondervorauszahlung und Jahresmeldungen mit Status, reines Python ohne Frappe-Import; Bericht „Offene Fristen“, tägliche Erinnerung und Fristerinnerung im Frappe-Modul, siehe Fristen
 │   ├── mappings/              Vergleich einer Kontenzuordnung mit ihren Vorgaben oder einer Datei in drei Seiten und die Datei einer Kontenzuordnung mit Prüfsumme, reines Python ohne Frappe-Import
 │   ├── setup/                 Steuerbote einrichten: Schritte und ihre Reihenfolge, Erkennung von SKR03 und SKR04, Vorschlag des Voranmeldungszeitraums, Start im laufenden Betrieb mit Voranmeldungen vor Steuerbote und Prüfliste (start.py), reines Python ohne Frappe-Import; Seite und Schritte im Frappe-Modul, siehe Einrichtung
+│   ├── taxcases/              Katalog der Steuerfälle der Steuervorlagen mit Kennzahlen, Kategorie und Befreiungsgrund der E-Rechnung und Schlüssel des Pflichthinweises (catalogue.py), Prüfung der Vorlagen eines Unternehmens (check.py), Vorgaben für SKR03 und SKR04 (presets.py) und die Steuerfälle von Briefbote (briefbote.py), reines Python ohne Frappe-Import
 │   ├── ustjahr/               Rechenkern der Umsatzsteuererklärung (USt 2 A) mit den Vorgaben ihrer Zeilen für SKR03 und SKR04, reines Python ohne Frappe-Import
 │   ├── kst/, gewst/           Rechenkerne von Körperschaft- und Gewerbesteuer mit ihren Jahrestabellen, Vordrucken und den Vorgaben der Kontenzuordnung Ertragsteuern, reines Python ohne Frappe-Import
 │   ├── ebilanz/               Kern der E-Bilanz: Positionen, Beträge, Kontensalden, Anlagenspiegel, Überleitung, GCD und Instanz, dazu die Vorgaben der Bilanzzuordnung, reines Python ohne Frappe-Import
@@ -68,7 +69,7 @@ steuerbote/                    Repository
 │   ├── invoices.py            liest die Rechnungen eines Zeitraums als Rechnungszeilen für die Hinweise
 │   ├── registers.py           führt die Berichte Sales Register und Purchase Register eines Zeitraums aus
 │   ├── mapping_sync.py        Zeilen der Kontenzuordnung zur Mapping des Kerns und zu den Einträgen des Vergleichs, reines Python
-│   ├── tax_templates.py       liest die Konten der Steuervorlagen eines Unternehmens mit ihren Vorlagen
+│   ├── tax_templates.py       liest die Konten der Steuervorlagen eines Unternehmens mit ihren Vorlagen und die Vorlagen mit Steuerfall und Zeilen
 │   ├── zm_sources.py          liest für die Zusammenfassende Meldung Hauptbuch, Kunden, Adressen und abgegebene Voranmeldungen
 │   ├── dauerfrist_sources.py  liest für die Dauerfristverlängerung die abgegebenen Voranmeldungen eines Jahres, die Voranmeldungen vor Steuerbote und das Gründungsdatum
 │   ├── prior_filings.py       liest den Start der Bücher in ERPNext und die Voranmeldungen vor Steuerbote

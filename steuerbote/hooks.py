@@ -114,6 +114,14 @@ doc_events = {
 	"Address": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_address_update"},
 	"Sales Invoice": {"before_submit": "steuerbote.steuerbote.partner_vat_ids.check_invoice"},
 	"Journal Entry": {"on_trash": "steuerbote.steuerbote.recorded_vouchers.forget_proposed_entry"},
+	**{
+		doctype: {"validate": "steuerbote.steuerbote.tax_cases.set_derived_fields"}
+		for doctype in (
+			"Sales Taxes and Charges Template",
+			"Purchase Taxes and Charges Template",
+			"Item Tax Template",
+		)
+	},
 }
 
 # Drucken in the print view prints the PDF of the generator for the print formats of Steuerbote.
@@ -156,6 +164,7 @@ before_uninstall = ["steuerbote.uninstall.remove_scheduled_jobs"]
 after_migrate = [
 	"steuerbote.steuerbote.doctype.eric_settings.eric_settings.refresh_produkt_version",
 	"steuerbote.steuerbote.partner_vat_ids.fill_statuses",
+	"steuerbote.steuerbote.tax_cases.refresh_derived_fields",
 ]
 
 # The steps Steuerbote einrichten runs besides its own (steuerbote/steuerbote/setup.py): the start in Steuerbote, the
@@ -199,6 +208,13 @@ steuerbote_setup_steps = [
 		"label": "Default Accounts of the Company",
 		"order": 56,
 		"run": "steuerbote.steuerbote.default_accounts_setup.check",
+	},
+	{
+		"key": "tax_cases",
+		"label": "Tax Cases of the Tax Templates",
+		"order": 58,
+		"needs": ["vat_return_mapping"],
+		"run": "steuerbote.steuerbote.tax_cases.check_setup",
 	},
 	{
 		"key": "vat_id_label",
