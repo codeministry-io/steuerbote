@@ -406,7 +406,7 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 
 
 TAKE_OVER_COMPANY = "Steuerbote Test Übernahme GmbH"
-TAKE_OVER_ABBR = "STUE"
+TAKE_OVER_ABBR = "STXB"
 # Briefbote's tables of tax cases as it kept them: the columns the take-over reads.
 BRIEFBOTE_SCHEMA = {
 	"Business Document Tax Case": "taxes_and_charges",
