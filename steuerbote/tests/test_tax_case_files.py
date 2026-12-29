@@ -3,6 +3,7 @@ the module, the step follows the Kontenzuordnung, the patch is registered and ev
 
 import json
 from pathlib import Path
+from types import MappingProxyType
 from unittest import TestCase
 
 from steuerbote import hooks
@@ -63,7 +64,47 @@ class CustomFieldFilesTest(TestCase):
 				)
 
 
+class InterfaceFieldsTest(TestCase):
+	"""The fields other apps read by name (docs/architektur.md, „Steuerfälle der Steuervorlagen“, Schnittstelle):
+	their names and types are an interface and change only together with the apps that read them."""
+
+	INTERFACE = MappingProxyType(
+		{
+			("Sales Taxes and Charges Template", "steuerbote_tax_case"): "Select",
+			("Sales Taxes and Charges Template", "steuerbote_vat_category"): "Data",
+			("Sales Taxes and Charges Template", "steuerbote_vat_exemption_code"): "Data",
+			("Sales Taxes and Charges Template", "steuerbote_tax_notice"): "Data",
+			("Purchase Taxes and Charges Template", "steuerbote_tax_case"): "Select",
+			("Purchase Taxes and Charges Template", "steuerbote_vat_category"): "Data",
+			("Purchase Taxes and Charges Template", "steuerbote_vat_exemption_code"): "Data",
+			("Purchase Taxes and Charges Template", "steuerbote_tax_notice"): "Data",
+			("Purchase Taxes and Charges Template", "steuerbote_tax_exemption_reason"): "Small Text",
+			("Item Tax Template", "steuerbote_tax_case"): "Select",
+			("Item Tax Template", "steuerbote_vat_category"): "Data",
+		}
+	)
+
+	def test_the_fields_other_apps_read_keep_their_names_and_types(self):
+		fields = custom_fields()
+		self.assertEqual({key: fields[key]["fieldtype"] for key in self.INTERFACE}, dict(self.INTERFACE))
+
+	def test_the_interface_is_named_in_the_docs(self):
+		docs = (APP.parent / "docs" / "architektur.md").read_text(encoding="utf-8")
+		for _doctype, fieldname in self.INTERFACE:
+			with self.subTest(field=fieldname):
+				self.assertIn(f"`{fieldname}`", docs)
+		self.assertIn("`steuerbote.steuerbote.tax_cases.is_small_business(company, day)`", docs)
+
+	def test_the_reason_of_an_exempt_purchase_is_a_field_the_user_writes(self):
+		field = custom_fields()[("Purchase Taxes and Charges Template", "steuerbote_tax_exemption_reason")]
+		self.assertEqual((field["read_only"], field["module"]), (0, "Steuerbote"))
+		self.assertEqual(field["depends_on"], 'eval:doc.steuerbote_tax_notice=="exempt"')
+
+
 class HookFilesTest(TestCase):
+	def test_the_take_over_of_briefbote_runs_after_the_install(self):
+		self.assertIn("steuerbote.steuerbote.tax_cases.take_over_after_install", hooks.after_install)
+
 	def test_saving_a_template_sets_the_fields_that_follow_from_its_case(self):
 		for doctype in DOCTYPES.values():
 			with self.subTest(doctype=doctype):

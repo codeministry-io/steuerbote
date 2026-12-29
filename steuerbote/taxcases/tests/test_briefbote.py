@@ -35,13 +35,31 @@ class TakenOverTest(TestCase):
 			self.assertIsNotNone(case_for(Direction.PURCHASE, case))
 
 	def test_a_row_gives_its_case_to_a_template_without_one(self):
-		self.assertIs(taken_over(Direction.SALES, "Export", None), TaxCase.EXPORT)
-		self.assertIs(taken_over(Direction.PURCHASE, "Tax exempt", ""), TaxCase.EXEMPT)
+		self.assertIs(taken_over(Direction.SALES, "Export", None, "Eigene Ausfuhr"), TaxCase.EXPORT)
+		self.assertIs(taken_over(Direction.PURCHASE, "Tax exempt", "", "Arztpraxis"), TaxCase.EXEMPT)
 
 	def test_a_template_keeps_the_case_it_has(self):
-		self.assertIsNone(taken_over(Direction.SALES, "Export", TaxCase.TAXABLE))
+		self.assertIsNone(taken_over(Direction.SALES, "Export", TaxCase.TAXABLE, "Eigene Ausfuhr"))
 
 	def test_a_row_without_a_known_case_gives_none(self):
-		self.assertIsNone(taken_over(Direction.SALES, "", None))
-		self.assertIsNone(taken_over(Direction.SALES, "Supplier is a small business", None))
-		self.assertIsNone(taken_over(Direction.ITEM, "Export", None))
+		self.assertIsNone(taken_over(Direction.SALES, "", None, "Eigene"))
+		self.assertIsNone(taken_over(Direction.SALES, "Supplier is a small business", None, "Eigene"))
+		self.assertIsNone(taken_over(Direction.ITEM, "Export", None, "Eigene"))
+
+	def test_a_purchase_reverse_charge_becomes_the_domestic_case_only_where_the_presets_agree(self):
+		"""Briefbote's purchase „Reverse charge in Germany“ covered every reverse charge a person put there; only the
+		title the presets know as the domestic case says it is § 13b Absatz 2 Nummer 4 and the like."""
+		self.assertIs(
+			taken_over(
+				Direction.PURCHASE, "Reverse charge in Germany", None, "Bauleistungen nach § 13b UStG"
+			),
+			TaxCase.REVERSE_CHARGE,
+		)
+		self.assertIsNone(
+			taken_over(Direction.PURCHASE, "Reverse charge in Germany", None, "Sonstige Leistung aus der EU")
+		)
+		self.assertIsNone(taken_over(Direction.PURCHASE, "Reverse charge in Germany", None, "Eigene 13b"))
+		self.assertIs(
+			taken_over(Direction.SALES, "Reverse charge in Germany", None, "Eigene 13b"),
+			TaxCase.REVERSE_CHARGE,
+		)

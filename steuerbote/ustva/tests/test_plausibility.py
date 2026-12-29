@@ -657,6 +657,38 @@ class ResidenceHintsTest(TestCase):
 			"Kontenzuordnung unter „Einordnung nach § 13b UStG“ ein.",
 		)
 
+	def test_a_template_case_against_the_residence_is_a_warning(self):
+		hint = self.hint(
+			Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE,
+			"Leistung Ausland",
+			"Other Reverse Charge",
+			"other member state",
+			supplier="Liffey Cloud Ltd",
+			kennzahl="46",
+		)
+		self.assertEqual((hint.code, hint.severity), (Code.RESIDENCE_CASE_CONFLICT, Severity.WARNING))
+		self.assertEqual(
+			hint.text,
+			"Kz 46: Die Steuervorlage Leistung Ausland ist nach ihrem Steuerfall eine andere Leistung nach § 13b Abs. "
+			"2 UStG, der Lieferant Liffey Cloud Ltd ist aber im übrigen Gemeinschaftsgebiet ansässig. Steuerbote folgt "
+			"dem Sitz und meldet die Bemessungsgrundlage in Kz 46. Gehört der Beleg doch in Kz 84, ordnen Sie ihn in "
+			"der Kontenzuordnung unter „Einordnung nach § 13b UStG“ ein, sonst passen Sie den Steuerfall der Vorlage an.",
+		)
+		eu = self.hint(
+			Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE,
+			"Leistung EU",
+			"EU Service",
+			"third country",
+			supplier="Harbor Analytics Inc.",
+			kennzahl="84",
+		)
+		self.assertIn(
+			"nach ihrem Steuerfall eine sonstige Leistung aus dem übrigen Gemeinschaftsgebiet, der Lieferant Harbor "
+			"Analytics Inc. ist aber im Drittlandsgebiet ansässig",
+			eu.text,
+		)
+		self.assertIn("Gehört der Beleg doch in Kz 46,", eu.text)
+
 	def test_an_eu_service_stated_for_a_supplier_outside_the_member_states(self):
 		hint = self.hint(Problem.STATED_EU_SERVICE_OUTSIDE, "supplier", "third country", kennzahl="46")
 		self.assertEqual((hint.code, hint.severity), (Code.EU_SERVICE_OUTSIDE, Severity.WARNING))

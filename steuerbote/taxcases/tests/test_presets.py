@@ -176,6 +176,13 @@ class PresetTest(TestCase):
 		templates[0] = Template(first.name, first.title, first.direction, TaxCase.DISTANCE_SALE, first.rows)
 		self.assertNotIn(first.name, proposals(SKR03, templates))
 
+	def test_a_template_with_a_row_in_the_classification_of_the_mapping_gets_no_proposal(self):
+		"""The row of the table „Einordnung nach § 13b UStG“ is a person's statement; the presets leave it alone."""
+		templates = erpnext_templates(SKR03)
+		found = proposals(SKR03, templates, stated={"Sonstige Leistung aus der EU - MG"})
+		self.assertNotIn("Sonstige Leistung aus der EU - MG", found)
+		self.assertIn("Lieferung aus der EU - MG", found)
+
 	def test_a_template_with_other_accounts_than_its_preset_gets_no_proposal(self):
 		templates = [
 			Template(

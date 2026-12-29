@@ -7,6 +7,7 @@ from steuerbote.taxcases.check import (
 	ADDS_AND_DEDUCTS_DIFFER,
 	CHARGES_TAX,
 	DEDUCTS,
+	EXEMPT_WITHOUT_REASON,
 	MESSAGES,
 	NO_CASE,
 	NO_RATE,
@@ -231,15 +232,47 @@ class AccountTest(TestCase):
 
 
 class WithoutKennzahlTest(TestCase):
-	def test_the_templates_whose_case_files_in_no_kennzahl(self):
+	"""Only a template that carries the rates of another member state leaves its accounts without place in the
+	Kontenzuordnung: every other case without Kennzahl charges no tax, so a rate on it is tax the return must see."""
+
+	def test_only_a_supply_declared_in_the_one_stop_shop_leaves_its_accounts_out(self):
 		templates = (
-			sales(TaxCase.DISTANCE_SALE, name="OSS - MG"),
+			sales(TaxCase.DISTANCE_SALE, row(None, Decimal(20)), name="OSS - MG"),
 			sales(TaxCase.NOT_TAXABLE, name="Nicht steuerbar - MG"),
+			purchase(TaxCase.EXEMPT, name="Steuerfrei - MG"),
 			sales(TaxCase.TAXABLE, name="Inland - MG"),
 			sales(None, name="Ohne - MG"),
 			purchase(TaxCase.EXPORT, name="Falsch - MG"),
 		)
-		self.assertEqual(without_kennzahl(templates), frozenset({"OSS - MG", "Nicht steuerbar - MG"}))
+		self.assertEqual(without_kennzahl(templates), frozenset({"OSS - MG"}))
+
+	def test_a_case_without_tax_that_carries_a_rate_keeps_its_accounts_in_the_check(self):
+		"""A template classified as not taxable that books 19 % on a new account: the balance must hold the return."""
+		template = sales(TaxCase.NOT_TAXABLE, row("1779", NINETEEN), name="Nicht steuerbar - MG")
+		self.assertEqual(without_kennzahl([template]), frozenset())
+
+	def test_an_item_template_never_leaves_its_accounts_out(self):
+		self.assertEqual(without_kennzahl([item(TaxCase.NO_TAX, name="0 % - MG")]), frozenset())
+
+
+class ExemptionReasonTest(TestCase):
+	def test_an_exempt_template_without_reason_is_a_finding(self):
+		template = Template("Frei - MG", "Frei", Direction.PURCHASE, TaxCase.EXEMPT, (), "")
+		self.assertEqual(
+			check([template]),
+			[Finding("Frei - MG", Problem.REASON, EXEMPT_WITHOUT_REASON, ("Frei - MG", "Tax Exempt"))],
+		)
+
+	def test_a_reason_or_a_site_without_the_field_is_no_finding(self):
+		with_reason = Template("Frei - MG", "Frei", Direction.PURCHASE, TaxCase.EXEMPT, (), "§ 4 Nr. 11 UStG")
+		without_field = Template(
+			"Unterricht - MG", "Unterricht", Direction.SALES, TaxCase.EXEMPT_WITH_DEDUCTION
+		)
+		self.assertEqual(check([with_reason, without_field]), [])
+
+	def test_only_the_cases_with_the_notice_of_an_exemption_need_a_reason(self):
+		template = Template("Export - MG", "Export", Direction.SALES, TaxCase.EXPORT, (), "")
+		self.assertEqual(check([template]), [])
 
 
 class MessagesTest(TestCase):
@@ -255,6 +288,7 @@ class MessagesTest(TestCase):
 				DEDUCTS,
 				ADDS_AND_DEDUCTS_DIFFER,
 				ACCOUNT_OUTSIDE_CASE,
+				EXEMPT_WITHOUT_REASON,
 			),
 		)
 
