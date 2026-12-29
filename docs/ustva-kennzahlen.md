@@ -671,7 +671,7 @@ Abschnitt D des Vordrucks hat drei Zeilen für die Leistungen, deren Steuer das 
 
 1. **Einordnung des Belegs.** Eine Zeile der Tabelle „Einordnungen nach § 13b UStG“ der Kontenzuordnung für diese Eingangsrechnung oder Journalbuchung.
 2. **Einordnung des Lieferanten.** Eine Zeile derselben Tabelle für den Lieferanten des Belegs; hat der Beleg mehrere Lieferanten, nur wenn alle dieselbe haben.
-3. **Einordnung der Steuervorlage.** Eine Zeile für die Vorlage für Einkaufssteuern, die die Eingangsrechnung trägt (`taxes_and_charges`). Wer seine Vorlagen nach Kz 46 und 84 trennt, ordnet sie einmal ein.
+3. **Einordnung der Steuervorlage.** Der [Steuerfall](architektur.md#steuerfälle-der-steuervorlagen) der Vorlage für Einkaufssteuern, die die Eingangsrechnung trägt (`taxes_and_charges`): „§ 13b UStG, sonstige Leistung aus dem übrigen Gemeinschaftsgebiet“ gibt Kz 46, „§ 13b UStG, andere Leistung aus dem Ausland“ und „Steuerschuldnerschaft des Leistungsempfängers im Inland“ geben Kz 84. Eine Vorlage ohne Steuerfall ordnet eine Zeile der Tabelle ein; eine Vorlage mit Steuerfall nimmt keine Zeile.
 4. **Land des Lieferanten.** Das Feld „Land“ des Lieferanten, ohne Land das Land seiner Hauptanschrift. Ein Lieferant im übrigen Gemeinschaftsgebiet am Buchungsdatum des Belegs gibt Kz 46, einer im Inland oder im Drittlandsgebiet Kz 84. Lieferanten eines Belegs mit verschiedenem Sitz entscheiden nichts.
 5. **Sonst** bleibt die Einordnung offen, und der Beleg nimmt Kz 84, die Kennzahl der Verprobung.
 
