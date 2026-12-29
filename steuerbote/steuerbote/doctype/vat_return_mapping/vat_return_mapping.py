@@ -25,7 +25,10 @@ A (mapping_sync.check_annual_rows), and to_split gives the annual return the lin
 The classifications under § 13b UStG (reverse_charge) are no rows of the mapping of a chart: they name suppliers,
 vouchers and tax templates of the company, which a person classified as a service of § 13b Absatz 1 UStG (Kz 46) or as
 another supply of § 13b UStG (Kz 84). steuerbote.suppliers reads them; Vorgaben laden, Vorgaben aktualisieren and the
-file leave them as they are.
+file leave them as they are. A row is a person's statement and comes before the residence of the supplier and the
+tax case of a purchase tax template (steuerbote.taxcases), also for a template with a case; Vorgaben übernehmen of
+Steuerbote einrichten leaves such a template alone. Steuervorlagen prüfen leaves out an account only templates of a
+supply declared in the One-Stop-Shop name.
 """
 
 import re
@@ -65,7 +68,8 @@ from steuerbote.mapping_sync import (
 )
 from steuerbote.mappings import diff, taking_over, transfer
 from steuerbote.steuerbote import guards
-from steuerbote.tax_templates import template_accounts
+from steuerbote.tax_templates import classified_templates, template_accounts
+from steuerbote.taxcases.check import without_kennzahl
 from steuerbote.ustjahr.split import Split, SplitError
 from steuerbote.ustjahr.years import LATEST_YEAR as ANNUAL_YEAR
 from steuerbote.ustva import DEFAULTS, LATEST_YEAR, Mapping, MappingError, UnknownYearError, WatchLevel
@@ -578,6 +582,7 @@ class VATReturnMapping(Document):
 			template_accounts(self.company),
 			self.to_mapping(LATEST_YEAR),
 			deliberately_without_kennzahl(self.chart),
+			without_kennzahl(classified_templates(self.company)),
 		)
 
 

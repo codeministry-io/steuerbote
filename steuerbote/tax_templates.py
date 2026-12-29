@@ -9,11 +9,18 @@ never a disabled one (get_tax_template in erpnext/accounts/doctype/tax_rule/tax_
 company cover the accounts of its Tax Rules. A disabled template gives no invoice its taxes, since the search of a
 link field offers no disabled record (frappe/desk/search.py), and is left out. Only the rows are read, through
 Frappe's query builder with parameters.
+
+classified_templates reads the same templates with the tax case each stores (steuerbote_tax_case) and the rate of each
+row, for the catalogue of tax cases (steuerbote.taxcases).
 """
+
+from decimal import Decimal
 
 import frappe
 from frappe.query_builder.functions import Coalesce
 
+from steuerbote.taxcases.catalogue import Case, Direction, case_for
+from steuerbote.taxcases.check import Row, Template
 from steuerbote.ustva.tax_templates import TemplateAccount
 
 # Each kind of template, its table and the field of the table that names the account.
@@ -71,3 +78,103 @@ def _rows(company: str, doctype: str, table: str, field: str) -> list[frappe._di
 		.orderby(row.idx)
 		.run(as_dict=True)
 	)
+
+
+# Each kind of template with the field of its rows that holds the rate; a row of a purchase template also adds or
+# deducts its tax (add_deduct_tax).
+RATE_FIELDS = {
+	"Sales Taxes and Charges Template": "rate",
+	"Purchase Taxes and Charges Template": "rate",
+	"Item Tax Template": "tax_rate",
+}
+DIRECTIONS = {
+	"Sales Taxes and Charges Template": Direction.SALES,
+	"Purchase Taxes and Charges Template": Direction.PURCHASE,
+	"Item Tax Template": Direction.ITEM,
+}
+CASE_FIELD = "steuerbote_tax_case"
+# The reason of an exemption: Steuerbote's own field on the purchase template, erpnext_germany's on the sales template.
+REASON_FIELDS = {
+	"Sales Taxes and Charges Template": "tax_exemption_reason",
+	"Purchase Taxes and Charges Template": "steuerbote_tax_exemption_reason",
+}
+
+
+def classified_templates(company: str) -> list[Template]:
+	"""The enabled tax templates of the company with the case each stores and its rows, for steuerbote.taxcases.
+
+	The rate of a row of a sales or purchase template is its own or, where it has none, the rate of its account
+	(Account.tax_rate), from which ERPNext computes the tax of such a row; an Item Tax Template gives every account its
+	rate. The reason of an exemption comes from REASON_FIELDS, None where the site has no such field, as a sales
+	template without erpnext_germany. Each kind of template comes in the order of TEMPLATES, its templates by name and
+	their rows in their order.
+	"""
+	found: list[Template] = []
+	for doctype, table, field in TEMPLATES:
+		reason_field = REASON_FIELDS.get(doctype)
+		if reason_field and not frappe.db.has_column(doctype, reason_field):
+			reason_field = None
+		templates = frappe.get_all(
+			doctype,
+			filters={"company": company, "disabled": 0},
+			fields=["name", "title", CASE_FIELD, *([reason_field] if reason_field else [])],
+			order_by="name asc",
+		)
+		if not templates:
+			continue
+		direction = DIRECTIONS[doctype]
+		rate_field = RATE_FIELDS[doctype]
+		fields = ["parent", field, rate_field]
+		if direction is Direction.PURCHASE:
+			fields.append("add_deduct_tax")
+		rows = frappe.get_all(
+			table,
+			filters={"parenttype": doctype, "parent": ["in", [template.name for template in templates]]},
+			fields=fields,
+			order_by="idx asc",
+			parent_doctype=doctype,
+		)
+		heads = sorted({row[field] for row in rows if row[field]})
+		accounts = {
+			account.name: account
+			for account in frappe.get_all(
+				"Account",
+				filters={"name": ["in", heads or [""]]},
+				fields=["name", "account_number", "tax_rate"],
+			)
+		}
+		by_template: dict[str, list[Row]] = {}
+		for row in rows:
+			if not row[field]:
+				continue
+			account = accounts.get(row[field])
+			rate = Decimal(str(row[rate_field] or 0))
+			if not rate and direction is not Direction.ITEM and account is not None:
+				rate = Decimal(str(account.tax_rate or 0))
+			number = (account.account_number or "").strip() if account is not None else ""
+			by_template.setdefault(row.parent, []).append(
+				Row(row[field], number or None, rate, row.get("add_deduct_tax") == "Deduct")
+			)
+		found.extend(
+			Template(
+				template.name,
+				template.title or template.name,
+				direction,
+				template.get(CASE_FIELD) or None,
+				tuple(by_template.get(template.name, ())),
+				(template.get(reason_field) or "").strip() if reason_field else None,
+			)
+			for template in templates
+		)
+	return found
+
+
+def purchase_template_cases(names: list[str]) -> dict[str, Case]:
+	"""The case of each Purchase Taxes and Charges Template of the names that has one, by name."""
+	if not names:
+		return {}
+	rows = frappe.get_all(
+		"Purchase Taxes and Charges Template", filters={"name": ["in", names]}, fields=["name", CASE_FIELD]
+	)
+	found = {row.name: case_for(Direction.PURCHASE, row.get(CASE_FIELD)) for row in rows}
+	return {name: case for name, case in found.items() if case is not None}

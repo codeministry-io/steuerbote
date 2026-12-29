@@ -87,6 +87,7 @@ class IntegrationTestIncomeTaxSetup(IntegrationTestCase):
 				"balance_sheet_mapping",
 				"exchange_accounts",
 				"company_default_accounts",
+				"tax_cases",
 				"vat_id_label",
 				"erpnext_germany_vat_id_check",
 				"vat_id_automatic_check",

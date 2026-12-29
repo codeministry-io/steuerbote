@@ -82,7 +82,8 @@ from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings impor
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds, year_before
 from steuerbote.suppliers import load_vouchers
-from steuerbote.tax_templates import template_accounts
+from steuerbote.tax_templates import classified_templates, template_accounts
+from steuerbote.taxcases.check import without_kennzahl
 from steuerbote.ustva import carried, input_tax, obligations, plausibility, registers, tax_templates
 from steuerbote.ustva.assignment import changes
 from steuerbote.ustva.defaults import (
@@ -1273,7 +1274,10 @@ def _tax_template_hints(
 	period from the same query of the ledger as Berechnen, for these accounts only; one with a balance names where the
 	defaults of the chart give it a place."""
 	unplaced = tax_templates.without_place(
-		template_accounts(company), mapping, deliberately_without_kennzahl(mapping.chart)
+		template_accounts(company),
+		mapping,
+		deliberately_without_kennzahl(mapping.chart),
+		without_kennzahl(classified_templates(company)),
 	)
 	numbers = [account.account_number for account in unplaced if account.account_number]
 	lines = load_lines(company, period.start, period.end, numbers) if numbers else []

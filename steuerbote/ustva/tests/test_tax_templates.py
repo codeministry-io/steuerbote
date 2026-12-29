@@ -79,6 +79,13 @@ class WithoutPlaceTest(TestCase):
 			(WITHOUT_NUMBER, WITHOUT_PLACE),
 		)
 
+	def test_an_account_only_templates_without_kennzahl_name_is_left_out(self):
+		own_oss = account(None, "Umsatzsteuer Österreich", "OSS Österreich - STB")
+		self.assertEqual(without_place((own_oss,), SKR03, (), {"OSS Österreich - STB"}), ())
+
+	def test_an_account_another_template_names_as_well_keeps_its_hint(self):
+		self.assertEqual(without_place((WITHOUT_PLACE,), SKR03, (), {"Inland 16 % - STB"}), (WITHOUT_PLACE,))
+
 
 class BalancesTest(TestCase):
 	def test_sums_debits_and_credits_of_the_accounts_asked_for(self):
