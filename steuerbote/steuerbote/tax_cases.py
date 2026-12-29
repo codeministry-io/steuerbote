@@ -139,14 +139,18 @@ EXEMPTION_REASON = "tax_exemption_reason"
 def take_over_from_briefbote() -> list[str]:
 	"""Give every template without case the case Briefbote's Einstellungen Geschäftspost gave it, and a sales template
 	without exemption reason Briefbote's reason, where erpnext_germany gives the template that field. Returns the
-	templates it classified; nothing where Briefbote's tables are gone."""
+	templates it classified; nothing where Briefbote's tables are gone. The tables are read as tables, since a migrate
+	removes their DocTypes once Briefbote no longer ships them and keeps their rows."""
 	classified: list[str] = []
 	for table, field, direction in BRIEFBOTE_TABLES:
 		if not frappe.db.table_exists(table):
 			continue
 		doctype = DOCTYPES[direction]
 		reasons = direction is Direction.SALES and frappe.db.has_column(doctype, EXEMPTION_REASON)
-		for row in frappe.get_all(table, fields=[field, "tax_case", "exemption_reason"]):
+		rows = frappe.qb.Table(f"tab{table}")
+		for row in (
+			frappe.qb.from_(rows).select(rows[field], rows.tax_case, rows.exemption_reason).run(as_dict=True)
+		):
 			name = row.get(field)
 			if not name or not frappe.db.exists(doctype, name):
 				continue
