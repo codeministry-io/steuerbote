@@ -102,7 +102,11 @@ class CatalogueTest(TestCase):
 				Notice.INTRA_COMMUNITY_SUPPLY,
 			),
 			(Direction.SALES, TaxCase.EXPORT): (Category.EXPORT, "VATEX-EU-G", Notice.EXPORT),
-			(Direction.SALES, TaxCase.EU_SERVICE): (Category.REVERSE_CHARGE, "VATEX-EU-AE", Notice.EU_SERVICE),
+			(Direction.SALES, TaxCase.EU_SERVICE): (
+				Category.REVERSE_CHARGE,
+				"VATEX-EU-AE",
+				Notice.EU_SERVICE,
+			),
 			(Direction.SALES, TaxCase.NON_EU_SERVICE): (
 				Category.NOT_SUBJECT,
 				"VATEX-EU-O",
@@ -143,7 +147,10 @@ class CatalogueTest(TestCase):
 			(Direction.ITEM, TaxCase.NO_TAX): (None, None, None),
 		}
 		self.assertEqual(
-			{(case.direction, case.case): (case.category, case.exemption_code, case.notice) for case in CASES},
+			{
+				(case.direction, case.case): (case.category, case.exemption_code, case.notice)
+				for case in CASES
+			},
 			expected,
 		)
 

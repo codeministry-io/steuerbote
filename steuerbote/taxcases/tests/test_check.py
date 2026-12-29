@@ -150,7 +150,13 @@ class RateTest(TestCase):
 
 	def test_a_self_assessed_case_takes_the_statutory_rates_only(self):
 		found = check(
-			[purchase(TaxCase.INTRA_COMMUNITY_ACQUISITION, row("1574", Decimal(20)), row("1774", Decimal(20), True))]
+			[
+				purchase(
+					TaxCase.INTRA_COMMUNITY_ACQUISITION,
+					row("1574", Decimal(20)),
+					row("1774", Decimal(20), True),
+				)
+			]
 		)
 		self.assertEqual([finding.text for finding in found], [WRONG_RATE, WRONG_RATE])
 
@@ -200,7 +206,9 @@ class AccountTest(TestCase):
 
 	def test_an_account_without_place_is_left_to_the_check_of_the_mapping(self):
 		self.assertEqual(reached(SKR03, "1540"), frozenset())
-		templates = [purchase(TaxCase.REVERSE_CHARGE_EU_SERVICE, row("1540", NINETEEN), row("1787", NINETEEN, True))]
+		templates = [
+			purchase(TaxCase.REVERSE_CHARGE_EU_SERVICE, row("1540", NINETEEN), row("1787", NINETEEN, True))
+		]
 		self.assertEqual(check(templates, SKR03), [])
 
 	def test_an_account_without_number_or_rate_is_not_checked(self):
@@ -238,7 +246,16 @@ class MessagesTest(TestCase):
 	def test_every_message_is_listed(self):
 		self.assertEqual(
 			MESSAGES,
-			(NO_CASE, UNKNOWN_CASE, CHARGES_TAX, NO_RATE, WRONG_RATE, DEDUCTS, ADDS_AND_DEDUCTS_DIFFER, ACCOUNT_OUTSIDE_CASE),
+			(
+				NO_CASE,
+				UNKNOWN_CASE,
+				CHARGES_TAX,
+				NO_RATE,
+				WRONG_RATE,
+				DEDUCTS,
+				ADDS_AND_DEDUCTS_DIFFER,
+				ACCOUNT_OUTSIDE_CASE,
+			),
 		)
 
 	def test_a_template_refuses_an_unknown_direction(self):

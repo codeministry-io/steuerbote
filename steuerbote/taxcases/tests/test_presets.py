@@ -16,7 +16,11 @@ ERPNEXT = {
 		("Lieferung oder sonstige Leistung im Inland", "Sales", (("1776", 19), ("1771", 7))),
 		("Lieferung an Unternehmen in der EU", "Sales", ()),
 		("Sonstige Leistung an Unternehmen in der EU", "Sales", ()),
-		("Lieferung oder sonstige Leistung an nicht-Unternehmen in der EU", "Sales", (("1776", 19), ("1771", 7))),
+		(
+			"Lieferung oder sonstige Leistung an nicht-Unternehmen in der EU",
+			"Sales",
+			(("1776", 19), ("1771", 7)),
+		),
 		("Lieferung in Drittland", "Sales", ()),
 		("Sonstige Leistung an Unternehmen in Drittland", "Sales", ()),
 		("Sonstige Leistung an nicht-Unternehmen in Drittland", "Sales", (("1776", 19), ("1771", 7))),
@@ -25,16 +29,32 @@ ERPNEXT = {
 		("Lieferung aus dem Inland", "Purchase", (("1576", 19), ("1571", 7))),
 		("Sonstige Leistung aus dem Inland", "Purchase", (("1576", 19), ("1571", 7))),
 		("Lieferung aus der EU", "Purchase", (("1574", 19), ("1572", 7), ("1774", -19), ("1772", -7))),
-		("Sonstige Leistung aus der EU", "Purchase", (("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7))),
-		("Sonstige Leistung aus Drittland", "Purchase", (("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7))),
+		(
+			"Sonstige Leistung aus der EU",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7)),
+		),
+		(
+			"Sonstige Leistung aus Drittland",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7)),
+		),
 		("Lieferung aus Drittland", "Purchase", (("1576", 19), ("1571", 7), ("1588", 0))),
-		("Bauleistungen nach § 13b UStG", "Purchase", (("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7))),
+		(
+			"Bauleistungen nach § 13b UStG",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("1787", -19), ("1785", -7)),
+		),
 	),
 	SKR04: (
 		("Lieferung oder sonstige Leistung im Inland", "Sales", (("3806", 19), ("3801", 7))),
 		("Lieferung an Unternehmen in der EU", "Sales", ()),
 		("Sonstige Leistung an Unternehmen in der EU", "Sales", ()),
-		("Lieferung oder sonstige Leistung an nicht-Unternehmen in der EU", "Sales", (("3806", 19), ("3801", 7))),
+		(
+			"Lieferung oder sonstige Leistung an nicht-Unternehmen in der EU",
+			"Sales",
+			(("3806", 19), ("3801", 7)),
+		),
 		("Lieferung in Drittland", "Sales", ()),
 		("Sonstige Leistung an Unternehmen in Drittland", "Sales", ()),
 		("Sonstige Leistung an nicht-Unternehmen in Drittland", "Sales", (("3806", 19), ("3801", 7))),
@@ -43,10 +63,22 @@ ERPNEXT = {
 		("Lieferung aus dem Inland", "Purchase", (("1406", 19), ("1401", 7))),
 		("Sonstige Leistung aus dem Inland", "Purchase", (("1406", 19), ("1401", 7))),
 		("Lieferung aus der EU", "Purchase", (("1404", 19), ("1402", 7), ("3804", -19), ("3802", -7))),
-		("Sonstige Leistung aus der EU", "Purchase", (("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7))),
-		("Sonstige Leistung aus Drittland", "Purchase", (("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7))),
+		(
+			"Sonstige Leistung aus der EU",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7)),
+		),
+		(
+			"Sonstige Leistung aus Drittland",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7)),
+		),
 		("Lieferung aus Drittland", "Purchase", (("1406", 19), ("1401", 7), ("1433", 0))),
-		("Bauleistungen nach § 13b UStG", "Purchase", (("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7))),
+		(
+			"Bauleistungen nach § 13b UStG",
+			"Purchase",
+			(("1540", 19), ("1541", 7), ("3837", -19), ("3835", -7)),
+		),
 	),
 }
 EXPECTED = {
@@ -80,7 +112,8 @@ def erpnext_templates(chart: str, abbreviation: str = "MG") -> list[Template]:
 			Direction(kind),
 			None,
 			tuple(
-				Row(f"{number} - {abbreviation}", number, Decimal(abs(rate)), rate < 0) for number, rate in rows
+				Row(f"{number} - {abbreviation}", number, Decimal(abs(rate)), rate < 0)
+				for number, rate in rows
 			),
 		)
 		for title, kind, rows in ERPNEXT[chart]
@@ -109,9 +142,7 @@ class PresetTest(TestCase):
 		for chart in (SKR03, SKR04):
 			with self.subTest(chart=chart):
 				found = proposals(chart, erpnext_templates(chart))
-				expected = {
-					f"{title} - MG": case for (_kind, title), case in EXPECTED.items()
-				}
+				expected = {f"{title} - MG": case for (_kind, title), case in EXPECTED.items()}
 				self.assertEqual(found, expected)
 
 	def test_every_preset_names_a_case_of_its_kind_of_template(self):
@@ -169,10 +200,12 @@ class PresetTest(TestCase):
 		self.assertEqual(proposals("Eigener Kontenrahmen", erpnext_templates(SKR03)), {})
 
 	def test_an_item_preset_names_no_accounts(self):
-		self.assertTrue(all(preset.accounts is None for preset in PRESETS[SKR03] if preset.direction is Direction.ITEM))
+		self.assertTrue(
+			all(preset.accounts is None for preset in PRESETS[SKR03] if preset.direction is Direction.ITEM)
+		)
 
 	def test_a_preset_takes_its_values_as_given(self):
-		preset = Preset("Purchase", "Import", "Lieferung aus Drittland", ["1588"])
+		preset = Preset("Purchase", "Import from Outside the EU", "Lieferung aus Drittland", ["1588"])
 		self.assertEqual(
 			(preset.direction, preset.case, preset.accounts),
 			(Direction.PURCHASE, TaxCase.IMPORT, frozenset({"1588"})),
