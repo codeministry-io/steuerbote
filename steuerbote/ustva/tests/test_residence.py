@@ -372,7 +372,10 @@ class TemplateCaseTest(TestCase):
 			(placement.classification, placement.residence, placement.source),
 			(Classification.EU_SERVICE, None, Source.TAX_TEMPLATE_CASE),
 		)
-		self.assertEqual([finding.problem for finding in placement.findings], [Problem.NO_COUNTRY])
+		self.assertEqual(
+			[finding.problem for finding in placement.findings],
+			[Problem.NO_COUNTRY, Problem.EU_SERVICE_FROM_TEMPLATE_CASE],
+		)
 
 	def test_an_eu_service_by_the_case_alone_is_a_warning(self):
 		nowhere = Supplier("Nebula Tools LLC")

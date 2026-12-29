@@ -16,7 +16,10 @@ to; its supplier does. place() decides from the facts the caller gives per vouch
    established in Germany or in the Drittlandsgebiet Classification.OTHER;
 5. the tax case of the template of the voucher (Source.TAX_TEMPLATE_CASE, steuerbote.taxcases), only where the
    residence is open. It never overrides the residence: where the two contradict, the residence decides and
-   Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE names the contradiction.
+   Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE names the contradiction. Where the case alone gives the service of
+   § 13b Absatz 1 UStG, Problem.EU_SERVICE_FROM_TEMPLATE_CASE says that it needs a supplier established in another
+   member state; a prefix of the VAT ID that points elsewhere is Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID, and the
+   case still decides, since the VAT ID decides nothing.
 
 A stated classification always wins, because only a person can tell an EU supplier's supply that is no service of
 § 3a Absatz 2 UStG, such as a Werklieferung, a service connected with land (§ 3a Absatz 3 Nummer 1 UStG) or the
@@ -206,6 +209,8 @@ class Problem(StrEnum):
 	ACQUISITION_OUTSIDE_EU = "acquisition outside eu"
 	EU_SERVICE_ACCOUNT_OUTSIDE = "eu service account outside"
 	TEMPLATE_CASE_CONTRADICTS_RESIDENCE = "template case contradicts residence"
+	TEMPLATE_CASE_CONTRADICTS_VAT_ID = "template case contradicts vat id"
+	EU_SERVICE_FROM_TEMPLATE_CASE = "eu service from template case"
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,9 +345,10 @@ def place(voucher: str | None, facts: Voucher | None) -> Placement:
 					)
 				)
 		else:
+			findings.extend(_open(voucher, facts, established))
 			if facts.template_case is not None:
 				stated, source = facts.template_case, Source.TAX_TEMPLATE_CASE
-			findings.extend(_open(voucher, facts, established))
+				findings.extend(_case_alone(voucher, facts))
 	elif stated is Classification.EU_SERVICE and residence not in (None, Residence.OTHER_MEMBER_STATE):
 		findings.append(_stated_outside(voucher, facts, source, residence))
 	elif (
@@ -370,6 +376,27 @@ def _stated(facts: Voucher) -> tuple[Classification | None, Source]:
 	if facts.template_classification is not None:
 		return facts.template_classification, Source.TAX_TEMPLATE
 	return None, Source.NONE
+
+
+def _case_alone(voucher: str | None, facts: Voucher) -> list[Finding]:
+	"""What a person should look at where the case of the template decides: a supplier whose VAT ID points to another
+	place than the case, else an EU service the case alone gives."""
+	template = facts.tax_template or ""
+	for supplier in facts.suppliers:
+		pointed = residence_of_vat_id(supplier.vat_id, facts.day)
+		eu = pointed is Residence.OTHER_MEMBER_STATE
+		if pointed is not None and eu is not (facts.template_case is Classification.EU_SERVICE):
+			return [
+				Finding(
+					Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID,
+					voucher,
+					supplier.name,
+					(template, str(facts.template_case), str(pointed), vat_id_prefix(supplier.vat_id)),
+				)
+			]
+	if facts.template_case is Classification.EU_SERVICE:
+		return [Finding(Problem.EU_SERVICE_FROM_TEMPLATE_CASE, voucher, _names(facts.suppliers), (template,))]
+	return []
 
 
 def _open(voucher: str | None, facts: Voucher, established: list[_Established]) -> Iterable[Finding]:

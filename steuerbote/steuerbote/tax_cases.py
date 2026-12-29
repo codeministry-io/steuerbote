@@ -75,22 +75,34 @@ ERP_GERMANY = "erp_germany"
 ERP_GERMANY_SMALL_BUSINESS = "erp_germany.identity.is_small_business"
 
 
-def is_small_business(company: str, day) -> bool:
-	"""Whether the company is a small business under § 19 UStG on the day. Where ERP-Germany is installed, its tax
-	regime of the company by period answers (erp_germany.identity.is_small_business, looked up at call time). The year
-	table of the Einstellungen Jahresmeldungen, Kleinunternehmer in the row of the year of the day, is the fallback of a
-	site without ERP-Germany. A missing day is refused, never taken as today."""
+def is_small_business(company: str, day) -> bool | None:
+	"""Whether the company is a small business under § 19 UStG on the day; None where nobody knows. Where ERP-Germany
+	is installed and has erp_germany.identity.is_small_business (looked up at call time), its tax regime of the company
+	by period answers, None included for a day no row of the regime covers. The year table of the Einstellungen
+	Jahresmeldungen, Kleinunternehmer in the row of the year of the day, is the fallback of a site without ERP-Germany;
+	a year without its row is None. A missing day is refused, never taken as today."""
 	if not day:
 		frappe.throw(_(NO_DAY).format(company))
-	if ERP_GERMANY in frappe.get_installed_apps():
-		return bool(frappe.get_attr(ERP_GERMANY_SMALL_BUSINESS)(company, getdate(day)))
-	return bool(
-		frappe.db.get_value(
-			"Annual Filing Year",
-			{"parenttype": "Annual Filing Settings", "parent": company, "year": getdate(day).year},
-			"kleinunternehmer",
-		)
+	regime = _erp_germany_status()
+	if regime is not None:
+		status = regime(company, getdate(day))
+		return None if status is None else bool(status)
+	status = frappe.db.get_value(
+		"Annual Filing Year",
+		{"parenttype": "Annual Filing Settings", "parent": company, "year": getdate(day).year},
+		"kleinunternehmer",
 	)
+	return None if status is None else bool(status)
+
+
+def _erp_germany_status():
+	"""ERP-Germany's function of the small-business status; None where the app or the function is not there."""
+	if ERP_GERMANY not in frappe.get_installed_apps():
+		return None
+	try:
+		return frappe.get_attr(ERP_GERMANY_SMALL_BUSINESS)
+	except AttributeError, ImportError:
+		return None
 
 
 def check_setup(context: setup.SetupContext) -> StepResult:

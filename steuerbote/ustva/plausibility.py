@@ -78,6 +78,7 @@ class Code(StrEnum):
 	RESIDENCE_OPEN = "SITZ-OFFEN"
 	RESIDENCE_CONFLICT = "SITZ-WIDERSPRUCH"
 	RESIDENCE_CASE_CONFLICT = "SITZ-STEUERFALL-WIDERSPRUCH"
+	EU_SERVICE_FROM_CASE = "KZ46-AUS-STEUERFALL"
 	EU_SERVICE_OUTSIDE = "KZ46-OHNE-EU-SITZ"
 	ACQUISITION_OUTSIDE_EU = "ERWERB-AUS-DRITTLAND"
 	OVERRIDE_STALE = "KORREKTUR-UEBERHOLT"
@@ -119,6 +120,7 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.RESIDENCE_OPEN: Severity.HINT,
 		Code.RESIDENCE_CONFLICT: Severity.HINT,
 		Code.RESIDENCE_CASE_CONFLICT: Severity.WARNING,
+		Code.EU_SERVICE_FROM_CASE: Severity.WARNING,
 		Code.EU_SERVICE_OUTSIDE: Severity.WARNING,
 		Code.ACQUISITION_OUTSIDE_EU: Severity.WARNING,
 		Code.OVERRIDE_STALE: Severity.ERROR,
@@ -585,6 +587,8 @@ RESIDENCE_CODES: MappingProxyType[Problem, Code] = MappingProxyType(
 		Problem.VAT_ID_PREFIX: Code.RESIDENCE_CONFLICT,
 		Problem.TEMPLATE_OTHER_FROM_MEMBER_STATE: Code.RESIDENCE_CONFLICT,
 		Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE: Code.RESIDENCE_CASE_CONFLICT,
+		Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID: Code.RESIDENCE_CASE_CONFLICT,
+		Problem.EU_SERVICE_FROM_TEMPLATE_CASE: Code.EU_SERVICE_FROM_CASE,
 		Problem.STATED_EU_SERVICE_OUTSIDE: Code.EU_SERVICE_OUTSIDE,
 		Problem.EU_SERVICE_ACCOUNT_OUTSIDE: Code.EU_SERVICE_OUTSIDE,
 		Problem.ACQUISITION_OUTSIDE_EU: Code.ACQUISITION_OUTSIDE_EU,
@@ -622,6 +626,17 @@ def residence_hints(findings: Iterable[Finding]) -> list[Hint]:
 			Hint(code, _sentence(_residence_text(finding)), voucher_type, voucher_no, finding.supplier)
 		)
 	return found
+
+
+CLASSIFY_THE_VOUCHER = "ordnen Sie den Beleg in der Kontenzuordnung unter „Einordnung nach § 13b UStG“ ein"
+
+
+def _case_line(classification: str) -> str:
+	return (
+		"eine sonstige Leistung aus dem übrigen Gemeinschaftsgebiet"
+		if classification == Classification.EU_SERVICE
+		else "eine andere Leistung nach § 13b Abs. 2 UStG"
+	)
 
 
 def _residence_text(finding: Finding) -> str:
@@ -668,12 +683,23 @@ def _residence_text(finding: Finding) -> str:
 				f"Lieferant {supplier} ist aber im übrigen Gemeinschaftsgebiet ansässig. Ist es eine sonstige Leistung "
 				f"nach § 3a Abs. 2 UStG, gehört sie in Kz {other}: {CLASSIFY}"
 			)
-		case Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE:
-			line = (
-				"eine sonstige Leistung aus dem übrigen Gemeinschaftsgebiet"
-				if facts[1] == Classification.EU_SERVICE
-				else "eine andere Leistung nach § 13b Abs. 2 UStG"
+		case Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID:
+			return (
+				f"Kz {kz}: Die Steuervorlage {facts[0]} ist nach ihrem Steuerfall {_case_line(facts[1])}, die USt-IdNr. "
+				f"des Lieferanten {supplier} beginnt aber mit {facts[3]} und deutet auf einen Sitz {RESIDENCES[facts[2]]}. "
+				f"Ohne Land des Lieferanten folgt Steuerbote dem Steuerfall und meldet die Bemessungsgrundlage in Kz {kz}. "
+				f"Pflegen Sie das Land des Lieferanten, oder {CLASSIFY_THE_VOUCHER}"
 			)
+		case Problem.EU_SERVICE_FROM_TEMPLATE_CASE:
+			return (
+				f"Kz {kz}: Beim Lieferanten {supplier} ist kein Sitz bekannt; der Steuerfall der Steuervorlage {facts[0]} "
+				"ordnet den Beleg als sonstige Leistung aus dem übrigen Gemeinschaftsgebiet ein, und Steuerbote meldet die "
+				f"Bemessungsgrundlage deshalb in Kz {kz}. Kz {kz} setzt einen im übrigen Gemeinschaftsgebiet ansässigen "
+				f"Unternehmer voraus (§ 13b Abs. 1 UStG): Pflegen Sie das Land des Lieferanten, sonst gehört der Beleg in "
+				f"Kz {other}"
+			)
+		case Problem.TEMPLATE_CASE_CONTRADICTS_RESIDENCE:
+			line = _case_line(facts[1])
 			return (
 				f"Kz {kz}: Die Steuervorlage {facts[0]} ist nach ihrem Steuerfall {line}, der Lieferant {supplier} ist "
 				f"aber {RESIDENCES[facts[2]]} ansässig. Steuerbote folgt dem Sitz und meldet die Bemessungsgrundlage in "
