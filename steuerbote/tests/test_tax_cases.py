@@ -183,10 +183,21 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 			year=2027,
 			kleinunternehmer=1,
 		)
-		self.assertTrue(tax_cases.is_small_business(COMPANY, date(2027, 3, 1)))
-		self.assertTrue(tax_cases.is_small_business(COMPANY, "2027-12-31"))
-		self.assertFalse(tax_cases.is_small_business(COMPANY, date(2026, 12, 31)))
-		self.assertFalse(tax_cases.is_small_business(OTHER_COMPANY, date(2027, 3, 1)))
+		insert_record(
+			"Annual Filing Year",
+			parent=COMPANY,
+			parenttype="Annual Filing Settings",
+			parentfield="years",
+			year=2028,
+			kleinunternehmer=0,
+		)
+		self.assertIs(tax_cases.is_small_business(COMPANY, date(2027, 3, 1)), True)
+		self.assertIs(tax_cases.is_small_business(COMPANY, "2027-12-31"), True)
+		self.assertIs(tax_cases.is_small_business(COMPANY, date(2028, 1, 1)), False)
+
+	def test_a_year_without_its_row_leaves_the_status_unknown(self):
+		self.assertIsNone(tax_cases.is_small_business(COMPANY, date(2026, 12, 31)))
+		self.assertIsNone(tax_cases.is_small_business(OTHER_COMPANY, date(2027, 3, 1)))
 
 	def test_the_step_offers_the_presets_and_passes_once_they_are_applied(self):
 		self.template(SALES, "Lieferung oder sonstige Leistung im Inland", rows=[("1776", 0), ("1771", 0)])
@@ -364,6 +375,28 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 		):
 			self.assertTrue(tax_cases.is_small_business(COMPANY, date(2026, 3, 1)))
 		self.assertEqual(asked, [(COMPANY, date(2026, 3, 1))])
+
+	def test_an_unknown_status_of_erp_germany_stays_unknown(self):
+		with (
+			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
+			patch.object(frappe, "get_attr", return_value=lambda company, on: None),
+		):
+			self.assertIsNone(tax_cases.is_small_business(COMPANY, date(2026, 3, 1)))
+
+	def test_an_erp_germany_without_the_function_leaves_the_year_table_to_answer(self):
+		insert_record(
+			"Annual Filing Year",
+			parent=COMPANY,
+			parenttype="Annual Filing Settings",
+			parentfield="years",
+			year=2029,
+			kleinunternehmer=1,
+		)
+		with (
+			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
+			patch.object(frappe, "get_attr", side_effect=AttributeError("is_small_business")),
+		):
+			self.assertIs(tax_cases.is_small_business(COMPANY, date(2029, 3, 1)), True)
 
 	def test_a_missing_day_of_the_small_business_status_is_refused(self):
 		for day in (None, ""):

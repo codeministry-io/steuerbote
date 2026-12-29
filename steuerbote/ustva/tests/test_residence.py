@@ -374,6 +374,52 @@ class TemplateCaseTest(TestCase):
 		)
 		self.assertEqual([finding.problem for finding in placement.findings], [Problem.NO_COUNTRY])
 
+	def test_an_eu_service_by_the_case_alone_is_a_warning(self):
+		nowhere = Supplier("Nebula Tools LLC")
+		placement = place("V1", voucher(nowhere, tax_template="EU", template_case=Classification.EU_SERVICE))
+		self.assertIn(
+			Finding(Problem.EU_SERVICE_FROM_TEMPLATE_CASE, "V1", "Nebula Tools LLC", ("EU",)),
+			placement.findings,
+		)
+		other = place("V1", voucher(nowhere, tax_template="Ausland", template_case=Classification.OTHER))
+		self.assertNotIn(
+			Problem.EU_SERVICE_FROM_TEMPLATE_CASE, [finding.problem for finding in other.findings]
+		)
+
+	def test_a_vat_id_prefix_against_the_case_is_a_contradiction_but_the_case_decides(self):
+		belfast = Supplier("Lagan Services Ltd", vat_id="XI123456789")
+		placement = place("V1", voucher(belfast, tax_template="EU", template_case=Classification.EU_SERVICE))
+		self.assertEqual(
+			(placement.classification, placement.source),
+			(Classification.EU_SERVICE, Source.TAX_TEMPLATE_CASE),
+		)
+		self.assertIn(
+			Finding(
+				Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID,
+				"V1",
+				"Lagan Services Ltd",
+				("EU", "EU Service", "third country", "XI"),
+			),
+			placement.findings,
+		)
+		self.assertNotIn(
+			Problem.EU_SERVICE_FROM_TEMPLATE_CASE, [finding.problem for finding in placement.findings]
+		)
+		vienna = Supplier("Wien Beratung GmbH", vat_id="ATU12345678")
+		other = place("V1", voucher(vienna, tax_template="Ausland", template_case=Classification.OTHER))
+		self.assertEqual(
+			[
+				finding.problem
+				for finding in other.findings
+				if finding.problem is Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID
+			],
+			[Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID],
+		)
+		agreeing = place("V1", voucher(vienna, tax_template="EU", template_case=Classification.EU_SERVICE))
+		self.assertNotIn(
+			Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID, [finding.problem for finding in agreeing.findings]
+		)
+
 	def test_a_row_of_the_mapping_wins_over_the_case(self):
 		facts = voucher(
 			BOSTON,

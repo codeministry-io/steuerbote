@@ -689,6 +689,39 @@ class ResidenceHintsTest(TestCase):
 		)
 		self.assertIn("Gehört der Beleg doch in Kz 46,", eu.text)
 
+	def test_an_eu_service_by_the_case_of_the_template_alone_is_a_warning(self):
+		hint = self.hint(
+			Problem.EU_SERVICE_FROM_TEMPLATE_CASE, "Leistung EU", supplier="Nebula Tools LLC", kennzahl="46"
+		)
+		self.assertEqual((hint.code, hint.severity), (Code.EU_SERVICE_FROM_CASE, Severity.WARNING))
+		self.assertEqual(
+			hint.text,
+			"Kz 46: Beim Lieferanten Nebula Tools LLC ist kein Sitz bekannt; der Steuerfall der Steuervorlage Leistung "
+			"EU ordnet den Beleg als sonstige Leistung aus dem übrigen Gemeinschaftsgebiet ein, und Steuerbote meldet die "
+			"Bemessungsgrundlage deshalb in Kz 46. Kz 46 setzt einen im übrigen Gemeinschaftsgebiet ansässigen "
+			"Unternehmer voraus (§ 13b Abs. 1 UStG): Pflegen Sie das Land des Lieferanten, sonst gehört der Beleg in Kz 84.",
+		)
+
+	def test_a_vat_id_against_the_case_of_the_template_is_a_warning(self):
+		hint = self.hint(
+			Problem.TEMPLATE_CASE_CONTRADICTS_VAT_ID,
+			"Leistung EU",
+			"EU Service",
+			"third country",
+			"XI",
+			supplier="Lagan Services Ltd",
+			kennzahl="46",
+		)
+		self.assertEqual((hint.code, hint.severity), (Code.RESIDENCE_CASE_CONFLICT, Severity.WARNING))
+		self.assertEqual(
+			hint.text,
+			"Kz 46: Die Steuervorlage Leistung EU ist nach ihrem Steuerfall eine sonstige Leistung aus dem übrigen "
+			"Gemeinschaftsgebiet, die USt-IdNr. des Lieferanten Lagan Services Ltd beginnt aber mit XI und deutet auf "
+			"einen Sitz im Drittlandsgebiet. Ohne Land des Lieferanten folgt Steuerbote dem Steuerfall und meldet die "
+			"Bemessungsgrundlage in Kz 46. Pflegen Sie das Land des Lieferanten, oder ordnen Sie den Beleg in der "
+			"Kontenzuordnung unter „Einordnung nach § 13b UStG“ ein.",
+		)
+
 	def test_an_eu_service_stated_for_a_supplier_outside_the_member_states(self):
 		hint = self.hint(Problem.STATED_EU_SERVICE_OUTSIDE, "supplier", "third country", kennzahl="46")
 		self.assertEqual((hint.code, hint.severity), (Code.EU_SERVICE_OUTSIDE, Severity.WARNING))
@@ -1061,6 +1094,7 @@ class HintsTest(TestCase):
 				Code.EU_SERVICE_OUTSIDE,
 				Code.ACQUISITION_OUTSIDE_EU,
 				Code.RESIDENCE_CASE_CONFLICT,
+				Code.EU_SERVICE_FROM_CASE,
 				Code.PERIOD_NOT_ENDED,
 				Code.ZM_WITHOUT_RHYTHM,
 				Code.ASSET_SALE_TAX_FREE,
@@ -1110,6 +1144,7 @@ class HintsTest(TestCase):
 				"SITZ-OFFEN",
 				"SITZ-WIDERSPRUCH",
 				"SITZ-STEUERFALL-WIDERSPRUCH",
+				"KZ46-AUS-STEUERFALL",
 				"KZ46-OHNE-EU-SITZ",
 				"ERWERB-AUS-DRITTLAND",
 				"KORREKTUR-UEBERHOLT",
