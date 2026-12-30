@@ -333,5 +333,38 @@ class ErpGermanyTest(TestCase):
 		job = self.jobs["without-erp-germany"]
 		self.assertNotIn("erp-germany", job)
 		self.assertIn("if bench --site test_site install-app steuerbote", job)
-		self.assertIn('grep -q "required_app = parse_app_name"', job)
+		self.assertNotIn("parse_app_name", job)
 		self.assertIn("list-apps | grep -q steuerbote", job)
+		self.assertIn("frappe.db.exists --args \"['DocType', 'VAT Return']\"", job)
+
+	def test_the_move_names_the_years_to_be_recorded(self):
+		job = self.jobs["move"]
+		self.assertIn("Years of the tax regime to be recorded on the company", job)
+		self.assertIn("Steuerbote E2E Ohne Status GmbH: tax_regimes", job)
+
+	def test_both_apps_change_in_one_migrate_from_an_erp_germany_without_the_identity(self):
+		job = self.jobs["move-owner-without-identity"]
+		self.assertIn("ref: 477331b950d4eac1fdaf4cea3f3d0e7bed654aee", job)
+		self.assertIn("ERP_GERMANY_WITHOUT_IDENTITY_COMMIT: 477331b950d4eac1fdaf4cea3f3d0e7bed654aee", job)
+		self.assertIn(f"ref: {self.env['ERP_GERMANY_COMMIT']}", job)
+		order = [
+			"bench --site test_site install-app erp_germany",
+			"bench --site test_site install-app steuerbote",
+			"steuerbote.tests.identity_move.old_facts.run",
+			"before.json",
+			'"$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/',
+			"bench --site test_site migrate",
+			"after.json",
+			"python -m steuerbote.tests.identity_move.compare",
+			"steuerbote.tests.identity_move.verify.run",
+		]
+		self.assertEqual([job.index(step) for step in order], sorted(job.index(step) for step in order))
+		self.assertEqual(job.count("bench --site test_site migrate"), 1)
+
+	def test_a_site_of_0_16_3_without_erp_germany_stops_before_anything_changes(self):
+		job = self.jobs["move-without-erp-germany"]
+		self.assertNotIn("erp-germany", job)
+		self.assertIn("if bench --site test_site migrate", job)
+		self.assertIn("Steuerbote now reads the legal and tax identity of a company from ERP-Germany", job)
+		self.assertIn('grep -q "Traceback"', job)
+		self.assertIn("'VAT Return Settings', 'Muster GmbH', 'tax_number'", job)

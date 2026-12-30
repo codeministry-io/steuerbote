@@ -14,16 +14,32 @@ BEFORE = {
 		"VAT Return/B": {"error": "ValidationError", "message": "before"},
 		"Annual Accounts/C": {"master_data": "x", "notes": {"error": "HeldBackError"}},
 	},
+	"calculations": {"VAT Return/A": {"status": "Bereit", "codes": {"hints": ["X"]}, "transmittable": "ok"}},
 	"deadlines": {"A": {"deadline": "2026-12-10"}},
 	"companies": {"Muster GmbH": {"2026": {"small_business": False, "permanent_extension": True}}},
 }
 
 
 class CompareTest(TestCase):
-	def test_equal_captures_differ_in_nothing(self):
+	def test_equal_captures_differ_in_nothing_and_the_facts_of_the_companies_are_left_to_verify(self):
+		after = json.loads(json.dumps(BEFORE))
+		after["companies"]["Muster GmbH"]["2026"]["permanent_extension"] = None
+		self.assertEqual(differences(BEFORE, after), ([], 3))
+
+	def test_an_error_must_keep_its_message(self):
 		after = json.loads(json.dumps(BEFORE))
 		after["documents"]["VAT Return/B"]["message"] = "after"
-		self.assertEqual(differences(BEFORE, after), ([], 3))
+		after["documents"]["Annual Accounts/C"]["notes"] = {"error": "HeldBackError", "message": "other"}
+		after["calculations"]["VAT Return/A"]["transmittable"] = {"error": "ValidationError", "message": "no"}
+		found, _ = differences(BEFORE, after)
+		self.assertEqual(
+			found,
+			[
+				"documents/Annual Accounts/C: notes message",
+				"documents/VAT Return/B: message",
+				"calculations/VAT Return/A: transmittable",
+			],
+		)
 
 	def test_names_each_difference_by_document_and_key(self):
 		after = json.loads(json.dumps(BEFORE))
@@ -32,7 +48,7 @@ class CompareTest(TestCase):
 		after["documents"]["Annual Accounts/C"]["notes"] = "y"
 		after["documents"]["VAT Return/D"] = DOCUMENT
 		after["deadlines"]["A"] = {"deadline": "2026-11-10"}
-		after["companies"]["Muster GmbH"]["2026"]["permanent_extension"] = None
+		after["calculations"]["VAT Return/A"]["codes"] = {"hints": ["BESTEUERUNG-UNBEKANNT", "X"]}
 		found, _ = differences(BEFORE, after)
 		self.assertEqual(
 			found,
@@ -41,8 +57,8 @@ class CompareTest(TestCase):
 				"documents/VAT Return/A: nutzdaten",
 				"documents/VAT Return/B: built after only",
 				"documents/VAT Return/D: only after",
+				"calculations/VAT Return/A: codes",
 				"deadlines/A: value",
-				"companies/Muster GmbH: value",
 			],
 		)
 		self.assertNotIn("9181", " ".join(found))
