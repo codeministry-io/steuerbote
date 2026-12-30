@@ -479,24 +479,26 @@ def _released(
 	return replace(result, unmapped=carried.still_blocked(result.unmapped, found)), found
 
 
-def regime_findings(company: str, day: date, regime: company_identity.Regime | None) -> tuple[Finding, ...]:
+def regime_findings(
+	company: str, day: date, regime: company_identity.Regime | None
+) -> tuple[form.Finding, ...]:
 	"""An error where the tax regime of the company on the first day of the year is unknown, since the return does not
 	assume whether the company is a Kleinunternehmer, and where it taxes by received consideration, which the return
 	does not compute (Kz 133 states vereinbarte Entgelte)."""
 	if regime is None:
 		return (
-			Finding(
+			form.Finding(
 				"SB-BESTEUERUNG-UNBEKANNT",
-				Severity.ERROR,
+				form.Severity.ERROR,
 				company_identity.REGIME_UNKNOWN,
 				(company, f"{day:%d.%m.%Y}"),
 			),
 		)
 	if regime.received_consideration:
 		return (
-			Finding(
+			form.Finding(
 				"SB-IST-VERSTEUERUNG",
-				Severity.ERROR,
+				form.Severity.ERROR,
 				company_identity.RECEIVED_CONSIDERATION,
 				(company, f"{day:%d.%m.%Y}"),
 			),
