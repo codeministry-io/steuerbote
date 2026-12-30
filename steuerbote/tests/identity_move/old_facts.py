@@ -71,16 +71,25 @@ def no_extension_next_year() -> None:
 
 
 def status_of_the_first_company() -> None:
-	"""The first company states its Kleinunternehmer status for the years of its Dauerfristverlängerung, so that the move
-	can write their regime; without it, they would stay unknown, as the move leaves a year without its status."""
-	company = data.COMPANY
-	if frappe.db.exists("Annual Filing Settings", company):
-		settings = frappe.get_doc("Annual Filing Settings", company)
-	else:
-		settings = frappe.get_doc(
-			{"doctype": "Annual Filing Settings", "company": company, "legal_form": "GmbH"}
+	"""Each company with rows of the Dauerfristverlängerung, the first and the one of the sent drafts, states its
+	Kleinunternehmer status for their years and the year after, so that the move can write their regime; without it,
+	they would stay unknown, as the move leaves a year without its status."""
+	companies = frappe.get_all(
+		"VAT Return Prepayment", filters={"parenttype": "VAT Return Settings"}, pluck="parent", distinct=True
+	)
+	for company in sorted(set(companies)):
+		years = frappe.get_all(
+			"VAT Return Prepayment",
+			filters={"parenttype": "VAT Return Settings", "parent": company},
+			pluck="year",
 		)
-	for year in (data.YEAR, data.YEAR + 1):
-		if not any(row.year == year for row in settings.years):
-			settings.append("years", {"year": year, "kleinunternehmer": 0})
-	settings.save(ignore_permissions=True)
+		if frappe.db.exists("Annual Filing Settings", company):
+			settings = frappe.get_doc("Annual Filing Settings", company)
+		else:
+			settings = frappe.get_doc(
+				{"doctype": "Annual Filing Settings", "company": company, "legal_form": "GmbH"}
+			)
+		for year in sorted({int(year) for year in years} | {data.YEAR, data.YEAR + 1}):
+			if not any(row.year == year for row in settings.years):
+				settings.append("years", {"year": year, "kleinunternehmer": 0})
+		settings.save(ignore_permissions=True)
