@@ -339,10 +339,14 @@ class ErpGermanyTest(TestCase):
 		self.assertIn("list-apps | grep -q steuerbote", job)
 		self.assertIn("frappe.db.exists --args \"['DocType', 'VAT Return']\"", job)
 
-	def test_no_move_job_skips_a_company(self):
+	def test_each_move_job_skips_exactly_the_company_erp_germany_refuses(self):
 		for name in ("move", "move-owner-without-identity", "move-erp-germany-after-steuerbote"):
 			with self.subTest(job=name):
-				self.assertIn('if grep -q "Steuerbote did not move its identity"', self.jobs[name])
+				self.assertIn('test "$(grep -c "Steuerbote did not move its identity"', self.jobs[name])
+				self.assertIn(
+					"Steuerbote E2E Abgelehnt GmbH: Steuerbote did not move its identity", self.jobs[name]
+				)
+				self.assertIn("set -o pipefail", self.jobs[name])
 
 	def test_the_move_names_the_years_to_be_recorded(self):
 		job = self.jobs["move"]

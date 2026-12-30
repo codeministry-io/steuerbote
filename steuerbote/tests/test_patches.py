@@ -4,11 +4,13 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.boot import get_bootinfo
 from frappe.modules.patch_handler import PatchType, get_patches_from_app
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days
 
 from steuerbote import identity_upgrade
+from steuerbote.deadlines.annual import Note
 from steuerbote.patches import fill_the_party_names_of_confirmations as party_names
 from steuerbote.patches import identity_move
 from steuerbote.patches import link_transmissions_to_their_document as transmissions
@@ -17,7 +19,8 @@ from steuerbote.patches import move_the_identity_to_erp_germany as move_patch
 from steuerbote.patches import require_erp_germany_with_the_identity as requirement
 from steuerbote.patches import set_the_basis_of_overrides as bases
 from steuerbote.patches import use_keys_for_kz_500 as kz500
-from steuerbote.tests.helpers import make_company, set_identity
+from steuerbote.steuerbote import company_identity, deadlines
+from steuerbote.tests.helpers import make_company, make_user, set_identity
 
 TRANSMISSION = "ELSTER Transmission"
 PATCH = "steuerbote.patches.link_transmissions_to_their_document"
@@ -377,6 +380,7 @@ class TestFillThePartyNamesOfConfirmations(IntegrationTestCase):
 REQUIREMENT_PATCH = "steuerbote.patches.require_erp_germany_with_the_identity"
 MOVE_PATCH = "steuerbote.patches.move_the_identity_to_erp_germany"
 MOVE_COMPANY = "Steuerbote Test Übernahme Identität GmbH"
+DESK_USER = "steuerbote-uebernahme@example.com"
 OLD = identity_move.Old(
 	vat={"state": "Bayern", "tax_number": "123/456/78901", "elster_tax_number": "9123045678901"},
 	first_day=date(2026, 1, 1),
@@ -439,8 +443,49 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		make_company(MOVE_COMPANY, "STUM")
 
 	def setUp(self):
-		self.addCleanup(frappe.db.set_default, identity_upgrade.NOT_MOVED, "")
+		self.addCleanup(identity_upgrade._store_not_moved, {})
 		self.addCleanup(set_identity, MOVE_COMPANY, tax_registrations=[])
+
+	def test_the_list_of_companies_not_moved_reaches_no_boot_and_holds_no_names(self):
+		"""Frappe sends the global defaults to every desk user at login: the list lies beside them, readable by the
+		server code of Steuerbote einrichten only, and names a row by its kind and validity, never by a person."""
+		row = identity_move.row_label(
+			"shareholders",
+			{"shareholder_name": "Max Mustermann", "kind": "Natural Person", "from_date": "2020-01-01"},
+		)
+		sentence = identity_move.refusal(MOVE_COMPANY, "Shareholders", row, "tax_id_number.form")
+		identity_upgrade._store_not_moved({MOVE_COMPANY: [sentence]})
+		self.assertEqual(identity_upgrade.not_moved(), {MOVE_COMPANY: [sentence]})
+		self.assertNotIn("Mustermann", sentence)
+		make_user(DESK_USER, "Accounts User")
+		self.assertNotIn(identity_upgrade.NOT_MOVED, frappe.defaults.get_defaults())
+		self.assertNotIn(identity_upgrade.NOT_MOVED, frappe.defaults.get_defaults(DESK_USER))
+		with self.set_user(DESK_USER):
+			boot = frappe.as_json(get_bootinfo())
+		self.assertNotIn(identity_upgrade.NOT_MOVED, boot)
+		self.assertNotIn("tax_id_number", boot)
+		self.assertNotIn(sentence, boot)
+
+	def test_a_waiting_company_says_so_in_its_refusals_its_deadlines_and_at_the_top_of_the_setup(self):
+		"""The data of a company the move skipped waits under Identity from Steuerbote 0.16: a filing that refuses for a
+		missing Steuernummer, the deadline list and Steuerbote einrichten point there, the step first."""
+		identity_upgrade._store_not_moved({MOVE_COMPANY: ["refused"]})
+		with self.assertRaises(frappe.ValidationError) as refused:
+			company_identity.required_tax_number(MOVE_COMPANY, date(2026, 3, 31), company_identity.Scope.VAT)
+		self.assertIn("Identity from Steuerbote 0.16", str(refused.exception))
+		self.assertIn("Move Again", str(refused.exception))
+		self.assertIn("Identity from Steuerbote 0.16", company_identity.maintain(MOVE_COMPANY))
+		result = identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY))
+		self.assertTrue(result.urgent)
+		other = identity_upgrade.check_setup(frappe._dict(company="Steuerbote Test Andere GmbH"))
+		self.assertTrue(other.urgent)
+		self.assertIn(MOVE_COMPANY, str(other.notes[0].values))
+		self.assertEqual(deadlines.waiting_notes(MOVE_COMPANY), (Note.IDENTITY_WAITS,))
+		self.assertIn("Identity from Steuerbote 0.16", deadlines.note_texts()[Note.IDENTITY_WAITS])
+		identity_upgrade._store_not_moved({})
+		self.assertNotIn("Identity from Steuerbote 0.16", company_identity.maintain(MOVE_COMPANY))
+		self.assertEqual(deadlines.waiting_notes(MOVE_COMPANY), ())
+		self.assertFalse(identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY)).urgent)
 
 	def test_runs_after_the_model_sync_and_not_after_migrate(self):
 		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
@@ -491,7 +536,7 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		"""The other companies move; the refused one keeps its old values in the old columns, the Error Log and the
 		output name it with what to enter by hand, never a number, and Steuerbote einrichten lists it with an action
 		that moves it again."""
-		frappe.db.set_default(identity_upgrade.NOT_MOVED, "")
+		identity_upgrade._store_not_moved({})
 		refusing = patch(
 			"frappe.model.document.Document.save", side_effect=frappe.ValidationError("123/456/78901 refused")
 		)
@@ -586,7 +631,8 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		sentences = identity_upgrade.refusals("Muster GmbH", found)
 		self.assertEqual(len(sentences), 5)
 		self.assertIn("the row Tax Number valid from 2026-01-01 of Tax Registrations", sentences[0])
-		self.assertIn("the row „Max Mustermann“ from 2020-01-01 of Shareholders", sentences[2])
+		self.assertIn("the row Shareholder from 2020-01-01 of Shareholders", sentences[2])
+		self.assertFalse([sentence for sentence in sentences if "Mustermann" in sentence])
 		for sentence, value in zip(sentences, ("12/345/67890", "DE1", "123", "1234", "DE12345"), strict=True):
 			self.assertNotIn(value, sentence)
 

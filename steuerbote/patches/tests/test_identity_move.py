@@ -8,6 +8,7 @@ from steuerbote.patches.identity_move import (
 	CONFLICT,
 	DERIVED,
 	NOT_AN_OPTION,
+	OPEN_BEFORE_FIRST,
 	OPEN_FROM,
 	TO_RECORD,
 	VAT_ID_KEPT,
@@ -441,13 +442,15 @@ class FilingYearsTest(TestCase):
 class RefusalTest(TestCase):
 	def test_names_table_and_row_by_its_content_never_the_value(self):
 		row = move.row_label(
-			"shareholders", {"shareholder_name": "Max Mustermann", "from_date": date(2020, 1, 1)}
+			"shareholders",
+			{"shareholder_name": "Max Mustermann", "kind": "Natural Person", "from_date": date(2020, 1, 1)},
 		)
 		self.assertEqual(
 			move.refusal("Muster GmbH", "Shareholders", row, "tax_id_number.form"),
 			"Muster GmbH: ERP-Germany refuses a value that is no steuerliche Identifikationsnummer in the row "
-			"„Max Mustermann“ from 2020-01-01 of Shareholders; enter it on the tab Legal and Tax of the company by hand.",
+			"Natural Person from 2020-01-01 of Shareholders; enter it on the tab Legal and Tax of the company by hand.",
 		)
+		self.assertNotIn("Mustermann", row)
 		self.assertIn(
 			"Tax Registrations;", move.refusal("Muster GmbH", "Tax Registrations", None, "vat_id.form")
 		)
@@ -461,7 +464,7 @@ class RefusalTest(TestCase):
 		)
 		self.assertEqual(
 			move.row_label("establishments", {"municipality": "Musterstadt", "from_date": DAY}),
-			"„Musterstadt“ from 2026-01-01",
+			"Betriebsstätte from 2026-01-01",
 		)
 
 
@@ -506,7 +509,7 @@ class OpenFromTest(TestCase):
 		self.assertEqual(max(row["to_date"] for row in found.rows["tax_regimes"]), date(2027, 12, 31))
 
 	def test_without_any_row_it_names_the_first_day_of_the_company(self):
-		found = plan(old(filing_years=[2026]), Target())
+		found = plan(old(filing_years=[2026], established=DAY), Target())
 		self.assertIn(Note(OPEN_FROM, "tax_regimes", day=DAY), found.notes)
 
 	def test_an_open_ended_row_of_the_company_leaves_nothing_open(self):
@@ -520,6 +523,26 @@ class OpenFromTest(TestCase):
 
 	def test_without_vat_return_settings_and_rows_nothing_is_named(self):
 		self.assertFalse([note for note in plan(old(vat=None), Target()).notes if note.kind == OPEN_FROM])
+
+	def test_without_a_date_of_establishment_it_asks_for_it_before_a_row_from_1_january(self):
+		"""A year whose first row starts after 1 January, or a company with filings and no row at all, while the company
+		holds no date of establishment: whether it existed on 1 January is unknown, so the note asks for the date of
+		establishment, or a row from 1 January only if the company existed then."""
+		present = [
+			{"from_date": date(2026, 7, 1), "to_date": None, "small_business": 0, "permanent_extension": 0}
+		]
+		found = plan(old(filing_years=[2026]), Target(tables={"tax_regimes": present}))
+		(note,) = [note for note in found.notes if note.kind == OPEN_BEFORE_FIRST]
+		self.assertEqual(note.day, date(2026, 1, 1))
+		text = note.text("Muster GmbH")
+		self.assertIn("date of establishment", text)
+		self.assertIn("if the company existed then", text)
+		founded = plan(
+			old(filing_years=[2026], established=date(2026, 7, 1)), Target(tables={"tax_regimes": present})
+		)
+		self.assertFalse([note for note in founded.notes if note.kind == OPEN_BEFORE_FIRST])
+		without_rows = plan(old(filing_years=[2026]), Target())
+		self.assertIn(OPEN_BEFORE_FIRST, [note.kind for note in without_rows.notes])
 
 	def test_the_text_says_what_to_enter_and_comes_first(self):
 		note = Note(OPEN_FROM, "tax_regimes", day=date(2028, 1, 1))
