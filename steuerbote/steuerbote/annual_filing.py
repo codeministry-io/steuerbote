@@ -615,7 +615,7 @@ class AnnualFiling(Filing):
 
 	def annual_print(self) -> dict[str, Any]:
 		"""What the shared includes of the print formats read (templates/includes/annual_filing)."""
-		shown = self.shown_tax_number()
+		number = self.shown_tax_number()
 		columns = self.LINE_COLUMNS
 		shown = printed_findings(
 			self.get(FINDINGS_TABLE) or (), all_hints=bool(cint(frappe.form_dict.get("all_hints")))
@@ -628,9 +628,9 @@ class AnnualFiling(Filing):
 		return {
 			"accounts": self.LIFECYCLE.submitted_by_hand,
 			"mein_elster": self.transmits and MEIN_ELSTER in self.FILED_OUTSIDE,
-			"tax_number": shown.number if shown else None,
-			"elster_tax_number": shown.elster if shown else None,
-			"tax_office": shown.tax_office if shown else None,
+			"tax_number": number.number if number else None,
+			"elster_tax_number": number.elster if number else None,
+			"tax_office": number.tax_office if number else None,
 			"findings": shown["findings"],
 			"errors": shown["errors"],
 			"hint_kinds": shown["hint_kinds"],

@@ -218,6 +218,8 @@ def filing_tax_number(doc, scope: Scope) -> TaxNumber | None:
 		return None
 	if not frappe.has_permission(doc.get("doctype"), "read", doc=doc if isinstance(doc, Document) else None):
 		return None
+	if not frappe.db.exists("Company", doc.get("company")):
+		return None
 	return tax_number(doc.get("company"), filing_day(doc), scope)
 
 

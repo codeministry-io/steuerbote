@@ -115,15 +115,22 @@ def move(company: str) -> identity_move.Plan:
 	for table, rows in found.rows.items():
 		for row in rows:
 			doc.append(table, row)
+	# The save writes only the identity: ERPNext makes a chart of accounts and warehouses on saving a company that has
+	# no accounts, which is not the patch's to do.
+	ignore_chart_of_accounts = frappe.local.flags.ignore_chart_of_accounts
+	frappe.local.flags.ignore_chart_of_accounts = True
 	try:
 		doc.save(ignore_permissions=True)
-	except frappe.ValidationError:
+	except frappe.ValidationError as error:
 		frappe.local.message_log = []
 		written = ", ".join([*found.fields, *found.rows])
 		raise frappe.ValidationError(
-			f"ERP-Germany refuses the legal and tax identity Steuerbote held for {company} ({written}). Enter it on "
-			f"the tab Legal and Tax of the company by hand, then run bench migrate again."
+			f"ERP-Germany or ERPNext refuses the legal and tax identity Steuerbote held for {company} ({written}; "
+			f"{type(error).__name__}). Enter it on the tab Legal and Tax of the company by hand, then run bench migrate "
+			"again."
 		) from None
+	finally:
+		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
 	return found
 
 

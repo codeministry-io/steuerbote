@@ -238,6 +238,8 @@ def own_vat_id(company: str) -> str | None:
 	"""The company's own German USt-IdNr. as the confirmations and the Zusammenfassende Meldung write it: ERPNext's Tax
 	ID of the company where it is a German USt-IdNr. with a check digit that fits, by the check of erp_germany.tax_ids;
 	None otherwise, since the BZSt and ERiC refuse any other. It has no period, so the day is today's."""
+	if not company or not frappe.db.exists("Company", company):
+		return None
 	value = company_identity.vat_id(company, getdate())
 	if not value or frappe.get_attr(f"{company_identity.TAX_IDS}.validate")("vat_id", value):
 		return None
