@@ -7,10 +7,12 @@ from frappe.modules.patch_handler import PatchType, get_patches_from_app
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days
 
+from steuerbote import identity_upgrade
 from steuerbote.patches import fill_the_party_names_of_confirmations as party_names
+from steuerbote.patches import identity_move
 from steuerbote.patches import link_transmissions_to_their_document as transmissions
 from steuerbote.patches import mark_the_bases_of_earlier_overrides_unknown as unknown_bases
-from steuerbote.patches import move_the_identity_to_erp_germany as move
+from steuerbote.patches import require_erp_germany_with_the_identity as requirement
 from steuerbote.patches import set_the_basis_of_overrides as bases
 from steuerbote.patches import use_keys_for_kz_500 as kz500
 
@@ -369,27 +371,109 @@ class TestFillThePartyNamesOfConfirmations(IntegrationTestCase):
 		)
 
 
-IDENTITY_PATCH = "steuerbote.patches.move_the_identity_to_erp_germany"
+REQUIREMENT_PATCH = "steuerbote.patches.require_erp_germany_with_the_identity"
 
 
-class TestMoveTheIdentityToErpGermany(IntegrationTestCase):
-	"""The move of the identity runs before the model sync removes the old fields; the job of tests.yml that moves a
-	site from Steuerbote 0.16.3 proves it on the data of that release. A site made by this release has no old field,
-	so the patch finds nothing to write there."""
+class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
+	"""bench migrate requires ERP-Germany with the identity before the model sync and stops with one sentence and no
+	change otherwise; the jobs of tests.yml run it on a site of 0.16.3 without ERP-Germany and with one without the
+	identity."""
 
 	def test_runs_before_the_model_sync(self):
-		self.assertIn(IDENTITY_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
-		self.assertNotIn(IDENTITY_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
+		self.assertIn(REQUIREMENT_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
+		self.assertNotIn(REQUIREMENT_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
 
-	def test_finds_nothing_to_move_on_a_site_of_this_release(self):
-		for company in move.companies():
-			with self.subTest(company=company):
-				self.assertTrue(move.move(company).empty)
+	def test_passes_with_erp_germany_and_its_identity(self):
+		self.assertIsNone(requirement.missing())
+		requirement.execute()
 
-	def test_refuses_to_run_without_erp_germany(self):
-		apps = ["frappe", "erpnext", "steuerbote"]
-		with (
-			patch.object(frappe, "get_installed_apps", return_value=apps),
-			self.assertRaisesRegex(frappe.ValidationError, "install-app erp_germany"),
+	def test_stops_with_one_sentence_without_erp_germany_or_its_identity(self):
+		without_app = patch.object(
+			frappe, "get_installed_apps", return_value=["frappe", "erpnext", "steuerbote"]
+		)
+		without_identity = patch.object(frappe, "get_attr", side_effect=AttributeError("tax_regimes"))
+		for cause, state in (
+			(without_app, requirement.NOT_INSTALLED),
+			(without_identity, requirement.WITHOUT_IDENTITY),
 		):
-			move.execute()
+			with (
+				self.subTest(state=state),
+				cause,
+				patch.object(frappe.db, "rollback"),
+				patch("click.echo") as echo,
+				self.assertRaises(SystemExit),
+			):
+				requirement.execute()
+			sentence = echo.call_args.args[0]
+			self.assertIn(state, sentence)
+			self.assertIn("0a7237057d519a80a8a95cf2ccaf32653eb5b1b4", sentence)
+			self.assertIn("nothing has changed on the site", sentence)
+
+
+class TestIdentityUpgrade(IntegrationTestCase):
+	"""The move in after_migrate. A site made by this release has no old value, so it only sets the marker; the job
+	of tests.yml that moves a site from 0.16.3 proves the move on the data of that release."""
+
+	def test_a_site_of_this_release_only_sets_the_marker(self):
+		self.assertFalse(identity_upgrade.has_old_values())
+		self.assertTrue(identity_upgrade.identity_ready())
+		frappe.db.set_default(identity_upgrade.MARKER, "")
+		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
+		with patch.object(identity_upgrade, "move") as move:
+			identity_upgrade.after_migrate()
+		move.assert_not_called()
+		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
+
+	def test_waits_for_erp_germany_when_it_runs_later_and_stops_when_it_is_too_old(self):
+		frappe.db.set_default(identity_upgrade.MARKER, "")
+		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
+		later = ["frappe", "erpnext", "steuerbote", "erp_germany"]
+		earlier = ["frappe", "erpnext", "erp_germany", "steuerbote"]
+		with (
+			patch.object(identity_upgrade, "has_old_values", return_value=True),
+			patch.object(identity_upgrade, "identity_ready", return_value=False),
+			patch.object(identity_upgrade, "move") as move,
+			patch.object(frappe.db, "rollback"),
+			patch("click.echo") as echo,
+		):
+			with patch.object(frappe, "get_installed_apps", return_value=later):
+				identity_upgrade.after_migrate()
+			self.assertIn("next bench migrate", echo.call_args.args[0])
+			self.assertFalse(frappe.db.get_default(identity_upgrade.MARKER))
+			with (
+				patch.object(frappe, "get_installed_apps", return_value=earlier),
+				self.assertRaises(SystemExit),
+			):
+				identity_upgrade.after_migrate()
+			self.assertIn("Update it to ERP-Germany", echo.call_args.args[0])
+			move.assert_not_called()
+
+	def test_asks_erp_germany_to_create_its_fields_where_it_offers_the_function(self):
+		ensure = patch("frappe.get_attr", return_value=lambda: None)
+		with ensure as get_attr:
+			identity_upgrade._ensure_identity_fields()
+		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_FIELDS)
+		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_fields")):
+			identity_upgrade._ensure_identity_fields()
+
+	def test_names_a_refused_value_by_table_and_row_never_the_value(self):
+		found = identity_move.Plan(
+			fields={"tax_id": "DE12345"},
+			rows={
+				"tax_registrations": [
+					{"kind": "Tax Number", "number": "12/345/67890", "state": "Bayern"},
+					{"kind": "Economic ID", "number": "DE1"},
+				],
+				"shareholders": [{"tax_id_number": "123", "tax_number": "9123045678901"}],
+				"establishments": [{"municipality_key": "1234"}],
+			},
+		)
+		sentences = identity_upgrade.refusals("Muster GmbH", found)
+		self.assertEqual(len(sentences), 5)
+		self.assertIn("row 1 of Tax Registrations", sentences[0])
+		self.assertIn("row 1 of Shareholders", sentences[2])
+		for sentence, value in zip(sentences, ("12/345/67890", "DE1", "123", "1234", "DE12345"), strict=True):
+			self.assertNotIn(value, sentence)
+
+	def test_reads_no_entered_vat_id_on_a_site_of_this_release(self):
+		self.assertIsNone(identity_upgrade.old_entered_vat_id("Muster GmbH"))
