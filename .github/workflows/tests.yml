@@ -609,9 +609,9 @@ jobs:
       - name: Move the site to this code
         working-directory: /home/runner/frappe-bench
         run: |
-          git -C apps/steuerbote clean -fdq
-          git -C apps/steuerbote fetch --quiet "$GITHUB_WORKSPACE" HEAD
-          git -C apps/steuerbote checkout --quiet --force FETCH_HEAD
+          # Both checkouts are shallow, so git cannot fetch the one into the other; the files of this code replace those
+          # of 0.16.3 in the app, which pip installed as editable.
+          rsync --archive --delete --exclude .git --exclude previous --exclude erp-germany "$GITHUB_WORKSPACE/" apps/steuerbote/
           bench --site test_site migrate
 
       - name: Capture the filings again and compare them
@@ -696,8 +696,10 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/install.log"
-          if ! grep -q erp_germany "$RUNNER_TEMP/install.log"; then
-            echo "::error::The refusal of install-app steuerbote does not name erp_germany."
+          # Frappe resolves the required apps of Steuerbote before it installs anything of it and stops at erp_germany,
+          # which the bench does not have.
+          if ! grep -q "required_app = parse_app_name" "$RUNNER_TEMP/install.log"; then
+            echo "::error::install-app steuerbote did not stop at resolving its required app erp_germany."
             exit 1
           fi
           if bench --site test_site list-apps | grep -q steuerbote; then

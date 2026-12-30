@@ -396,7 +396,7 @@ def shareholders(company: str) -> list[rules.Shareholder]:
 					foreign_id=_text(row.foreign_tax_id),
 					street=_text(row.street),
 					postal_code_and_town=_text(
-						" ".join(filter(None, (_text(row.postal_code), _text(row.town))))
+						" ".join(part for part in (_text(row.postal_code), _text(row.town)) if part)
 					),
 				)
 			)

@@ -191,14 +191,20 @@ def set_identity(company: str, **values) -> Document:
 	"""Give the company its legal and tax identity in the fields of ERP-Germany: plain fields such as legal_form,
 	business_purpose, registered_office, the filing_* address and tax_id, and the child tables tax_registrations,
 	tax_regimes, officers, shareholders and establishments as lists of dictionaries. A table given replaces its rows,
-	what is not given stays."""
+	what is not given stays. A company of the tests has only the accounts it needs, so the save keeps ERPNext from making
+	its chart of accounts and warehouses, as make_company does."""
 	doc = frappe.get_doc("Company", company)
 	for fieldname, value in values.items():
 		if isinstance(value, list | tuple):
 			doc.set(fieldname, [dict(row) for row in value])
 		else:
 			doc.set(fieldname, value)
-	doc.save(ignore_permissions=True)
+	ignore_chart_of_accounts = frappe.local.flags.ignore_chart_of_accounts
+	frappe.local.flags.ignore_chart_of_accounts = True
+	try:
+		doc.save(ignore_permissions=True)
+	finally:
+		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
 	return doc
 
 

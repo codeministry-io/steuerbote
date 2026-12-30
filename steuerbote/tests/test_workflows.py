@@ -333,5 +333,5 @@ class ErpGermanyTest(TestCase):
 		job = self.jobs["without-erp-germany"]
 		self.assertNotIn("erp-germany", job)
 		self.assertIn("if bench --site test_site install-app steuerbote", job)
-		self.assertIn("grep -q erp_germany", job)
+		self.assertIn('grep -q "required_app = parse_app_name"', job)
 		self.assertIn("list-apps | grep -q steuerbote", job)
