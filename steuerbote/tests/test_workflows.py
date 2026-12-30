@@ -361,6 +361,24 @@ class ErpGermanyTest(TestCase):
 		self.assertEqual([job.index(step) for step in order], sorted(job.index(step) for step in order))
 		self.assertEqual(job.count("bench --site test_site migrate"), 1)
 
+	def test_one_migrate_moves_where_erp_germany_comes_after_steuerbote_in_the_installed_apps(self):
+		job = self.jobs["move-erp-germany-after-steuerbote"]
+		order = [
+			"bench --site test_site install-app steuerbote",
+			"bench --site test_site install-app erp_germany",
+			"apps.index('steuerbote') < apps.index('erp_germany')",
+			"steuerbote.tests.identity_move.old_facts.run",
+			"before.json",
+			'"$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/',
+			"bench --site test_site migrate",
+			"no tax regime is recorded from",
+			"after.json",
+			"python -m steuerbote.tests.identity_move.compare",
+			"steuerbote.tests.identity_move.verify.run",
+		]
+		self.assertEqual([job.index(step) for step in order], sorted(job.index(step) for step in order))
+		self.assertEqual(job.count("bench --site test_site migrate"), 1)
+
 	def test_a_site_of_0_16_3_without_erp_germany_stops_before_anything_changes(self):
 		job = self.jobs["move-without-erp-germany"]
 		self.assertNotIn("erp-germany", job)

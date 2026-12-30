@@ -17,7 +17,19 @@ BEFORE = {
 	"calculations": {"VAT Return/A": {"status": "Bereit", "codes": {"hints": ["X"]}, "transmittable": "ok"}},
 	"deadlines": {"A": {"deadline": "2026-12-10"}},
 	"companies": {"Muster GmbH": {"2026": {"small_business": False, "permanent_extension": True}}},
+	"companies_of": {"VAT Return/A": "Muster GmbH"},
 }
+NO_STATUS = "Steuerbote E2E Ohne Status GmbH"
+
+
+def with_no_status_draft(capture: dict, codes: list[str], built: object = DOCUMENT) -> dict:
+	"""A capture with a draft Voranmeldung of the company that never stated its Kleinunternehmer status."""
+	capture = json.loads(json.dumps(capture))
+	capture["documents"]["VAT Return/N"] = built
+	capture["calculations"]["VAT Return/N"] = {"status": "Bereit", "codes": {"hints": codes}}
+	capture["deadlines"]["N"] = {"deadline": "2026-04-10"}
+	capture["companies_of"].update({"VAT Return/N": NO_STATUS, "N": NO_STATUS})
+	return capture
 
 
 class CompareTest(TestCase):
@@ -63,12 +75,38 @@ class CompareTest(TestCase):
 		)
 		self.assertNotIn("9181", " ".join(found))
 
+	def test_the_company_without_a_status_must_be_refused_after_the_move(self):
+		"""Its regime is unknown after the move, so a fresh Berechnen of its draft must name BESTEUERUNG-UNBEKANNT, which
+		it did not before; its other parts may change with that."""
+		before = with_no_status_draft(BEFORE, [])
+		after = with_no_status_draft(
+			BEFORE, ["BESTEUERUNG-UNBEKANNT"], {"error": "ValidationError", "message": "x"}
+		)
+		after["deadlines"]["N"] = {"deadline": "2026-05-10"}
+		self.assertEqual(differences(before, after), ([], 3))
+		self.assertEqual(
+			differences(before, with_no_status_draft(BEFORE, []))[0],
+			["calculations/VAT Return/N: refusal BESTEUERUNG-UNBEKANNT missing after the move"],
+		)
+
+	def test_the_company_without_a_status_needs_a_draft(self):
+		after = json.loads(json.dumps(BEFORE))
+		self.assertEqual(
+			differences(BEFORE, after, require_refused=True)[0],
+			[f"calculations: no draft of {NO_STATUS}"],
+		)
+
 	def test_the_exit_code_fails_a_difference_and_a_capture_without_a_built_document(self):
 		with TemporaryDirectory() as directory:
 			paths = [Path(directory) / name for name in ("before.json", "after.json", "empty.json")]
-			paths[0].write_text(json.dumps(BEFORE), encoding="utf-8")
-			paths[1].write_text(json.dumps({**BEFORE, "deadlines": {}}), encoding="utf-8")
+			before = with_no_status_draft(BEFORE, [])
+			after = with_no_status_draft(BEFORE, ["BESTEUERUNG-UNBEKANNT"])
+			paths[0].write_text(json.dumps(before), encoding="utf-8")
+			paths[1].write_text(json.dumps({**before, "deadlines": {}}), encoding="utf-8")
+			paths.append(Path(directory) / "refused.json")
+			paths[3].write_text(json.dumps(after), encoding="utf-8")
 			paths[2].write_text(json.dumps({}), encoding="utf-8")
-			self.assertEqual(main([str(paths[0]), str(paths[0])]), 0)
+			self.assertEqual(main([str(paths[0]), str(paths[3])]), 0)
+			self.assertEqual(main([str(paths[0]), str(paths[0])]), 1)
 			self.assertEqual(main([str(paths[0]), str(paths[1])]), 1)
 			self.assertEqual(main([str(paths[2]), str(paths[2])]), 1)
