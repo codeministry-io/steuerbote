@@ -10,6 +10,7 @@ from frappe.utils import add_days
 from steuerbote.patches import fill_the_party_names_of_confirmations as party_names
 from steuerbote.patches import link_transmissions_to_their_document as transmissions
 from steuerbote.patches import mark_the_bases_of_earlier_overrides_unknown as unknown_bases
+from steuerbote.patches import move_the_identity_to_erp_germany as move
 from steuerbote.patches import set_the_basis_of_overrides as bases
 from steuerbote.patches import use_keys_for_kz_500 as kz500
 
@@ -366,3 +367,29 @@ class TestFillThePartyNamesOfConfirmations(IntegrationTestCase):
 				"Steuerbote Test Name O": None,
 			},
 		)
+
+
+IDENTITY_PATCH = "steuerbote.patches.move_the_identity_to_erp_germany"
+
+
+class TestMoveTheIdentityToErpGermany(IntegrationTestCase):
+	"""The move of the identity runs before the model sync removes the old fields; the job of tests.yml that moves a
+	site from Steuerbote 0.16.3 proves it on the data of that release. A site made by this release has no old field,
+	so the patch finds nothing to write there."""
+
+	def test_runs_before_the_model_sync(self):
+		self.assertIn(IDENTITY_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
+		self.assertNotIn(IDENTITY_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
+
+	def test_finds_nothing_to_move_on_a_site_of_this_release(self):
+		for company in move.companies():
+			with self.subTest(company=company):
+				self.assertTrue(move.move(company).empty)
+
+	def test_refuses_to_run_without_erp_germany(self):
+		apps = ["frappe", "erpnext", "steuerbote"]
+		with (
+			patch.object(frappe, "get_installed_apps", return_value=apps),
+			self.assertRaisesRegex(frappe.ValidationError, "install-app erp_germany"),
+		):
+			move.execute()
