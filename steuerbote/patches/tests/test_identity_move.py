@@ -557,3 +557,22 @@ class OpenFromTest(TestCase):
 		self.assertIn("without an end date", text)
 		self.assertIn("holds until it is changed", text)
 		self.assertEqual(move.ordered([Note(CONFLICT, "tax_id"), note])[0], note)
+
+
+class DerivedMarkerTest(TestCase):
+	"""ERP-Germany marks a row whose first day an app's move derived (first_day_derived), on the tables its describe()
+	lists; the move sets it on the registrations it writes from the derived first day, and nowhere else."""
+
+	def test_marks_the_registrations_where_erp_germany_offers_the_field(self):
+		marked = plan(old(), Target(derived_marker_tables=frozenset({"tax_registrations", "tax_regimes"})))
+		rows = marked.rows["tax_registrations"]
+		self.assertTrue(rows)
+		self.assertTrue(all(row[move.FIRST_DAY_DERIVED] == 1 for row in rows))
+		for table in ("tax_regimes", "officers", "shareholders", "establishments"):
+			for row in marked.rows.get(table, ()):
+				with self.subTest(table=table):
+					self.assertNotIn(move.FIRST_DAY_DERIVED, row)
+
+	def test_leaves_the_field_out_where_erp_germany_does_not_offer_it(self):
+		unmarked = plan(old(), Target())
+		self.assertTrue(all(move.FIRST_DAY_DERIVED not in row for row in unmarked.rows["tax_registrations"]))

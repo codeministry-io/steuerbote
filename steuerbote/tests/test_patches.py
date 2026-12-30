@@ -430,6 +430,24 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 			self.assertIn("094ac787f73c58843fc70c638847e14f70ec7acd", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
 
+	def test_any_failure_of_describe_is_an_erp_germany_that_is_not_ready(self):
+		"""A describe() that fails before ERP-Germany's model sync, such as one that reads child DocTypes not made yet,
+		stops with the same sentence and names only the class of the failure, never a traceback or a value."""
+		failing = patch(
+			requirement.DESCRIBE, side_effect=frappe.DoesNotExistError("Company Tax Registration 4711")
+		)
+		with (
+			failing,
+			patch.object(frappe.db, "rollback"),
+			patch("click.echo") as echo,
+			self.assertRaises(SystemExit),
+		):
+			requirement.execute()
+		printed = " ".join(call.args[0] for call in echo.call_args_list)
+		self.assertIn(requirement.WITHOUT_IDENTITY, printed)
+		self.assertIn("DoesNotExistError", printed)
+		self.assertNotIn("4711", printed)
+
 
 class TestIdentityUpgrade(IntegrationTestCase):
 	"""The move in the post_model_sync patch move_the_identity_to_erp_germany, as ERP-Germany documents it for a sister
@@ -501,6 +519,17 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(rest.values, (", ".join(sorted(others)),))
 		other = identity_upgrade.check_setup(frappe._dict(company=others[0]))
 		self.assertEqual([note.values[-1].count(MOVE_COMPANY) for note in other.notes[1:]], [1])
+
+	def test_reads_the_tables_of_the_derived_mark_from_describe(self):
+		offered = {"row_fields": {"first_day_derived": ["tax_registrations", "tax_regimes"]}}
+		with patch(identity_upgrade.DESCRIBE, return_value=offered):
+			self.assertEqual(
+				identity_upgrade.derived_marker_tables(), frozenset({"tax_registrations", "tax_regimes"})
+			)
+		with patch(identity_upgrade.DESCRIBE, return_value={"interface": 1}):
+			self.assertEqual(identity_upgrade.derived_marker_tables(), frozenset())
+		with patch(identity_upgrade.DESCRIBE, side_effect=frappe.DoesNotExistError("x")):
+			self.assertEqual(identity_upgrade.derived_marker_tables(), frozenset())
 
 	def test_runs_after_the_model_sync_and_not_after_migrate(self):
 		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
