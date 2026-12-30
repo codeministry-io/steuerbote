@@ -427,7 +427,7 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 				requirement.execute()
 			sentence = echo.call_args.args[0]
 			self.assertIn(state, sentence)
-			self.assertIn("094ac787f73c58843fc70c638847e14f70ec7acd", sentence)
+			self.assertIn("5146c63545c918a242f81c64f08f0180e78a8b88", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
 
 	def test_any_failure_of_describe_is_an_erp_germany_that_is_not_ready(self):
@@ -575,6 +575,8 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(moved.refused, [])
 		rows = frappe.get_doc("Company", MOVE_COMPANY).tax_registrations
 		self.assertEqual([(row.kind, row.number) for row in rows], [("Tax Number", "123/456/78901")])
+		# ERP-Germany at the pin offers its mark of a derived first day on the tax registrations.
+		self.assertEqual([row.first_day_derived for row in rows], [1])
 
 	def test_skips_a_company_erp_germany_refuses_logs_it_without_values_and_lists_it(self):
 		"""The other companies move; the refused one keeps its old values in the old columns, the Error Log and the
