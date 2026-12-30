@@ -425,6 +425,9 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
 
 	def test_waits_for_erp_germany_when_it_runs_later_and_stops_when_it_is_too_old(self):
+		"""Where ERP-Germany runs its after_migrate after this app's, the move is pending: bench migrate goes on, so
+		that ERP-Germany creates its fields, and then ends with exit status 1 and the sentence, so that a deployment
+		that runs it once notices. Where ERP-Germany ran first, it is too old, and bench migrate stops at once."""
 		frappe.db.set_default(identity_upgrade.MARKER, "")
 		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
 		later = ["frappe", "erpnext", "steuerbote", "erp_germany"]
@@ -436,10 +439,19 @@ class TestIdentityUpgrade(IntegrationTestCase):
 			patch.object(frappe.db, "rollback"),
 			patch("click.echo") as echo,
 		):
-			with patch.object(frappe, "get_installed_apps", return_value=later):
+			with (
+				patch.object(frappe, "get_installed_apps", return_value=later),
+				patch("atexit.register") as at_exit,
+			):
 				identity_upgrade.after_migrate()
-			self.assertIn("next bench migrate", echo.call_args.args[0])
+			self.assertIn("Run bench migrate once more", echo.call_args.args[0])
+			self.assertIn("trim-tables", echo.call_args.args[0])
 			self.assertFalse(frappe.db.get_default(identity_upgrade.MARKER))
+			((ending, sentence), _) = at_exit.call_args
+			self.assertEqual(sentence, identity_upgrade.PENDING)
+			with patch("os._exit") as exit_now:
+				ending(sentence)
+			exit_now.assert_called_once_with(1)
 			with (
 				patch.object(frappe, "get_installed_apps", return_value=earlier),
 				self.assertRaises(SystemExit),
@@ -462,17 +474,24 @@ class TestIdentityUpgrade(IntegrationTestCase):
 			fields={"tax_id": "DE12345"},
 			rows={
 				"tax_registrations": [
-					{"kind": "Tax Number", "number": "12/345/67890", "state": "Bayern"},
+					{"kind": "Tax Number", "number": "12/345/67890", "state": "Bayern", "valid_from": "2026-01-01"},
 					{"kind": "Economic ID", "number": "DE1"},
 				],
-				"shareholders": [{"tax_id_number": "123", "tax_number": "9123045678901"}],
+				"shareholders": [
+					{
+						"shareholder_name": "Max Mustermann",
+						"from_date": "2020-01-01",
+						"tax_id_number": "123",
+						"tax_number": "9123045678901",
+					}
+				],
 				"establishments": [{"municipality_key": "1234"}],
 			},
 		)
 		sentences = identity_upgrade.refusals("Muster GmbH", found)
 		self.assertEqual(len(sentences), 5)
-		self.assertIn("row 1 of Tax Registrations", sentences[0])
-		self.assertIn("row 1 of Shareholders", sentences[2])
+		self.assertIn("the row Tax Number valid from 2026-01-01 of Tax Registrations", sentences[0])
+		self.assertIn("the row „Max Mustermann“ from 2020-01-01 of Shareholders", sentences[2])
 		for sentence, value in zip(sentences, ("12/345/67890", "DE1", "123", "1234", "DE12345"), strict=True):
 			self.assertNotIn(value, sentence)
 
