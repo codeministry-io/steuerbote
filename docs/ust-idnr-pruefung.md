@@ -201,7 +201,7 @@ In der Zusammenfassenden Meldung gilt XI nur für Waren. Für Lieferungen gelten
 `steuerbote.vatid.confirm(requested, requester, details, fetch, clock)` gibt eine `Confirmation` zurück, die der letzten Abfrage. Die Frappe-Schicht übergibt:
 
 - `requested`: die USt-IdNr. des Kunden, in jeder Schreibweise, die `normalize` liest. Vorher zeigt `problem()` den Grund, wenn sie nicht plausibel ist, denn `confirm` weist eine solche Nummer mit `ValueError` ab, bevor es etwas sendet; `structure_hint()` liefert den Hinweis zum Aufbau.
-- `requester`: die eigene deutsche USt-IdNr. des Unternehmens, das Feld `tax_id` des Unternehmens.
+- `requester`: die eigene deutsche USt-IdNr. des Unternehmens (`own_vat_id`).
 - `details`: `Details(name, city, postcode, street)` für die qualifizierte Abfrage, sonst `None`. Name und Ort sind Pflicht.
 - `fetch`: der Transport. `UrllibFetch(timeout_seconds=…, opener=…)` nimmt nur HTTPS, die Zertifikate des Systems und die Proxys der Umgebung und folgt keiner Weiterleitung: Eine Antwort mit Status 3xx kommt zurück, wie sie ist, denn sonst stammte der Nachweis womöglich von einem anderen Server oder käme über HTTP. Ein eigener `opener` mit `urllib.request.ProxyHandler` setzt einen Proxy. Ein eigener Transport gibt jede HTTP-Antwort zurück, auch mit Status 4xx und 5xx, und wirft `OSError` nur, wenn keine Antwort kam. Je Prüfung ein eigener `UrllibFetch`, denn er hält die Cookies der Dienste.
 - `clock`: eine Uhr mit Zeitzone, etwa `lambda: datetime.now(UTC)`.
@@ -286,7 +286,7 @@ Ein Job des Schedulers (`scheduler_events`, Cron `30 6 * * *` in der Zeitzone de
 5. **Nur zu den Zeiten der Dienste:** vor jeder Abfrage zwischen 5 und 23 Uhr deutscher Zeit, sonst endet der Lauf.
 6. **Halt beim ersten Ausfall:** Konnte das BZSt die einfache Abfrage einer Nummer nicht beantworten, bleibt diese Bestätigung erhalten, auch mit einer Antwort von VIES, und der Lauf endet; er setzt am nächsten Tag fort. Keine Nummer wird am selben Tag wiederholt.
 7. **Kein Abbruch an einer Nummer:** Eine fehlerhafte oder nicht bestätigbare Nummer bekommt ihren Stand, ohne dass gefragt wird. Ist ein Partner gelöscht, nachdem der Lauf ihn ausgewählt hat, fragt Steuerbote nicht nach ihm und schreibt keinen Fehler. Scheitert eine Bestätigung an etwas anderem, steht der Fehler im Fehlerprotokoll und der Lauf geht weiter.
-8. **Aus, bis ein Unternehmen seine USt-IdNr. hat:** Ohne eigene USt-IdNr. im Feld `tax_id` des Unternehmens erneuert Steuerbote für ein Unternehmen nichts.
+8. **Aus, bis ein Unternehmen seine USt-IdNr. hat:** Ohne eigene USt-IdNr. (`own_vat_id`) erneuert Steuerbote für ein Unternehmen nichts.
 
 Damit hält sich die Erneuerung an die Bedingungen beider Dienste. Das BZSt: „Es werden nur Einzelabfragen verarbeitet. Diese werden nacheinander abgearbeitet.“, „Bitte sehen Sie von einem unmittelbaren Wiederholen der Anfrage ab.“, bei einer Zeitüberschreitung möge man es „zu einer anderen Tageszeit“ versuchen, und „Im Zeitraum von 23:00 Uhr bis 05:00 Uhr können Wartungsarbeiten durchgeführt werden“ (BZSt, Bestätigung ausländischer USt-IdNrn); die REST-API richtet sich „insbesondere an Unternehmen mit vielen Bestätigungsanfragen“ (ebenda). VIES, das nur antwortet, wenn das BZSt es nicht kann, nennt als Missbrauch „Multiple validation of the same VAT number per day except for availability tests“ und „High traffic of invalid VAT numbers“ und sperrt dann die IP-Adresse des Absenders (VIES, FAQ).
 
@@ -352,7 +352,7 @@ Jede Zeile nennt dazu den Tag und das Alter der letzten Antwort, ihr Ergebnis un
 
 ### Einstellungen
 
-In den Einstellungen Umsatzsteuer-Voranmeldung jedes Unternehmens, Abschnitt „USt-IdNr.-Prüfung“; das Höchstalter steht unter „USt-IdNrn.“. Die eigene USt-IdNr. ist keine Einstellung, sondern das Feld `tax_id` des Unternehmens. Keine Quelle nennt eine Zahl von Tagen. Die Vorgaben folgen der Ausarbeitung für die Einführung; **die Höchstalter sind mit der Steuerberatung abzustimmen**, siehe [Prüfliste](pruefliste-steuerberatung.md#ust-idnrn-der-geschäftspartner).
+In den Einstellungen Umsatzsteuer-Voranmeldung jedes Unternehmens, Abschnitt „USt-IdNr.-Prüfung“; das Höchstalter steht unter „USt-IdNrn.“. Die eigene USt-IdNr. ist keine Einstellung, sondern die, die ERP-Germany für das Unternehmen nennt: die Registrierung der Art „VAT ID“, ohne eine solche das Feld `tax_id`. Keine Quelle nennt eine Zahl von Tagen. Die Vorgaben folgen der Ausarbeitung für die Einführung; **die Höchstalter sind mit der Steuerberatung abzustimmen**, siehe [Prüfliste](pruefliste-steuerberatung.md#ust-idnrn-der-geschäftspartner).
 
 | Einstellung | Vorgabe | Wirkung |
 |---|---|---|

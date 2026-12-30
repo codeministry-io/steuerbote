@@ -8,10 +8,12 @@ Gewerbesteuer at another Finanzamt, so that its Erklärungen go under that one; 
 small business in 2027 and not in 2026; the first company has the Dauerfristverlängerung in 2026 with its
 Sondervorauszahlung, as the seed gives it, and none in 2027. The shareholder of the company of the income taxes gets a
 Steuernummer and an Identifikationsnummer, its Betriebsstätte a Hebenummer. Three companies come with it: one that
-filed only Voranmeldungen and never stated its Kleinunternehmer status (its regime stays unknown after the move), one
+filed only Voranmeldungen and never stated its Kleinunternehmer status, with a draft for the first quarter (its regime
+stays unknown after the move, and compare.py expects the draft to say so), one
 founded on 1 July of the year that files monthly from July, where a change of the filing period may start, with the
 Dauerfristverlängerung and a draft Voranmeldung for July, and a holding whose VAT Return Settings name only the Bundesland and whose Annual Filing Settings hold its
-Steuernummer for Körperschaft- and Gewerbesteuer. Every company with VAT Return Settings but the first of these three
+Steuernummer for Körperschaft- and Gewerbesteuer, with a draft KSt 1 of the year. The company founded on 1 July has
+that day as its date of establishment, so its Steuernummer and its regime start then after the move. Every company with VAT Return Settings but the first of these three
 states its status for the year and the next. A change of the tax office cannot be expressed in 0.16.3, which held one
 Steuernummer per kind without validity. Every number is invented.
 """
@@ -61,6 +63,16 @@ def without_status() -> None:
 	make_company(NO_STATUS_COMPANY, "STE2O")
 	if not frappe.db.exists("VAT Return Settings", NO_STATUS_COMPANY):
 		make_settings(NO_STATUS_COMPANY, [(data.YEAR, "quarterly", 1)])
+	if not frappe.db.exists("VAT Return", {"company": NO_STATUS_COMPANY}):
+		frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": NO_STATUS_COMPANY,
+				"year": data.YEAR,
+				"rhythm": "quarterly",
+				"period_index": 1,
+			}
+		).insert(ignore_permissions=True)
 
 
 def founded_in_the_year() -> None:
@@ -94,6 +106,10 @@ def holding() -> None:
 				"legal_form": "GmbH",
 				"income_tax_number": INCOME_TAX_NUMBER,
 			}
+		).insert(ignore_permissions=True)
+	if not frappe.db.exists("Corporate Income Tax Return", {"company": HOLDING_COMPANY}):
+		frappe.get_doc(
+			{"doctype": "Corporate Income Tax Return", "company": HOLDING_COMPANY, "year": data.YEAR}
 		).insert(ignore_permissions=True)
 
 

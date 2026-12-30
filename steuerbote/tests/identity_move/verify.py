@@ -195,7 +195,18 @@ def first_company() -> list[str]:
 		{year: extended.get(year) for year in (data.YEAR, data.YEAR + 1)},
 		{data.YEAR: 1, data.YEAR + 1: 0},
 	)
-	_expect(problems, f"{company.name}: tax_id", company.tax_id, data.OWN_VAT_ID)
+	_expect(
+		problems,
+		f"{company.name}: own USt-IdNr. as a VAT ID registration",
+		[row.number for row in company.tax_registrations if row.kind == "VAT ID"],
+		[data.OWN_VAT_ID],
+	)
+	_expect(
+		problems,
+		f"{company.name}: own USt-IdNr. by ERP-Germany",
+		frappe.get_attr("erp_germany.identity.vat_id")(company.name, date(data.YEAR + 1, 3, 1)),
+		data.OWN_VAT_ID,
+	)
 	sondervorauszahlung = frappe.get_all(
 		"VAT Return Prepayment",
 		filters={"parent": company.name, "parenttype": "VAT Return Settings", "year": data.YEAR},
@@ -276,6 +287,12 @@ def founded() -> list[str]:
 		problems,
 		f"{company.name}: Steuernummer",
 		numbers,
-		[("All Taxes", old_facts.VAT_TAX_NUMBER, date(data.YEAR, 1, 1))],
+		[("All Taxes", old_facts.VAT_TAX_NUMBER, date(data.YEAR, 7, 1))],
+	)
+	_expect(
+		problems,
+		f"{company.name}: first day of its tax regime",
+		[row.from_date for row in company.tax_regimes],
+		[date(data.YEAR, 7, 1)],
 	)
 	return problems

@@ -94,7 +94,20 @@ def capture() -> dict:
 		"calculations": calculations,
 		"deadlines": deadlines,
 		"companies": companies,
+		"companies_of": companies_of(),
 	}
+
+
+def companies_of() -> dict[str, str]:
+	"""The company of each document by its key in the sections, for what compare.py expects of one company."""
+	found = {}
+	for doctype in (*TRANSMITTED, "Annual Accounts"):
+		if frappe.db.exists("DocType", doctype):
+			for row in frappe.get_all(doctype, fields=["name", "company"]):
+				found[f"{doctype}/{row.name}"] = row.company
+	for row in frappe.get_all("VAT Return", filters={"docstatus": 0}, fields=["name", "company"]):
+		found[row.name] = row.company
+	return found
 
 
 def _failure(error: Exception) -> dict:

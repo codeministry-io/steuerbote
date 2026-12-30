@@ -236,7 +236,7 @@ Den `Unternehmer` bildet der Beleg aus den Einstellungen Umsatzsteuer-Voranmeldu
 
 | Element | Feld der Einstellungen | Anmerkung |
 |---|---|---|
-| `knri` | eigene USt-IdNr. (`tax_id` des Unternehmens) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
+| `knri` | eigene USt-IdNr. (`own_vat_id`, siehe Einstellungen) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
 | `zulnr2` | Teilnehmernummer beim BZSt (`teilnehmernummer`) | leer: `1111111`, siehe oben; das Speichern prüft sieben oder acht Ziffern ab 0300000 (170015024) |
 | `name` | Name des Datenlieferanten (`filer_name`) | leer: der Name des Unternehmens |
 | `strasse` | Straße und Hausnummer (`street`) | ein Feld für beides; `hausnr` bleibt leer, die Regeln verlangen nur die Straße (170025002) |
@@ -289,7 +289,7 @@ In den Einstellungen Umsatzsteuer-Voranmeldung des Unternehmens stehen dazu:
 
 | Feld | Inhalt |
 |---|---|
-| USt-IdNr. | kein Feld der Einstellungen: Die eigene USt-IdNr. ist das Feld `tax_id` des Unternehmens von ERPNext („Steuernummer“, nach dem Schritt „Beschriftung der USt-IdNr.“ „USt-IdNr.“), wenn es eine deutsche USt-IdNr. mit passender Prüfziffer hält (`own_vat_id` in `vat_return_settings/vat_return_settings.py`, geprüft mit `erp_germany.tax_ids`); mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Ohne sie lehnen Senden und Prüfen die ZM mit einer Meldung ab, die das Feld nennt. |
+| USt-IdNr. | kein Feld der Einstellungen: Die eigene USt-IdNr. ist die, die ERP-Germany am Tag nennt (`erp_germany.identity.vat_id`): die Registrierung der Art „VAT ID“ auf dem Reiter „Recht und Steuern“, ohne eine solche das Feld `tax_id` des Unternehmens von ERPNext („Steuernummer“, nach dem Schritt „Beschriftung der USt-IdNr.“ „USt-IdNr.“), wenn sie eine deutsche USt-IdNr. mit passender Prüfziffer ist (`own_vat_id` in `vat_return_settings/vat_return_settings.py`, geprüft mit `erp_germany.tax_ids`); mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Ohne sie lehnen Senden und Prüfen die ZM mit einer Meldung ab, die das Feld nennt. |
 | Teilnehmernummer beim BZSt | nur für die ZM über ERiC und nur, wenn das BZSt dem Unternehmen einmal eine vergeben hat: sieben oder acht Ziffern ab 0300000. Leer schreibt die ZM `1111111`, siehe [Was die Nutzdaten enthalten](#was-die-nutzdaten-enthalten). |
 | Abgaberhythmus der Zusammenfassenden Meldung | Tabelle „Regel zur Zusammenfassenden Meldung“ mit Jahr, Gültig ab Monat, Abgaberhythmus (monatlich, vierteljährlich oder jährlich), Sonstige Leistungen monatlich und Grund. Jede Regel gilt bis zur nächsten, wie unter [Abgaberhythmus](#abgaberhythmus) beschrieben; der Kern prüft die Regeln beim Speichern. |
 

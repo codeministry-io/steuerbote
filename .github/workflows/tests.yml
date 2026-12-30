@@ -797,6 +797,164 @@ jobs:
           path: ${{ runner.temp }}/identity-move
           if-no-files-found: ignore
 
+  move-erp-germany-after-steuerbote:
+    # As the job move-owner-without-identity, but ERP-Germany was installed after Steuerbote 0.16.3, so it comes
+    # later in the installed apps and runs its after_migrate after Steuerbote's: the move has ERP-Germany create its
+    # fields through ensure_identity_schema, so one bench migrate moves the identity in this order too.
+    name: Move from Steuerbote 0.16.3 with ERP-Germany installed after it
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      STEUERBOTE_PREVIOUS_BRANCH: main
+      STEUERBOTE_PREVIOUS_COMMIT: 401742fc05c81ce8915d3cdff7a8811d2b6137de
+      ERP_GERMANY_WITHOUT_IDENTITY_COMMIT: 477331b950d4eac1fdaf4cea3f3d0e7bed654aee
+
+    services:
+      redis-cache:
+        image: redis:alpine
+        ports:
+          - 13000:6379
+      redis-queue:
+        image: redis:alpine
+        ports:
+          - 11000:6379
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: --health-cmd="mariadb-admin ping" --health-interval=5s --health-timeout=2s --health-retries=3
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out Steuerbote 0.16.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/steuerbote
+          ref: 401742fc05c81ce8915d3cdff7a8811d2b6137de
+          path: previous/steuerbote
+          persist-credentials: false
+
+      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
+      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
+      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      - name: Check out ERP-Germany
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/erp-germany
+          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          path: erp-germany
+          persist-credentials: false
+
+      - name: Check out ERP-Germany without the identity
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/erp-germany
+          ref: 477331b950d4eac1fdaf4cea3f3d0e7bed654aee
+          path: erp-germany-without-identity
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install MariaDB client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client
+
+      - name: Set up a bench with Frappe and ERPNext version-16
+        run: |
+          pip install frappe-bench==5.31.1
+          bench init --skip-redis-config-generation --skip-assets --python "$(which python)" --frappe-branch version-16 ~/frappe-bench
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Install Steuerbote 0.16.3 and then ERP-Germany on a test site
+        working-directory: /home/runner/frappe-bench
+        env:
+          CI: 'Yes'
+        run: |
+          if [ "$(git -C "$GITHUB_WORKSPACE/previous/steuerbote" rev-parse HEAD)" != "$STEUERBOTE_PREVIOUS_COMMIT" ]; then
+            echo "::error::The checkout of Steuerbote is not $STEUERBOTE_PREVIOUS_COMMIT of $STEUERBOTE_PREVIOUS_BRANCH; give the step Check out Steuerbote 0.16.3 the commit of STEUERBOTE_PREVIOUS_COMMIT."
+            exit 1
+          fi
+          bench get-app erpnext --branch version-16
+          if [ "$(git -C "$GITHUB_WORKSPACE/erp-germany-without-identity" rev-parse HEAD)" != "$ERP_GERMANY_WITHOUT_IDENTITY_COMMIT" ]; then
+            echo "::error::The checkout of ERP-Germany without the identity is not $ERP_GERMANY_WITHOUT_IDENTITY_COMMIT."
+            exit 1
+          fi
+          if [ -e "$GITHUB_WORKSPACE/erp-germany-without-identity/erp_germany/erp_germany/identity.py" ]; then
+            echo "::error::The commit $ERP_GERMANY_WITHOUT_IDENTITY_COMMIT of ERP-Germany has the identity already."
+            exit 1
+          fi
+          cp -r "$GITHUB_WORKSPACE/erp-germany-without-identity/erp_germany" "$RUNNER_TEMP/erp_germany"
+          git -C "$RUNNER_TEMP/erp_germany" init --quiet
+          git -C "$RUNNER_TEMP/erp_germany" add --all
+          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
+            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
+          bench get-app steuerbote "$GITHUB_WORKSPACE/previous/steuerbote"
+          bench new-site --db-root-password root --admin-password admin test_site
+          bench --site test_site install-app erpnext
+          bench --site test_site install-app steuerbote
+          bench --site test_site install-app erp_germany
+          bench --site test_site execute frappe.get_installed_apps | python -c "import json, sys; apps = json.load(sys.stdin); sys.exit(0 if apps.index('steuerbote') < apps.index('erp_germany') else 1)"
+
+      - name: Fill the site with the data of 0.16.3 and capture its filings
+        # The scripts of identity_move run on the old code from its tree; old_facts uses only its DocTypes.
+        working-directory: /home/runner/frappe-bench
+        run: |
+          mkdir -p "$RUNNER_TEMP/identity-move"
+          cp -r "$GITHUB_WORKSPACE/steuerbote/tests/identity_move" apps/steuerbote/steuerbote/tests/identity_move
+          bench --site test_site execute steuerbote.tests.e2e.seed.run
+          bench --site test_site execute steuerbote.tests.identity_move.old_facts.run
+          bench --site test_site execute steuerbote.tests.identity_move.capture.run --kwargs "{'path': '$RUNNER_TEMP/identity-move/before.json'}"
+
+      - name: Move both apps to the new code in one bench migrate
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # Both checkouts are shallow, so git cannot fetch the one into the other; the files of this code replace those
+          # of 0.16.3 in the app, which pip installed as editable.
+          if [ "$(git -C "$GITHUB_WORKSPACE/erp-germany" rev-parse HEAD)" != "$ERP_GERMANY_COMMIT" ]; then
+            echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
+            exit 1
+          fi
+          rsync --archive --delete --exclude .git --exclude previous --exclude 'erp-germany*' "$GITHUB_WORKSPACE/" apps/steuerbote/
+          rsync --archive --delete --exclude .git "$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/
+          set -o pipefail
+          bench --site test_site migrate 2>&1 | tee "$RUNNER_TEMP/identity-move/migrate.log"
+          # The company that never stated its Kleinunternehmer status heads the years to be recorded.
+          grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
+          grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
+          grep -q "no tax regime is recorded from" "$RUNNER_TEMP/identity-move/migrate.log"
+
+      - name: Capture the filings again and compare them
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site execute steuerbote.tests.identity_move.capture.run --kwargs "{'path': '$RUNNER_TEMP/identity-move/after.json'}"
+          (cd "$GITHUB_WORKSPACE" && python -m steuerbote.tests.identity_move.compare "$RUNNER_TEMP/identity-move/before.json" "$RUNNER_TEMP/identity-move/after.json")
+
+      - name: Check the identity of the companies in ERP-Germany and the old fields gone
+        if: ${{ !cancelled() }}
+        working-directory: /home/runner/frappe-bench
+        run: bench --site test_site execute steuerbote.tests.identity_move.verify.run
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: identity-move-erp-germany-after-steuerbote
+          path: ${{ runner.temp }}/identity-move
+          if-no-files-found: ignore
+
   move-without-erp-germany:
     # A site of Steuerbote 0.16.3 without ERP-Germany in the bench: bench migrate with this code stops before the model
     # sync with one sentence and no traceback, and the old values stay.
