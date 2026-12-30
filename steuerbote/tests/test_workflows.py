@@ -289,7 +289,8 @@ class DependencyAuditTest(TestCase):
 
 class ErpGermanyTest(TestCase):
 	"""ERP-Germany is a required app of Steuerbote: every job with a site installs it at the commit the workflow pins,
-	from the folder erp_germany of its repository, before Steuerbote."""
+	from its repository, whose root is the app, before Steuerbote. Only the commit without the identity keeps the app
+	in the folder erp_germany."""
 
 	def setUp(self):
 		self.workflow = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8")
@@ -307,7 +308,8 @@ class ErpGermanyTest(TestCase):
 					REF.findall(job.split("repository: encircle360-oss/erp-germany", 1)[1])[0],
 					self.env["ERP_GERMANY_COMMIT"],
 				)
-				self.assertIn('bench get-app erp_germany "$RUNNER_TEMP/erp_germany"', job)
+				self.assertIn('bench get-app erp_germany "$GITHUB_WORKSPACE/erp-germany"', job)
+				self.assertNotIn('"$GITHUB_WORKSPACE/erp-germany/erp_germany"', job)
 				self.assertLess(
 					job.index("bench --site test_site install-app erp_germany"),
 					job.index("bench --site test_site install-app steuerbote"),
@@ -337,6 +339,11 @@ class ErpGermanyTest(TestCase):
 		self.assertIn("list-apps | grep -q steuerbote", job)
 		self.assertIn("frappe.db.exists --args \"['DocType', 'VAT Return']\"", job)
 
+	def test_no_move_job_skips_a_company(self):
+		for name in ("move", "move-owner-without-identity", "move-erp-germany-after-steuerbote"):
+			with self.subTest(job=name):
+				self.assertIn('if grep -q "Steuerbote did not move its identity"', self.jobs[name])
+
 	def test_the_move_names_the_years_to_be_recorded(self):
 		job = self.jobs["move"]
 		self.assertIn("Years of the tax regime to be recorded on the company", job)
@@ -352,7 +359,7 @@ class ErpGermanyTest(TestCase):
 			"bench --site test_site install-app steuerbote",
 			"steuerbote.tests.identity_move.old_facts.run",
 			"before.json",
-			'"$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/',
+			'"$GITHUB_WORKSPACE/erp-germany/" apps/erp_germany/',
 			"bench --site test_site migrate",
 			"after.json",
 			"python -m steuerbote.tests.identity_move.compare",
@@ -360,6 +367,14 @@ class ErpGermanyTest(TestCase):
 		]
 		self.assertEqual([job.index(step) for step in order], sorted(job.index(step) for step in order))
 		self.assertEqual(job.count("bench --site test_site migrate"), 1)
+
+	def test_the_commit_without_the_identity_keeps_its_app_in_the_subfolder(self):
+		for name in ("move-owner-without-identity", "move-erp-germany-after-steuerbote"):
+			with self.subTest(job=name):
+				job = self.jobs[name]
+				self.assertIn('"$GITHUB_WORKSPACE/erp-germany-without-identity/erp_germany"', job)
+				self.assertIn('bench get-app erp_germany "$RUNNER_TEMP/erp_germany"', job)
+				self.assertIn('--exclude .git "$GITHUB_WORKSPACE/erp-germany/" apps/erp_germany/', job)
 
 	def test_one_migrate_moves_where_erp_germany_comes_after_steuerbote_in_the_installed_apps(self):
 		job = self.jobs["move-erp-germany-after-steuerbote"]
@@ -369,7 +384,7 @@ class ErpGermanyTest(TestCase):
 			"apps.index('steuerbote') < apps.index('erp_germany')",
 			"steuerbote.tests.identity_move.old_facts.run",
 			"before.json",
-			'"$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/',
+			'"$GITHUB_WORKSPACE/erp-germany/" apps/erp_germany/',
 			"bench --site test_site migrate",
 			"no tax regime is recorded from",
 			"after.json",

@@ -423,7 +423,7 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 				requirement.execute()
 			sentence = echo.call_args.args[0]
 			self.assertIn(state, sentence)
-			self.assertIn("bf2b40c4051f58f450024fd3e27fe4afbd4f364c", sentence)
+			self.assertIn("094ac787f73c58843fc70c638847e14f70ec7acd", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
 
 
