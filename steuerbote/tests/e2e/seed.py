@@ -528,6 +528,17 @@ ACCOUNTS_IDENTITY = {
 }
 
 
+def register_court() -> str:
+	"""The register court of the invented company: its text where the field of the Company takes any text, the first
+	court of the list where the field is a select."""
+	field = frappe.get_meta("Company").get_field("register_court")
+	if field and field.fieldtype == "Select":
+		courts = [court for court in (field.options or "").split("\n") if court.strip()]
+		if courts:
+			return courts[0]
+	return ACCOUNTS_IDENTITY["register_court"]
+
+
 def make_annual_accounts() -> None:
 	"""The company of ACCOUNTS_COMPANY with its Jahresabschluss of the year, calculated from the balances of the invented
 	Kleinstkapitalgesellschaft; the Angaben, the Feststellung and the signatures stay open."""
@@ -535,7 +546,7 @@ def make_annual_accounts() -> None:
 	make_company(company, data.ACCOUNTS_ABBR)
 	ensure_fiscal_year(company, INVOICE_DATE)
 	if not frappe.db.exists("Annual Filing Settings", company):
-		set_identity(company, **ACCOUNTS_IDENTITY)
+		set_identity(company, **{**ACCOUNTS_IDENTITY, "register_court": register_court()})
 		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company}).insert(
 			ignore_permissions=True
 		)
