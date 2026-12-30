@@ -285,3 +285,53 @@ class DependencyAuditTest(TestCase):
 		self.assertIn("pip-audit -r requirements-dev.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9\n", self.job)
 		self.assertEqual(re.findall(r"--ignore-vuln (\S+)", self.job), ["GHSA-rr9w-vmjp-9cg9"])
 		self.assertIn("Remove the exception", self.job)
+
+
+class ErpGermanyTest(TestCase):
+	"""ERP-Germany is a required app of Steuerbote: every job with a site installs it at the commit the workflow pins,
+	from the folder erp_germany of its repository, before Steuerbote."""
+
+	def setUp(self):
+		self.workflow = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8")
+		self.jobs = jobs(self.workflow)
+		self.env = workflow_env(self.workflow)
+
+	def test_every_site_with_steuerbote_gets_erp_germany_at_the_pinned_commit_first(self):
+		self.assertEqual(self.env["ERP_GERMANY_BRANCH"], "main")
+		self.assertRegex(self.env["ERP_GERMANY_COMMIT"], COMMIT)
+		for name in ("frappe", "printouts-image", "move"):
+			with self.subTest(job=name):
+				job = self.jobs[name]
+				self.assertIn("repository: encircle360-oss/erp-germany", job)
+				self.assertEqual(
+					REF.findall(job.split("repository: encircle360-oss/erp-germany", 1)[1])[0],
+					self.env["ERP_GERMANY_COMMIT"],
+				)
+				self.assertIn('bench get-app erp_germany "$RUNNER_TEMP/erp_germany"', job)
+				self.assertLess(
+					job.index("bench --site test_site install-app erp_germany"),
+					job.index("bench --site test_site install-app steuerbote"),
+				)
+
+	def test_the_move_starts_from_the_pinned_release_and_compares_before_and_after(self):
+		job = self.jobs["move"]
+		self.assertIn("STEUERBOTE_PREVIOUS_BRANCH: main", job)
+		self.assertIn("STEUERBOTE_PREVIOUS_COMMIT: 401742fc05c81ce8915d3cdff7a8811d2b6137de", job)
+		self.assertIn("ref: 401742fc05c81ce8915d3cdff7a8811d2b6137de", job)
+		order = [
+			"steuerbote.tests.e2e.seed.run",
+			"steuerbote.tests.identity_move.old_facts.run",
+			"before.json",
+			"bench --site test_site migrate",
+			"after.json",
+			"python -m steuerbote.tests.identity_move.compare",
+			"steuerbote.tests.identity_move.verify.run",
+		]
+		self.assertEqual([job.index(step) for step in order], sorted(job.index(step) for step in order))
+
+	def test_a_site_without_erp_germany_does_not_get_steuerbote(self):
+		job = self.jobs["without-erp-germany"]
+		self.assertNotIn("erp-germany", job)
+		self.assertIn("if bench --site test_site install-app steuerbote", job)
+		self.assertIn("grep -q erp_germany", job)
+		self.assertIn("list-apps | grep -q steuerbote", job)
