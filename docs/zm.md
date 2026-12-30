@@ -235,7 +235,7 @@ Den `Unternehmer` bildet der Beleg aus den Einstellungen Umsatzsteuer-Voranmeldu
 
 | Element | Feld der Einstellungen | Anmerkung |
 |---|---|---|
-| `knri` | USt-IdNr. (`ust_idnr`) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
+| `knri` | eigene USt-IdNr. (`tax_id` des Unternehmens) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
 | `zulnr2` | Teilnehmernummer beim BZSt (`teilnehmernummer`) | leer: `1111111`, siehe oben; das Speichern prüft sieben oder acht Ziffern ab 0300000 (170015024) |
 | `name` | Name des Datenlieferanten (`filer_name`) | leer: der Name des Unternehmens |
 | `strasse` | Straße und Hausnummer (`street`) | ein Feld für beides; `hausnr` bleibt leer, die Regeln verlangen nur die Straße (170025002) |

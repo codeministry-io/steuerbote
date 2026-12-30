@@ -135,7 +135,7 @@ Hinweise:
 - Die Zeilen 37, 45 und 48 sind Summen, die der Vordruck selbst bildet. Sie tragen keine Kennzahl. Steuerbote liefert sie als `output_tax` (Zeile 37), `remaining_tax` (Zeile 45) und `prepayment` (Zeile 48). Zeilennummer und Kennzahl sind verschiedene Zahlen: Kz 37 steht in Zeile 52, Kz 45 in Zeile 36, Kz 48 in Zeile 23.
 - Ein negativer Wert in Kz 83 ist ein Überschuss. Der Vordruck verlangt dafür ein Minuszeichen.
 - Negative Werte sind überall möglich. Zu Zeile 44 schreibt die Anleitung: „Handelt es sich bei den Berichtigungsbeträgen um zurückzuzahlende Vorsteuerbeträge, tragen Sie bitte vor dem Betrag ein Minuszeichen ein.“ Ein negativer Betrag in Kz 64 mindert die Summe der Vorsteuer und erhöht damit Kz 83.
-- Die Zeilen 1 bis 9 (Steuernummer, Wirtschafts-Identifikationsnummer, Finanzamt, Unternehmer, Voranmeldungszeitraum) sind Kopfdaten und keine Kennzahlen; Steuernummer, Wirtschafts-Identifikationsnummer und Finanzamt kommen aus den steuerlichen Registrierungen des Unternehmens in ERP-Germany, siehe [Identität des Unternehmens aus ERP-Germany](architektur.md#identit%C3%A4t-des-unternehmens-aus-erp-germany).
+- Die Zeilen 1 bis 9 (Steuernummer, Wirtschafts-Identifikationsnummer, Finanzamt, Unternehmer, Voranmeldungszeitraum) sind Kopfdaten und keine Kennzahlen; Steuernummer, Wirtschafts-Identifikationsnummer und Finanzamt kommen aus den steuerlichen Registrierungen des Unternehmens in ERP-Germany, siehe [Identität des Unternehmens aus ERP-Germany](architektur.md#identität-des-unternehmens-aus-erp-germany).
 - Kz 500 nimmt einen der Schlüssel 1 bis 4 auf, die der Vordruck in Zeile 55 erklärt.
 
 ## Jahrgang 2027, vorläufig

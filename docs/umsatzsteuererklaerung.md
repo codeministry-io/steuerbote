@@ -9,7 +9,7 @@ Der Beleg lebt auf der Grundlage der Jahresmeldungen: Status, Berechnen, Korrekt
 - **Unternehmen:** eine GmbH oder UG mit Sitz im Inland und einer Steuernummer, Kontenrahmen SKR03 oder SKR04 mit den Vorgaben der Kontenzuordnung, Geschäftsjahr gleich Kalenderjahr.
 - **Jahre:** 2026, der erste Jahrgang mit Vordruck, Jahresdokumentation und Schema (`steuerbote/ustjahr/years.py`). Ein Jahr ohne Vordruck lehnt der Beleg beim Speichern ab.
 - **Besteuerung:** nach vereinbarten Entgelten; die Erklärung gibt Kz 133 immer mit 1 an.
-- **Nicht darin:** Anlage UN und Anlage FV, die Umsätze nach §§ 25 und 25a UStG (Zeilen 37 und 38) und die Aufgabe des Unternehmens im Lauf des Jahres. Ein Jahr, für das die Einstellungen Jahresmeldungen erklären, dass keine Umsatzsteuererklärung geschuldet ist, hat keine: Steuerbote lehnt eine Erklärung dieses Jahres ab, siehe [Fristen](fristen.md#jahresmeldungen). Ein Kleinunternehmer gibt keine Erklärung ab (§ 19 Abs. 1 Satz 2 UStG), außer das Finanzamt fordert sie an (§ 149 Abs. 1 Satz 2 AO); ein Jahr, das die Einstellungen Jahresmeldungen als Jahr eines Kleinunternehmers kennzeichnen, hat deshalb kein Fälligkeitsdatum und einen Hinweis.
+- **Nicht darin:** Anlage UN und Anlage FV, die Umsätze nach §§ 25 und 25a UStG (Zeilen 37 und 38) und die Aufgabe des Unternehmens im Lauf des Jahres. Ein Jahr, für das die Einstellungen Jahresmeldungen erklären, dass keine Umsatzsteuererklärung geschuldet ist, hat keine: Steuerbote lehnt eine Erklärung dieses Jahres ab, siehe [Fristen](fristen.md#jahresmeldungen). Ein Kleinunternehmer gibt keine Erklärung ab (§ 19 Abs. 1 Satz 2 UStG), außer das Finanzamt fordert sie an (§ 149 Abs. 1 Satz 2 AO); ein Jahr, für dessen 1. Januar die Besteuerung des Unternehmens in ERP-Germany einen Kleinunternehmer nennt, hat deshalb kein Fälligkeitsdatum und einen Hinweis. Ist die Besteuerung für diesen Tag nicht erfasst, nimmt Steuerbote nichts an: Die Erklärung hält mit `SB-BESTEUERUNG-UNBEKANNT` an.
 
 ## Der Beleg
 
@@ -21,7 +21,7 @@ Ein Beleg je Unternehmen und Jahr, benannt nach dem Jahr, für das er gilt (`USt
 | `fiscal_year`, `from_date`, `to_date`, `status`, `ready`, `deadline`, `is_correction`, `corrects`, `transmission_in_progress`, `findings`, `filed_via`, `filed_on`, `transferticket`, `filed_by`, `filing_note`, `remarks` | | die Felder jedes Belegs einer Jahresmeldung, siehe [Felder jedes Belegs](jahresmeldungen.md#felder-jedes-belegs) |
 | `lines` | Zeilen der Erklärung | Tabelle „Zeile der Umsatzsteuererklärung“ (`Annual VAT Return Line`): Feldkennung, Bezeichnung, Kennzahl, Zeile im Vordruck, Formatkennzeichen, Kennzahl der Voranmeldung, Paragraf der Steuerbefreiung, Betrag laut Hauptbuch, Betrag laut Vordruck, Korrigierter Betrag mit Begründung, Gemeldeter Betrag und Zeile von Hand |
 | `soll_voranmeldungen`, `soll_credited` | Kz 83 der Voranmeldungen, Kz 39 der Voranmeldungen | die Summen der jeweils letzten abgegebenen Voranmeldung jedes Zeitraums |
-| `sondervorauszahlung` | Sondervorauszahlung laut Einstellungen | aus den Einstellungen Umsatzsteuer-Voranmeldung, in einem Jahr mit Dauerfristverlängerung |
+| `sondervorauszahlung` | Sondervorauszahlung laut Einstellungen | aus den Einstellungen Umsatzsteuer-Voranmeldung, wenn die Besteuerung des Unternehmens am 1. Januar des Jahres die Dauerfristverlängerung nennt |
 | `soll_computed` | Vorauszahlungssoll berechnet | Kz 83 der Voranmeldungen und die Sondervorauszahlung, bei einer Berichtigung die Kz 816 der berichtigten Erklärung desselben Unternehmens und Jahres |
 | `soll_override`, `soll_override_reason` | Vorauszahlungssoll laut Finanzamt, Begründung des Vorauszahlungssolls | nur, wenn das Finanzamt ein anderes Soll festgesetzt hat; der Betrag zählt mit Begründung, auch 0, und ohne Begründung lehnt das Speichern ihn ab |
 | `vorauszahlungssoll` | Vorauszahlungssoll (Zeile 125) | was Zeile 125 meldet: das Soll laut Finanzamt oder das berechnete |
@@ -67,7 +67,7 @@ Das Speichern nimmt die Korrekturen und Zeilen von Hand, das Vorauszahlungssoll 
 Zeile 125, „Vorauszahlungssoll 2026 (einschließlich Sondervorauszahlung)“, ist Pflicht (Regel 30915). Die Anleitung sagt: „Vorauszahlungssoll ist die Summe der angemeldeten bzw. festgesetzten Umsatzsteuer-Vorauszahlungen/Überschüsse aus dem Voranmeldungsverfahren einschließlich der Sondervorauszahlung für die Dauerfristverlängerung.“ (USt 2 E 2026, Zeilen 124 bis 126)
 
 - **Die abgegebenen Voranmeldungen:** je Voranmeldungszeitraum die letzte, die gebucht ist und den Status „Abgegeben“ hat; eine berichtigte Anmeldung (Kz 10) ersetzt die früheren ihres Zeitraums. Ihre Kz 83 und Kz 39 ergeben die Felder „Kz 83 der Voranmeldungen“ und „Kz 39 der Voranmeldungen“.
-- **Die Sondervorauszahlung** des Jahres aus den Einstellungen Umsatzsteuer-Voranmeldung, wenn das Jahr eine Dauerfristverlängerung hat. Die letzte Voranmeldung des Jahres zieht sie in Kz 39 ab (§ 48 Abs. 4 UStDV); weicht Kz 39 davon ab, gibt der Kern den Hinweis `SONDERVORAUSZAHLUNG-KZ39`.
+- **Die Sondervorauszahlung** des Jahres aus den Einstellungen Umsatzsteuer-Voranmeldung, wenn die Besteuerung des Unternehmens am 1. Januar des Jahres die Dauerfristverlängerung nennt. Die letzte Voranmeldung des Jahres zieht sie in Kz 39 ab (§ 48 Abs. 4 UStDV); weicht Kz 39 davon ab, gibt der Kern den Hinweis `SONDERVORAUSZAHLUNG-KZ39`.
 - **Zeiträume ohne Voranmeldung:** Jeder Zeitraum, für den die Einstellungen eine Voranmeldung verlangen und der nicht abgegeben ist, hält die Erklärung an (`ZEITRAUM-FEHLT`), außer seine Zeile in „Voranmeldungszeiträume“ begründet, warum die Erklärung ohne sie abgegeben wird, etwa weil sie außerhalb von Steuerbote abgegeben wurde; ihr Betrag kommt dann mit dem Vorauszahlungssoll laut Finanzamt. Ein Monat, den die Einstellungen von der Voranmeldung befreien (§ 18 Abs. 2 Satz 3 UStG) oder der vor ihrer ersten Regel oder vor der Gründung liegt, verlangt keine.
 - **Das Finanzamt** setzt ein anderes Soll fest, in einem Bescheid oder einer Schätzung: Das Vorauszahlungssoll laut Finanzamt mit Begründung ersetzt das berechnete, mit dem Hinweis `SOLL-UEBERSCHRIEBEN`.
 - **Eine Berichtigung** nimmt die Kz 816 der Erklärung, die sie berichtigt: „In den Fällen, in denen bereits eine Festsetzung der Umsatzsteuer für den Besteuerungszeitraum erfolgt ist, tragen Sie bitte die bisher festgesetzte Umsatzsteuer als Vorauszahlungssoll ein.“ (USt 2 E 2026) Die abgegebene Erklärung steht einer Festsetzung unter Vorbehalt der Nachprüfung gleich (§ 168 Satz 1 AO); weicht das Finanzamt ab, gilt sein Betrag als Vorauszahlungssoll laut Finanzamt.
@@ -120,7 +120,9 @@ Liegt die Differenz darüber, nennt der Hinweis `SB-UMSATZERLOESE` die Umsatzerl
 | `SB-ZAHLUNG-VOR-START` | Hinweis | ein Beleg des Jahres auf den Konten der Vorauszahlungen zahlt genau Kz 83 einer Voranmeldung vor Steuerbote des Vorjahres, etwa die Zahlung für Dezember im Februar nach einem Start am 1. Januar: Er ist keine Vorauszahlung des Jahres, und der Abgleich der Zahlungen mit dem Vorauszahlungssoll lässt ihn aus (`prior_payments` in `steuerbote/setup/start.py`); sauber ist die Buchung auf „Umsatzsteuer Vorjahr“ |
 | `SB-VOR-START` | Fehler | die Bücher in ERPNext beginnen nach dem 1. Januar des Jahres („Bücher in ERPNext ab“), das Hauptbuch hält das Jahr nicht ganz, siehe [Start mit Steuerbote im laufenden Betrieb](einrichtung.md#start-mit-steuerbote-im-laufenden-betrieb) |
 | `SB-KONTO-HINWEIS` | Hinweis | ein Konto der Stufe „Hinweis“ hat im Jahr einen Saldo, den keine Zeile liest |
-| `SB-KLEINUNTERNEHMER` | Hinweis | die Einstellungen Jahresmeldungen kennzeichnen das Jahr als Jahr eines Kleinunternehmers |
+| `SB-KLEINUNTERNEHMER` | Hinweis | die Besteuerung des Unternehmens in ERP-Germany nennt am 1. Januar des Jahres einen Kleinunternehmer |
+| `SB-BESTEUERUNG-UNBEKANNT` | Fehler | die Besteuerung des Unternehmens hat keine Zeile für den 1. Januar des Jahres; Steuerbote nimmt weder den Kleinunternehmer noch die vereinbarten Entgelte an, der Befund nennt den Tag und den Reiter „Recht und Steuern“ des Unternehmens |
+| `SB-IST-VERSTEUERUNG` | Fehler | die Besteuerung nennt am 1. Januar des Jahres vereinnahmte Entgelte (§ 20 UStG); die Erklärung rechnet nur nach vereinbarten Entgelten und gibt Kz 133 mit 1 an |
 | `SB-KZ136` | Hinweis | eine abgegebene Voranmeldung datiert den Wechsel zur Regelbesteuerung in Kz 70 auf einen anderen Tag als Kz 136 der Erklärung |
 | `SB-UMSATZERLOESE` | Hinweis | die Bemessungsgrundlagen der Lieferungen und sonstigen Leistungen liegen über Rundung und Toleranz hinaus neben den Umsatzerlösen des festgestellten Jahresabschlusses oder der abgegebenen E-Bilanz, siehe [Abgleich mit den Umsatzerlösen](#abgleich-mit-den-umsatzerlösen) |
 | `SB-NEU-BERECHNEN` | Fehler | seit dem Berechnen hat sich etwas geändert, das „Berechnen“ liest |
@@ -145,14 +147,14 @@ Was die Erklärung über die Beträge hinaus meldet, nimmt sie aus den Einstellu
 | Zeilen | Angabe | Quelle |
 |---|---|---|
 | 3 | Kz 110 Berichtigte Steuererklärung | eine Berichtigung |
-| 4 | Wirtschafts-Identifikationsnummer | Einstellungen Umsatzsteuer-Voranmeldung |
+| 4 | Wirtschafts-Identifikationsnummer | steuerliche Registrierungen des Unternehmens in ERP-Germany, am 31. Dezember des Jahres |
 | 5 | Name des Unternehmers | Name des Unternehmens |
-| 7 | Art des Unternehmens | Gegenstand des Unternehmens der Einstellungen Jahresmeldungen |
-| 8 bis 11 | Straße, Hausnummer, Zusatz, Adressergänzung, Postleitzahl, Ort | Anschrift der Einstellungen Jahresmeldungen; eine Anschrift im Ausland meldet keine Postleitzahl |
+| 7 | Art des Unternehmens | Gegenstand des Unternehmens am Unternehmen in ERP-Germany (Reiter „Recht und Steuern“), höchstens 25 Zeichen |
+| 8 bis 11 | Straße, Hausnummer, Zusatz, Adressergänzung, Postleitzahl, Ort | Anschrift für Steuererklärungen am Unternehmen in ERP-Germany (Reiter „Recht und Steuern“); eine Anschrift im Ausland meldet keine Postleitzahl |
 | 14, 15 | Telefon, E-Mail-Adresse | Datenlieferant der Einstellungen Umsatzsteuer-Voranmeldung |
 | 18 | Kz 136 | das Feld des Belegs |
 | 19 | Dauer der Unternehmereigenschaft | vom Gründungsdatum des Unternehmens bis zum 31. Dezember, wenn es im Jahr gegründet wurde (§ 16 Abs. 3 UStG) |
-| 21 | Kz 133 | immer 1, vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG) |
+| 21 | Kz 133 | immer 1, vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG); vereinnahmte Entgelte halten die Erklärung an (`SB-IST-VERSTEUERUNG`) |
 | 22, 23 | Kz 129, Kz 500 mit Text | die Felder des Belegs |
 | 95 bis 104 | Kz 370 mit den Grundstücken, Kz 371, 372, 369 und die Gründe | die Felder des Belegs |
 | 127 bis 129 | Mitwirkung einer Steuerberatung | in einem Jahr, das die Einstellungen Jahresmeldungen mit Mitwirkung einer Steuerberatung kennzeichnen: die Erklärung der Zeile 127 und die Steuerberatung der Einstellungen |
