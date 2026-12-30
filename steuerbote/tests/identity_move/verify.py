@@ -72,6 +72,7 @@ def run() -> None:
 		*unknown_regime_holds(),
 		*holding(),
 		*founded(),
+		*nothing_skipped(),
 	]
 	if problems:
 		raise AssertionError("The move of the identity left: " + "; ".join(problems))
@@ -273,6 +274,13 @@ def holding() -> list[str]:
 		],
 	)
 	return problems
+
+
+def nothing_skipped() -> list[str]:
+	"""ERP-Germany took every company: the patch of the move skipped none."""
+	from steuerbote import identity_upgrade
+
+	return [f"{company}: not moved" for company in identity_upgrade.not_moved()]
 
 
 def founded() -> list[str]:

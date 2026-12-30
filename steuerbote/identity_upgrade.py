@@ -1,38 +1,47 @@
-"""The legal and tax identity Steuerbote held moves to the company in ERP-Germany, once, in this app's after_migrate.
+"""The legal and tax identity Steuerbote held moves to the company in ERP-Germany, once, in the post_model_sync patch
+move_the_identity_to_erp_germany, the way ERP-Germany documents for a sister app (docs/schnittstellen.md of
+ERP-Germany, „Beim Migrieren“).
 
 Steuerbote up to 0.16.3 held parts of a company's identity in its VAT Return Settings and Annual Filing Settings. The
 model sync of this release takes those fields off the forms, but Frappe keeps their columns, and the tables of the
 removed child DocTypes stay when it deletes their DocType records (frappe.model.sync.remove_orphan_doctypes). So the
-move reads the old values through the database after the model sync, when ERP-Germany has created its fields and
-tables: ERP-Germany creates its Company fields in its own after_install and after_migrate and its child DocTypes in
-the model sync.
+move reads the old values through the database after the model sync.
 
 Order. The patch require_erp_germany_with_the_identity stops bench migrate before anything changes where ERP-Germany
-or its identity is missing (erp_germany.identity.describe). after_migrate then requires every field and table it
-writes; where they are missing, it has ERP-Germany create them through erp_germany.install.ensure_identity_schema,
-which works after the model sync whatever the order of the installed apps, so the move runs in the bench migrate that
-updates both apps. Where the fields are still missing, bench migrate stops with what it needs. A marker in the
-defaults of the site (steuerbote_identity_moved) keeps the move to one run; a site made by this release has no old
-value and only sets it. A move that is still pending, refused or stopped, ends bench migrate with exit status 1, so
-that a deployment notices; the old values stay in the database until it has run, which bench trim-tables and bench
-trim-database would delete.
+or its identity is missing (erp_germany.identity.describe). After the model sync, which brings ERP-Germany's child
+DocTypes, the move has ERP-Germany create its fields on Company through erp_germany.install.ensure_identity_schema,
+whatever the order of the installed apps, so the bench migrate that updates both apps moves the identity. Where the
+fields are still missing, bench migrate stops with exit status 1 and what it needs; Frappe then runs the patch again
+with the next one. A site made by this release has nothing to move: Frappe marks the patches of a new installation as
+done, and has_old_values finds no old column.
+
+Each company is saved as a user would, with every check of ERP-Germany and ERPNext, in its own savepoint and only into
+empty fields and tables. A company ERP-Germany refuses is skipped: its savepoint is rolled back, its old values stay in
+the old columns, the output and the Error Log name it with the table and the row by their content and what to enter
+by hand, never a value, and the step identity_from_0_16 of Steuerbote einrichten lists it with an action that moves it
+again (move_again). bench migrate goes on and ends without error, so that one company's data does not stop the
+update of every app; the filings of a skipped company refuse for want of its Steuernummer until it is moved or
+entered.
 
 What the move writes, steuerbote.patches.identity_move decides: only where the company holds nothing yet, with a
 conflict in the output and the Error Log where it holds something else; the years of the tax regime to be recorded by
-hand first. ERP-Germany checks the company when it is saved; where it refuses a value, the output names the company,
-the table and the row with what is wrong, never the value, and bench migrate stops before the marker is set, so that
-the move runs again once the company holds the value by hand. No output names a Steuernummer or an identification
-number. The own USt-IdNr. an operator entered in 0.16 becomes a VAT ID registration; where the company names another
-VAT ID, old_entered_vat_id keeps it readable, and the ZM and the confirmations wait (vat_id_in_doubt).
+hand first. No output names a Steuernummer or an identification number. The own USt-IdNr. an operator entered in
+0.16 becomes a VAT ID registration; where the company names another VAT ID, old_entered_vat_id keeps it readable, and
+the ZM and the confirmations wait (vat_id_in_doubt).
 """
 
+import json
 import sys
+from dataclasses import dataclass, field
+from typing import Any
 
 import click
 import frappe
+from frappe import _
 from frappe.utils import cstr, getdate
 
 from steuerbote.patches import identity_move
+from steuerbote.setup.steps import Action, Note, Outcome, StepResult
 
 ERP_GERMANY = "erp_germany"
 VAT_SETTINGS = "VAT Return Settings"
@@ -98,11 +107,15 @@ CHILD_DOCTYPES = (
 )
 # The documents whose years are years of filings, whose tax regime the filings need.
 FILING_DOCUMENTS = ("VAT Return", "Recapitulative Statement", "VAT Return Extension")
-MARKER = "steuerbote_identity_moved"
+# The companies the move skipped, with the sentences that say why, as JSON in the defaults of the site.
+NOT_MOVED = "steuerbote_identity_not_moved"
+NOT_MOVED_TITLE = "Steuerbote: identity not moved to ERP-Germany"
+MOVE_SAVEPOINT = "steuerbote_identity_move"
+MANAGER = "System Manager"
 ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
 MINIMUM = (
-	"ERP-Germany with the legal and tax identity of a company (main at bf2b40c4051f58f450024fd3e27fe4afbd4f364c or a "
+	"ERP-Germany with the legal and tax identity of a company (main at 094ac787f73c58843fc70c638847e14f70ec7acd or a "
 	"release that contains it)"
 )
 TOO_OLD = (
@@ -110,29 +123,56 @@ TOO_OLD = (
 	"fields and tables of the identity on the Company. Update it to {minimum}, then run bench migrate again; nothing of "
 	"the old values is lost meanwhile, unless bench trim-tables or bench trim-database runs before."
 )
-REFUSED = (
-	"Steuerbote stopped the move of the identity, so that it runs again with the next bench migrate; do not run bench "
-	"trim-tables or bench trim-database until then, which would delete the old values."
+SKIPPED = (
+	"{0}: Steuerbote did not move its identity to ERP-Germany; its old values stay in the database. Enter them on the "
+	"tab Legal and Tax of the company by hand, or correct what is named and use „Move Again“ under Identity from "
+	"Steuerbote 0.16 in Steuerbote einrichten; do not run bench trim-tables or bench trim-database until then, which "
+	"would delete the old values."
 )
+STEP_NOT_MOVED = (
+	"Steuerbote 0.16 held parts of the legal and tax identity of {0}, which ERP-Germany refused to take: {1} Its filings "
+	"refuse until the company holds them. Correct what is named on the tab Legal and Tax of the company and move them "
+	"again, or enter them there by hand."
+)
+STEP_NOTHING = "Steuerbote holds nothing of the identity of {0} that is still to move to ERP-Germany."
+MOVE_AGAIN = "Move Again"
+MOVED_AGAIN = "The identity of {0} is now with the company in ERP-Germany."
+MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, MOVE_AGAIN, MOVED_AGAIN)
 TO_RECORD_HEAD = (
 	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
 )
 
 
-def after_migrate() -> None:
-	"""hooks.after_migrate: the move, once, when ERP-Germany holds the fields and tables it writes."""
-	if frappe.db.get_default(MARKER):
-		return
+def run() -> None:
+	"""The patch move_the_identity_to_erp_germany: every company that held identity in 0.16, each on its own."""
 	if not has_old_values():
-		frappe.db.set_default(MARKER, "1")
 		return
-	if not identity_ready():
-		_ensure_identity_schema()
+	_ensure_identity_schema()
 	if not identity_ready():
 		_stop(TOO_OLD.format(minimum=MINIMUM))
-	plans = {company: move(company) for company in companies()}
-	_report(plans)
-	frappe.db.set_default(MARKER, "1")
+	moved = {company: move(company) for company in companies()}
+	_report({company: outcome.plan for company, outcome in moved.items()})
+	skipped = {company: outcome.refused for company, outcome in moved.items() if outcome.refused}
+	for company, sentences in skipped.items():
+		click.echo("\n".join([*sentences, SKIPPED.format(company)]), err=True)
+	_store_not_moved({**not_moved(), **skipped})
+
+
+@dataclass(frozen=True)
+class Moved:
+	"""The plan of a company and, where ERP-Germany refused the save, the sentences that say why; none when it moved."""
+
+	plan: identity_move.Plan
+	refused: list[str] = field(default_factory=list)
+
+
+def not_moved() -> dict[str, list[str]]:
+	"""The companies the move skipped, with the sentences that say why."""
+	return json.loads(frappe.db.get_default(NOT_MOVED) or "{}")
+
+
+def _store_not_moved(found: dict[str, list[str]]) -> None:
+	frappe.db.set_default(NOT_MOVED, json.dumps(found) if found else "")
 
 
 def has_old_values() -> bool:
@@ -212,7 +252,7 @@ def companies() -> list[str]:
 	return sorted(name for name in found if frappe.db.exists("Company", name))
 
 
-def move(company: str) -> identity_move.Plan:
+def move(company: str) -> Moved:
 	old = old_identity(company)
 	doc = frappe.get_doc("Company", company)
 	meta = frappe.get_meta("Company")
@@ -228,7 +268,7 @@ def move(company: str) -> identity_move.Plan:
 	)
 	found = identity_move.plan(old, target)
 	if found.empty:
-		return found
+		return Moved(found)
 	doc.update(found.fields)
 	for table, rows in found.rows.items():
 		for row in rows:
@@ -237,19 +277,57 @@ def move(company: str) -> identity_move.Plan:
 	# no accounts, which is not the move's to do.
 	ignore_chart_of_accounts = frappe.local.flags.ignore_chart_of_accounts
 	frappe.local.flags.ignore_chart_of_accounts = True
+	frappe.db.savepoint(MOVE_SAVEPOINT)
 	try:
 		doc.save(ignore_permissions=True)
 	except frappe.ValidationError as error:
+		frappe.db.rollback(save_point=MOVE_SAVEPOINT)
 		frappe.local.message_log = []
 		generic = (
 			f"{company}: ERP-Germany or ERPNext refuses the identity Steuerbote held ({type(error).__name__}); enter it "
 			"on the tab Legal and Tax of the company by hand."
 		)
 		sentences = refusals(company, found) or [generic]
-		_stop("\n".join([*sentences, REFUSED]))
+		frappe.log_error(NOT_MOVED_TITLE, "\n".join([company, *sentences]))
+		return Moved(found, sentences)
 	finally:
 		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
-	return found
+	frappe.db.release_savepoint(MOVE_SAVEPOINT)
+	return Moved(found)
+
+
+def check_setup(context: Any) -> StepResult:
+	"""The step identity_from_0_16 of Steuerbote einrichten: a company the move skipped, with why and the action that
+	moves it again; otherwise nothing is left to move."""
+	company = context.company
+	sentences = not_moved().get(company)
+	if not sentences:
+		return StepResult(Outcome.SKIPPED, (Note(STEP_NOTHING, (company,)),))
+	return StepResult(
+		Outcome.UNDECIDED,
+		(Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True),),
+		action=Action(MOVE_AGAIN, f"{__name__}.move_again"),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def move_again(company: str | None = None) -> None:
+	"""The action of identity_from_0_16: a System Manager who may read the company moves its old values again, after
+	correcting what ERP-Germany refused; a refusal again names it."""
+	frappe.only_for(MANAGER, message=True)
+	if not company or not frappe.db.exists("Company", company):
+		frappe.throw(_("There is no company {0}.").format(company or ""))
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	outcome = move(company)
+	found = not_moved()
+	if outcome.refused:
+		found[company] = outcome.refused
+		_store_not_moved(found)
+		frappe.db.commit()
+		frappe.throw("<br>".join(outcome.refused))
+	found.pop(company, None)
+	_store_not_moved(found)
+	frappe.msgprint(_(MOVED_AGAIN).format(company))
 
 
 def refusals(company: str, found: identity_move.Plan) -> list[str]:

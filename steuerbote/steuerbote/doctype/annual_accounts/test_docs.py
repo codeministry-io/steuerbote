@@ -206,6 +206,7 @@ class SetupPageTest(TestCase):
 		self.assertEqual(
 			keys,
 			[
+				"identity_from_0_16",
 				"books_start",
 				"deadlines",
 				"income_tax_mapping",

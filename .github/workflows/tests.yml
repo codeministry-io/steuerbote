@@ -28,7 +28,7 @@ env:
   # ERP-Germany, a required app of Steuerbote, at a commit of its branch; the checkouts name the same commit as their
   # ref, which steuerbote/tests/test_workflows.py compares.
   ERP_GERMANY_BRANCH: main
-  ERP_GERMANY_COMMIT: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+  ERP_GERMANY_COMMIT: 094ac787f73c58843fc70c638847e14f70ec7acd
 
 jobs:
   core:
@@ -186,14 +186,13 @@ jobs:
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
-      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
-      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
-      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      # The root of the repository of ERP-Germany is its app; bench get-app installs it from the checkout of the pinned
+      # commit.
       - name: Check out ERP-Germany
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          ref: 094ac787f73c58843fc70c638847e14f70ec7acd
           path: erp-germany
           persist-credentials: false
 
@@ -207,12 +206,9 @@ jobs:
             echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
             exit 1
           fi
-          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
-          git -C "$RUNNER_TEMP/erp_germany" init --quiet
-          git -C "$RUNNER_TEMP/erp_germany" add --all
-          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
-            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
-          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
+          # The checkout stands on the pinned commit without a branch; bench get-app clones it from a branch.
+          git -C "$GITHUB_WORKSPACE/erp-germany" switch --quiet --create "pinned-$ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$GITHUB_WORKSPACE/erp-germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE"
           bench setup requirements --dev
           bench new-site --db-root-password root --admin-password admin test_site
@@ -426,14 +422,13 @@ jobs:
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
-      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
-      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
-      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      # The root of the repository of ERP-Germany is its app; bench get-app installs it from the checkout of the pinned
+      # commit.
       - name: Check out ERP-Germany
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          ref: 094ac787f73c58843fc70c638847e14f70ec7acd
           path: erp-germany
           persist-credentials: false
 
@@ -447,12 +442,9 @@ jobs:
             echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
             exit 1
           fi
-          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
-          git -C "$RUNNER_TEMP/erp_germany" init --quiet
-          git -C "$RUNNER_TEMP/erp_germany" add --all
-          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
-            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
-          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
+          # The checkout stands on the pinned commit without a branch; bench get-app clones it from a branch.
+          git -C "$GITHUB_WORKSPACE/erp-germany" switch --quiet --create "pinned-$ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$GITHUB_WORKSPACE/erp-germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE"
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app erpnext
@@ -539,14 +531,13 @@ jobs:
           path: previous/steuerbote
           persist-credentials: false
 
-      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
-      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
-      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      # The root of the repository of ERP-Germany is its app; bench get-app installs it from the checkout of the pinned
+      # commit.
       - name: Check out ERP-Germany
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          ref: 094ac787f73c58843fc70c638847e14f70ec7acd
           path: erp-germany
           persist-credentials: false
 
@@ -584,12 +575,9 @@ jobs:
             echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
             exit 1
           fi
-          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
-          git -C "$RUNNER_TEMP/erp_germany" init --quiet
-          git -C "$RUNNER_TEMP/erp_germany" add --all
-          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
-            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
-          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
+          # The checkout stands on the pinned commit without a branch; bench get-app clones it from a branch.
+          git -C "$GITHUB_WORKSPACE/erp-germany" switch --quiet --create "pinned-$ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$GITHUB_WORKSPACE/erp-germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE/previous/steuerbote"
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app erpnext
@@ -617,6 +605,8 @@ jobs:
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
+          # ERP-Germany takes every company of the seed; none is skipped.
+          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
 
       - name: Capture the filings again and compare them
         working-directory: /home/runner/frappe-bench
@@ -638,8 +628,8 @@ jobs:
 
   move-owner-without-identity:
     # As the job move, but ERP-Germany starts at a commit of its main before the identity, as a site had it with
-    # 0.16.3, and both apps change to the new code in one bench migrate: ERP-Germany creates its fields in its
-    # after_migrate, which runs before Steuerbote's, where the move then finds them.
+    # 0.16.3, and both apps change to the new code in one bench migrate: after the model sync, the patch of the move
+    # has ERP-Germany create its fields through ensure_identity_schema and then moves the identity.
     # A site of Steuerbote 0.16.3, which held parts of the identity of a company in its own fields, with the data of
     # the browser tests and the facts of steuerbote/tests/identity_move/old_facts.py, moves to this code by bench
     # migrate. The filings of every document, the deadlines and the facts of each company are captured before and
@@ -683,17 +673,18 @@ jobs:
           path: previous/steuerbote
           persist-credentials: false
 
-      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
-      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
-      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      # The root of the repository of ERP-Germany is its app; bench get-app installs it from the checkout of the pinned
+      # commit.
       - name: Check out ERP-Germany
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          ref: 094ac787f73c58843fc70c638847e14f70ec7acd
           path: erp-germany
           persist-credentials: false
 
+      # Before the identity, ERP-Germany kept its app in the folder erp_germany of its repository, which bench get-app
+      # cannot take from the repository itself: that folder becomes a repository of its own.
       - name: Check out ERP-Germany without the identity
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -744,7 +735,7 @@ jobs:
           git -C "$RUNNER_TEMP/erp_germany" init --quiet
           git -C "$RUNNER_TEMP/erp_germany" add --all
           git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
-            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+            --message "erp_germany of ERP-Germany at $ERP_GERMANY_WITHOUT_IDENTITY_COMMIT"
           bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE/previous/steuerbote"
           bench new-site --db-root-password root --admin-password admin test_site
@@ -772,12 +763,14 @@ jobs:
             exit 1
           fi
           rsync --archive --delete --exclude .git --exclude previous --exclude 'erp-germany*' "$GITHUB_WORKSPACE/" apps/steuerbote/
-          rsync --archive --delete --exclude .git "$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/
+          rsync --archive --delete --exclude .git "$GITHUB_WORKSPACE/erp-germany/" apps/erp_germany/
           set -o pipefail
           bench --site test_site migrate 2>&1 | tee "$RUNNER_TEMP/identity-move/migrate.log"
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
+          # ERP-Germany takes every company of the seed; none is skipped.
+          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
 
       - name: Capture the filings again and compare them
         working-directory: /home/runner/frappe-bench
@@ -799,8 +792,8 @@ jobs:
 
   move-erp-germany-after-steuerbote:
     # As the job move-owner-without-identity, but ERP-Germany was installed after Steuerbote 0.16.3, so it comes
-    # later in the installed apps and runs its after_migrate after Steuerbote's: the move has ERP-Germany create its
-    # fields through ensure_identity_schema, so one bench migrate moves the identity in this order too.
+    # later in the installed apps: the patch of the move runs after the model sync of all apps and has ERP-Germany
+    # create its fields through ensure_identity_schema, so one bench migrate moves the identity in this order too.
     name: Move from Steuerbote 0.16.3 with ERP-Germany installed after it
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -839,17 +832,18 @@ jobs:
           path: previous/steuerbote
           persist-credentials: false
 
-      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
-      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
-      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      # The root of the repository of ERP-Germany is its app; bench get-app installs it from the checkout of the pinned
+      # commit.
       - name: Check out ERP-Germany
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: bf2b40c4051f58f450024fd3e27fe4afbd4f364c
+          ref: 094ac787f73c58843fc70c638847e14f70ec7acd
           path: erp-germany
           persist-credentials: false
 
+      # Before the identity, ERP-Germany kept its app in the folder erp_germany of its repository, which bench get-app
+      # cannot take from the repository itself: that folder becomes a repository of its own.
       - name: Check out ERP-Germany without the identity
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -900,7 +894,7 @@ jobs:
           git -C "$RUNNER_TEMP/erp_germany" init --quiet
           git -C "$RUNNER_TEMP/erp_germany" add --all
           git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
-            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+            --message "erp_germany of ERP-Germany at $ERP_GERMANY_WITHOUT_IDENTITY_COMMIT"
           bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE/previous/steuerbote"
           bench new-site --db-root-password root --admin-password admin test_site
@@ -929,12 +923,14 @@ jobs:
             exit 1
           fi
           rsync --archive --delete --exclude .git --exclude previous --exclude 'erp-germany*' "$GITHUB_WORKSPACE/" apps/steuerbote/
-          rsync --archive --delete --exclude .git "$GITHUB_WORKSPACE/erp-germany/erp_germany/" apps/erp_germany/
+          rsync --archive --delete --exclude .git "$GITHUB_WORKSPACE/erp-germany/" apps/erp_germany/
           set -o pipefail
           bench --site test_site migrate 2>&1 | tee "$RUNNER_TEMP/identity-move/migrate.log"
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
+          # ERP-Germany takes every company of the seed; none is skipped.
+          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
           grep -q "no tax regime is recorded from" "$RUNNER_TEMP/identity-move/migrate.log"
 
       - name: Capture the filings again and compare them

@@ -174,14 +174,19 @@ after_migrate = [
 	"steuerbote.steuerbote.doctype.eric_settings.eric_settings.refresh_produkt_version",
 	"steuerbote.steuerbote.partner_vat_ids.fill_statuses",
 	"steuerbote.steuerbote.tax_cases.refresh_derived_fields",
-	# Once, the legal and tax identity Steuerbote up to 0.16.3 held moves to the company in ERP-Germany.
-	"steuerbote.identity_upgrade.after_migrate",
 ]
 
-# The steps Steuerbote einrichten runs besides its own (steuerbote/steuerbote/setup.py): the start in Steuerbote, the
+# The steps Steuerbote einrichten runs besides its own (steuerbote/steuerbote/setup.py): a company whose identity of
+# Steuerbote 0.16 ERP-Germany refused to take, the start in Steuerbote, the
 # check of the deadlines and the reminder, the Kontenzuordnung Ertragsteuern and the Bilanzzuordnung, each with the
 # defaults of SKR03 or SKR04.
 steuerbote_setup_steps = [
+	{
+		"key": "identity_from_0_16",
+		"label": "Identity from Steuerbote 0.16",
+		"order": 30,
+		"run": "steuerbote.identity_upgrade.check_setup",
+	},
 	{
 		"key": "books_start",
 		"label": "Start in Steuerbote",

@@ -202,16 +202,11 @@ Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Tes
 
 ## Installation
 
-Zuerst kommt ERP-Germany in die Bench. Seine App liegt heute im Ordner `erp_germany` des Repositories [encircle360-oss/erp-germany](https://github.com/encircle360-oss/erp-germany), und `bench get-app` nimmt eine App nur aus der Wurzel eines Repositories; bis ERP-Germany das ändert, wird der Ordner zu einem eigenen Repository, wie es die CI von Steuerbote tut:
+Zuerst kommt ERP-Germany in die Bench; die Wurzel des Repositories [encircle360-oss/erp-germany](https://github.com/encircle360-oss/erp-germany) ist seine App:
 
 ```bash
 cd $PATH_TO_YOUR_BENCH
-git clone https://github.com/encircle360-oss/erp-germany /tmp/erp-germany
-cp -r /tmp/erp-germany/erp_germany /tmp/erp_germany
-git -C /tmp/erp_germany init --quiet
-git -C /tmp/erp_germany add --all
-git -C /tmp/erp_germany commit --quiet --message "erp_germany"
-bench get-app erp_germany /tmp/erp_germany
+bench get-app https://github.com/encircle360-oss/erp-germany
 bench get-app https://github.com/encircle360-oss/steuerbote
 bench --site <site> install-app erp_germany
 bench --site <site> install-app steuerbote
