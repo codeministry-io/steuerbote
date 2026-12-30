@@ -2,7 +2,8 @@
 
 	python -m steuerbote.tests.identity_move.compare <before.json> <after.json>
 
-A document built before must give the same envelope header and Nutzdaten after, one that failed before must fail after
+A document built before must give the same envelope header (apart from the version of the product, which a release
+changes) and Nutzdaten after, one that failed before must fail after
 with the same error and message; a fresh Berechnen of each draft must give the same status and codes of hints and
 findings, and the check before a transmission the same outcome; the data of each Jahresabschluss and the deadline of
 each draft VAT Return must be equal. The facts of the companies are not compared here: verify.py checks them against
@@ -54,6 +55,11 @@ def differences(before: dict, after: dict, require_refused: bool = False) -> tup
 				continue
 			for part in sorted(set(parts) | set(changed)):
 				old_part, new_part = parts.get(part), changed.get(part)
+				if part == "header" and isinstance(old_part, dict) and isinstance(new_part, dict):
+					old_part, new_part = (
+						{key: value for key, value in header.items() if key != "produkt_version"}
+						for header in (old_part, new_part)
+					)
 				if isinstance(old_part, dict) and "error" in old_part:
 					if not isinstance(new_part, dict) or new_part.get("error") != old_part["error"]:
 						found.append(f"{name}: {part} built after only")
