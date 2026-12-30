@@ -20,8 +20,9 @@ Steuernummer per kind without validity. Every number is invented.
 
 import frappe
 
-from steuerbote.tests.e2e import data
-from steuerbote.tests.helpers import make_company, make_settings
+from steuerbote.tests import income_tax
+from steuerbote.tests.e2e import data, seed
+from steuerbote.tests.helpers import ensure_fiscal_year, make_company, make_mapping, make_settings
 
 VAT_TAX_NUMBER = "123/456/78901"
 INCOME_TAX_NUMBER = "181/815/08155"
@@ -63,6 +64,9 @@ def without_status() -> None:
 	make_company(NO_STATUS_COMPANY, "STE2O")
 	if not frappe.db.exists("VAT Return Settings", NO_STATUS_COMPANY):
 		make_settings(NO_STATUS_COMPANY, [(data.YEAR, "quarterly", 1)])
+	ensure_fiscal_year(NO_STATUS_COMPANY, f"{data.YEAR}-01-01")
+	if not frappe.db.exists("VAT Return Mapping", {"company": NO_STATUS_COMPANY}):
+		make_mapping(NO_STATUS_COMPANY)
 	if not frappe.db.exists("VAT Return", {"company": NO_STATUS_COMPANY}):
 		frappe.get_doc(
 			{
@@ -103,10 +107,14 @@ def holding() -> None:
 			{
 				"doctype": "Annual Filing Settings",
 				"company": HOLDING_COMPANY,
-				"legal_form": "GmbH",
+				**seed.INCOME_TAX_SETTINGS,
 				"income_tax_number": INCOME_TAX_NUMBER,
 			}
 		).insert(ignore_permissions=True)
+	income_tax.make_accounts(HOLDING_COMPANY, seed.INCOME_TAX_ACCOUNTS)
+	ensure_fiscal_year(HOLDING_COMPANY, f"{data.YEAR}-01-01")
+	if not frappe.db.exists("Income Tax Mapping", {"company": HOLDING_COMPANY}):
+		income_tax.make_income_tax_mapping(HOLDING_COMPANY)
 	if not frappe.db.exists("Corporate Income Tax Return", {"company": HOLDING_COMPANY}):
 		frappe.get_doc(
 			{"doctype": "Corporate Income Tax Return", "company": HOLDING_COMPANY, "year": data.YEAR}
