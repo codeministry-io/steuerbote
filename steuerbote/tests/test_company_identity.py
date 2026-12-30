@@ -16,6 +16,7 @@ from steuerbote.steuerbote.doctype.elster_transmission.transmission import vat_r
 from steuerbote.steuerbote.doctype.vat_return.vat_return import has_dauerfrist, period_regime
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
 from steuerbote.tests.helpers import (
+	insert_record,
 	make_account,
 	make_company,
 	make_mapping,
@@ -270,17 +271,65 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		self.assertIsNone(own_vat_id(COMPANY))
 
 	def test_the_antrag_records_the_extension_through_erp_germany_once_it_offers_the_function(self):
-		"""Seam RECORD_TAX_REGIME: with ERP-Germany's write function for sister apps the extension of the year goes into
-		the tax regime; without it nothing is written and the Antrag says where to enter it."""
+		"""Seam RECORD_TAX_REGIME: with ERP-Germany's write function for sister apps the extension goes into the tax
+		regime from 1 January of the year on, past the user's permission on Company and with the filing as the reason;
+		without the function nothing is written."""
 		import erp_germany.identity
 
 		self.assertFalse(hasattr(erp_germany.identity, company_identity.RECORD_TAX_REGIME))
-		self.assertFalse(company_identity.record_extension(COMPANY, 2027))
-		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True) as record:
-			self.assertTrue(company_identity.record_extension(COMPANY, 2027))
-		record.assert_called_once_with(
-			COMPANY, from_date=date(2027, 1, 1), to_date=date(2027, 12, 31), permanent_extension=True
+		self.assertEqual(
+			company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), company_identity.UNAVAILABLE
 		)
+		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True) as record:
+			self.assertEqual(
+				company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), company_identity.RECORDED
+			)
+		record.assert_called_once_with(
+			COMPANY,
+			date(2027, 1, 1),
+			None,
+			permanent_extension=True,
+			reason="DFV-2027-00001",
+			ignore_permissions=True,
+		)
+
+	def test_a_refusal_of_erp_germany_never_stops_the_antrag(self):
+		"""A refusal (TaxRegimeRefused) comes back as its code, never as an error, so the Antrag is filed either way;
+		another error still raises."""
+		import erp_germany.identity
+
+		class Refused(Exception):
+			def __init__(self, code: str) -> None:
+				super().__init__(code)
+				self.code = code
+
+		for code in (company_identity.UNKNOWN_DAYS, company_identity.COMPANY_NOT_SAVED, "tax_regime.nothing"):
+			refusing = patch.object(
+				erp_germany.identity,
+				company_identity.RECORD_TAX_REGIME,
+				create=True,
+				side_effect=Refused(code),
+			)
+			with self.subTest(code=code), refusing:
+				self.assertEqual(company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), code)
+		broken = patch.object(
+			erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True, side_effect=KeyError("x")
+		)
+		with broken, self.assertRaises(KeyError):
+			company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001")
+
+	def test_the_setup_step_lists_a_filed_antrag_whose_extension_the_regime_lacks(self):
+		from steuerbote.steuerbote.deadlines import extensions_not_recorded
+
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2026]))
+		for year in (2026, 2027):
+			name = insert_record(
+				"VAT Return Extension", name=f"STIU-DFV-{year}", company=COMPANY, year=year, docstatus=1
+			)
+			self.addCleanup(frappe.db.delete, "VAT Return Extension", {"name": name})
+		self.assertEqual(extensions_not_recorded(COMPANY, 2027), [("STIU-DFV-2027", 2027)])
+		self.assertEqual(extensions_not_recorded(COMPANY, 2026), [])
 
 	def test_a_managing_director_signs_with_the_title_of_the_officer_row_once_erp_germany_has_it(self):
 		"""Seam OFFICER_TITLE: a title on the officer row, such as Geschäftsführerin, is the function the Jahresabschluss
@@ -292,7 +341,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				role="Managing Director",
 				from_date="2026-01-01",
 				signs_annual_accounts=1,
-				title="Geschäftsführerin",
+				officer_title="Geschäftsführerin",
 			),
 			frappe._dict(
 				idx=2,
