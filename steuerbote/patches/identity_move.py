@@ -260,6 +260,11 @@ def _own_vat_id(old: Old, target: Target, result: Plan) -> None:
 	result.rows.setdefault("tax_registrations", []).append(
 		{"kind": VAT_ID, "number": vat_id, "valid_from": old.first_day}
 	)
+	_derive_valid_from(result)
+
+
+def _derive_valid_from(result) -> None:
+	"""Note once that the first day of the written registrations is derived."""
 	note = Note(DERIVED, "tax_registrations", detail=VALID_FROM)
 	if note not in result.notes:
 		result.notes.append(note)
@@ -313,9 +318,7 @@ def _registrations(old: Old, target: Target, result: Plan) -> None:
 	if wanted:
 		if not numbers:
 			result.rows.setdefault("tax_registrations", []).extend(wanted)
-			note = Note(DERIVED, "tax_registrations", detail=VALID_FROM)
-			if note not in result.notes:
-				result.notes.append(note)
+			_derive_valid_from(result)
 		else:
 			expected = {(row["scope"], _registration_elster(row, vat, annual)) for row in wanted}
 			if not expected <= numbers:
@@ -327,9 +330,7 @@ def _registrations(old: Old, target: Target, result: Plan) -> None:
 			result.rows.setdefault("tax_registrations", []).append(
 				{"kind": ECONOMIC_ID, "number": wid_nr, "valid_from": old.first_day}
 			)
-			note = Note(DERIVED, "tax_registrations", detail=VALID_FROM)
-			if note not in result.notes:
-				result.notes.append(note)
+			_derive_valid_from(result)
 		elif wid_nr not in ids:
 			result.notes.append(Note(CONFLICT, "tax_registrations"))
 
