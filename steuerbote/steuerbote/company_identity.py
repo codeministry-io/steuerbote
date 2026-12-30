@@ -1,0 +1,449 @@
+"""The legal and tax identity of a company as the filings read it from ERP-Germany.
+
+ERP-Germany (app erp_germany, a required app of Steuerbote) holds the identity on ERPNext's Company: legal form, seat,
+register, the address for tax returns, managing directors, shareholders, establishments, the tax registrations with
+their validity and the tax regime by period. Steuerbote keeps no field of its own for any of it. This module is the one
+place that reads it: the functions of erp_germany.identity and erp_germany.tax_ids, looked up by their dotted name at
+call time (docs/schnittstellen.md of ERP-Germany), and, where a filing needs every row of a table over a span of time,
+the child tables of the Company document, which ERP-Germany names as the other interface.
+
+Day. Every question takes the day it asks about: a registration the last day of the period a filing reports (the
+first day of its year for the Dauerfristverlängerung, which is filed at its start), a regime the first day of a
+Voranmeldungszeitraum, the first day of the year for a question of the year.
+
+Three states. A day without a row of the tax regime is unknown: regime() answers None, and each filing reports that
+day and where to maintain it instead of assuming a value.
+
+Private data. The tax registrations, shareholders and establishments lie on permission level 1 of Company. The
+functions that build or transmit a filing read them with ignore_permissions, because the user who may make the filing
+needs its Steuernummer even without that level; such a value goes into the XML of the filing and into no message.
+What shows the data to a user, such as a print format, asks without ignore_permissions and shows nothing to a user who
+may not read the level (tax_number_for_display).
+
+The values come back as the values of the rules of the filings (annual_filing_settings/rules.py), which check them as
+the forms take them; a fact the forms would not take is refused with the place where the user maintains it.
+"""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+
+import frappe
+from frappe import _
+from frappe.utils import cint, cstr, escape_html, flt, getdate
+
+from steuerbote.steuerbote.doctype.annual_filing_settings import rules
+
+IDENTITY = "erp_germany.identity"
+TAX_IDS = "erp_germany.tax_ids"
+
+TAX_NUMBER = "Tax Number"
+ECONOMIC_ID = "Economic ID"
+VAT_ID = "VAT ID"
+VAT = "VAT"
+INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
+RECEIVED_CONSIDERATION = "Received Consideration"
+MANAGING_DIRECTOR = "Managing Director"
+GERMANY = "Germany"
+# The legal forms of ERP-Germany that Steuerbote files for, as the forms name them.
+LEGAL_FORMS = {"GmbH": rules.LegalForm.GMBH, "UG (haftungsbeschränkt)": rules.LegalForm.UG}
+# The function a managing director signs the Jahresabschluss with, in the words of the German document.
+DIRECTOR_FUNCTION = "Geschäftsführer"
+
+MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
+NO_TAX_NUMBER = "The company {0} has no Steuernummer for {1} on {2}."
+REGIME_UNKNOWN = (
+	"The tax regime of {0} on {1} is unknown, so Steuerbote does not assume whether the company is a small business, "
+	"taxes by received consideration or has the Dauerfristverlängerung. Maintain it in the table Tax Regime on the tab "
+	"Legal and Tax of the company {0}."
+)
+RECEIVED_CONSIDERATION = (
+	"{0} taxes by received consideration (§ 20 UStG) on {1}, as its tax regime says; Steuerbote computes the "
+	"Umsatzsteuer by agreed consideration only."
+)
+SHAREHOLDER_TAX_NUMBER = (
+	"Row {0} of the shareholders: the Steuernummer fits neither the form of the notice of its Bundesland nor the "
+	"13-digit form."
+)
+MESSAGES = (MAINTAIN, NO_TAX_NUMBER, REGIME_UNKNOWN, RECEIVED_CONSIDERATION, SHAREHOLDER_TAX_NUMBER)
+
+# The texts of the identity that go into the forms, with the label of their field on the company and their length in
+# the forms (annual_filing_settings/rules.py).
+TEXTS = {
+	"business_purpose": ("Business Purpose", 25),
+	"place_of_management": ("Place of Management", 24),
+	"registered_office": ("Registered Office", 24),
+}
+ADDRESS_TEXTS = {
+	"filing_street": ("Street", rules.STREET_LINE_LENGTH),
+	"filing_house_number_suffix": ("House Number Suffix", 6),
+	"filing_address_supplement": ("Address Supplement", 25),
+	"filing_postal_code": ("Postal Code", 12),
+	"filing_town": ("Town", 29),
+}
+
+
+class Scope(StrEnum):
+	"""The scope of a Steuernummer a filing goes under: the Umsatzsteuer, or Körperschaft- and Gewerbesteuer and the
+	E-Bilanz. ERP-Germany answers with the row of exactly that scope, else the one for all taxes."""
+
+	VAT = VAT
+	INCOME = INCOME_AND_TRADE_TAXES
+
+
+@dataclass(frozen=True, slots=True)
+class TaxNumber:
+	"""A Steuernummer as the Finanzamt issued it, in the 13 digits of ELSTER, and the name of its Finanzamt."""
+
+	number: str
+	elster: str
+	tax_office: str = ""
+
+	@property
+	def tax_office_number(self) -> str:
+		return self.elster[:4]
+
+
+@dataclass(frozen=True, slots=True)
+class Regime:
+	"""The tax regime of a company on a day: small business (§ 19 UStG), taxation by received consideration (§ 20
+	UStG), Dauerfristverlängerung (§§ 46 to 48 UStDV)."""
+
+	small_business: bool
+	received_consideration: bool
+	permanent_extension: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RegimePeriod:
+	"""A row of the tax regime: its days, ``last`` None for open, and the regime of them."""
+
+	first: date
+	last: date | None
+	regime: Regime
+
+	def covers(self, day: date) -> bool:
+		return self.first <= day and (self.last is None or day <= self.last)
+
+
+def _function(module: str, name: str):
+	return frappe.get_attr(f"{module}.{name}")
+
+
+@contextmanager
+def identity_errors(company: str) -> Iterator[None]:
+	"""Show a fact of the identity the forms would not take, with the place where the user maintains it."""
+	try:
+		yield
+	except rules.SettingsError as error:
+		values = [
+			_(str(value))
+			if isinstance(value, StrEnum)
+			else escape_html(value)
+			if isinstance(value, str)
+			else value
+			for value in error.values
+		]
+		frappe.throw(
+			_(error.template).format(*values) + " " + _(MAINTAIN).format(escape_html(company)),
+			title=_("Legal and Tax"),
+		)
+
+
+# Tax registrations
+
+
+def tax_number(company: str, day: date, scope: Scope) -> TaxNumber | None:
+	"""The Steuernummer the filings of the scope go under on the day; None where the company has none. For the server
+	code that builds or transmits a filing: it reads past permission level 1."""
+	row = _function(IDENTITY, "tax_registration")(
+		company, TAX_NUMBER, getdate(day), scope=scope.value, ignore_permissions=True
+	)
+	return _tax_number(row)
+
+
+def required_tax_number(company: str, day: date, scope: Scope) -> TaxNumber:
+	"""tax_number, refused with the place to maintain it where the company has none."""
+	found = tax_number(company, day, scope)
+	if found is None:
+		frappe.throw(
+			_(NO_TAX_NUMBER).format(escape_html(company), _(scope.value), frappe.format(day, "Date"))
+			+ " "
+			+ _(MAINTAIN).format(escape_html(company)),
+			title=_("Legal and Tax"),
+		)
+	return found
+
+
+def tax_number_for_display(company: str, day: date, scope: Scope) -> TaxNumber | None:
+	"""tax_number for what shows it to the user, such as a print format: None for a user who may not read permission
+	level 1 of Company."""
+	try:
+		row = _function(IDENTITY, "tax_registration")(company, TAX_NUMBER, getdate(day), scope=scope.value)
+	except frappe.PermissionError:
+		return None
+	return _tax_number(row)
+
+
+def _tax_number(row: dict | None) -> TaxNumber | None:
+	if not row or not cstr(row.get("elster_number")).strip():
+		return None
+	return TaxNumber(
+		cstr(row.get("number")).strip(),
+		cstr(row.get("elster_number")).strip(),
+		cstr(row.get("tax_office")).strip(),
+	)
+
+
+def economic_id(company: str, day: date) -> str | None:
+	"""The Wirtschafts-Identifikationsnummer of the company on the day, without blanks and in capitals; for the server
+	code of a filing."""
+	row = _function(IDENTITY, "tax_registration")(company, ECONOMIC_ID, getdate(day), ignore_permissions=True)
+	number = "".join(cstr(row.get("number") if row else "").split()).upper()
+	return number or None
+
+
+def vat_id(company: str, day: date) -> str | None:
+	"""The company's own USt-IdNr., ERPNext's Tax ID where it has the form of one; every user may read it."""
+	row = _function(IDENTITY, "tax_registration")(company, VAT_ID, getdate(day))
+	return cstr(row.get("number")).strip() or None if row else None
+
+
+def elster_tax_number(state: str | None, number: str | None) -> str | None:
+	"""The 13 digits of ELSTER of a Steuernummer in the form of the notice of its state, or of the 13-digit form;
+	None where it fits neither (erp_germany.tax_ids, the one conversion of the family)."""
+	if not cstr(number).strip():
+		return None
+	return _function(TAX_IDS, "elster_tax_number")(state or None, cstr(number).strip())
+
+
+# Tax regime
+
+
+def regime(company: str, day: date) -> Regime | None:
+	"""The tax regime of the company on the day; None where no row of it covers the day, which means unknown."""
+	row = _function(IDENTITY, "tax_regime")(company, getdate(day))
+	return None if row is None else _regime(row)
+
+
+def regimes(company: str) -> tuple[RegimePeriod, ...]:
+	"""Every row of the tax regime of the company, in the order of their days, for what asks about a span of time."""
+	rows = sorted(_rows(company, "tax_regimes"), key=lambda row: getdate(row.from_date))
+	return tuple(
+		RegimePeriod(getdate(row.from_date), _date(row.to_date), _regime(row))
+		for row in rows
+		if row.from_date
+	)
+
+
+def regime_on(periods: tuple[RegimePeriod, ...], day: date) -> Regime | None:
+	return next((period.regime for period in periods if period.covers(day)), None)
+
+
+def _regime(row) -> Regime:
+	return Regime(
+		small_business=bool(cint(row.get("small_business"))),
+		received_consideration=row.get("vat_taxation") == RECEIVED_CONSIDERATION,
+		permanent_extension=bool(cint(row.get("permanent_extension"))),
+	)
+
+
+def year_day(year: int) -> date:
+	"""The day a question of the whole year asks the regime about: its first day, as a year of the regime starts."""
+	return date(year, 1, 1)
+
+
+# Legal identity
+
+
+def legal(company: str) -> dict:
+	"""The legal identity of erp_germany.identity.legal_identity."""
+	return _function(IDENTITY, "legal_identity")(company)
+
+
+def legal_form(company: str) -> rules.LegalForm | None:
+	"""The legal form as Steuerbote files for it, GmbH or UG; None without one, refused for another."""
+	value = cstr(legal(company).get("legal_form")).strip()
+	if not value:
+		return None
+	with identity_errors(company):
+		if value not in LEGAL_FORMS:
+			raise rules.SettingsError(rules.NOT_A_LEGAL_FORM, value)
+	return LEGAL_FORMS[value]
+
+
+def rechtsform(company: str) -> str | None:
+	"""The key of the Rechtsform in KSt 1 line 9 and GewSt 1 A line 14; None without a legal form."""
+	form = legal_form(company)
+	return None if form is None else rules.rechtsform(form)
+
+
+def legal_status(company: str, *, disclosure: bool = False) -> str:
+	"""The legalStatus of the GCD."""
+	form = legal_form(company)
+	with identity_errors(company):
+		return rules.legal_status(form, disclosure=disclosure)
+
+
+def texts(company: str) -> dict[str, str | None]:
+	"""Gegenstand des Unternehmens, Ort der Geschäftsleitung and Ort des Sitzes as the forms take them."""
+	identity = legal(company)
+	with identity_errors(company):
+		return {
+			fieldname: rules.elster_text(_text(identity.get(fieldname)), _(label), length)
+			for fieldname, (label, length) in TEXTS.items()
+		}
+
+
+def register(company: str) -> dict[str, str]:
+	"""Registerart, Registernummer and Registergericht of the company and its Sitz."""
+	identity = legal(company)
+	return {
+		"register_type": cstr(identity.get("register_type")).strip(),
+		"register_number": cstr(identity.get("register_number")).strip(),
+		"register_court": cstr(identity.get("register_court")).strip(),
+		"registered_seat": cstr(identity.get("registered_office")).strip(),
+	}
+
+
+def address(company: str) -> rules.Address:
+	"""The address for tax returns in the parts ELSTER takes, as the Erklärungen, the E-Bilanz and the Jahresabschluss
+	write it."""
+	identity = legal(company)
+	with identity_errors(company):
+		for fieldname, (label, length) in ADDRESS_TEXTS.items():
+			rules.elster_text(_text(identity.get(fieldname)), _(label), length)
+		return rules.Address(
+			street=_text(identity.get("filing_street")),
+			house_number=_text(identity.get("filing_house_number")),
+			house_number_suffix=_text(identity.get("filing_house_number_suffix")),
+			supplement=_text(identity.get("filing_address_supplement")),
+			postal_code=_text(identity.get("filing_postal_code")),
+			city=_text(identity.get("filing_town")),
+			country=_text(identity.get("filing_country")) or GERMANY,
+		)
+
+
+def directors(company: str) -> list[rules.Director]:
+	"""The managing directors of every period, with whether each signs the Jahresabschluss."""
+	with identity_errors(company):
+		found = [
+			rules.Director(
+				row=row.idx,
+				name=cstr(row.officer_name).strip(),
+				from_date=getdate(row.from_date),
+				to_date=_date(row.to_date),
+				role=DIRECTOR_FUNCTION,
+				signs=bool(cint(row.signs_annual_accounts)),
+			)
+			for row in _rows(company, "officers")
+			if row.role == MANAGING_DIRECTOR and row.from_date
+		]
+		rules.check_directors(found)
+	return found
+
+
+def shareholders(company: str) -> list[rules.Shareholder]:
+	"""The shareholders of every holding period with their Steuernummer in the 13 digits of ELSTER. The numbers are
+	for the KSt 1 alone (§ 139b Abs. 2 AO): never log or show them."""
+	label = _("Shareholders")
+	with identity_errors(company):
+		found = []
+		for row in _rows(company, "shareholders"):
+			for fieldname, text_label in (
+				("shareholder_name", "Name"),
+				("street", "Street"),
+				("foreign_tax_id", "Foreign Tax ID"),
+			):
+				rules.elster_text(
+					row.get(fieldname), _("{0} in row {1} of {2}").format(_(text_label), row.idx, label), 999
+				)
+			found.append(
+				rules.Shareholder(
+					row=row.idx,
+					name=cstr(row.shareholder_name).strip(),
+					kind=row.kind,
+					nominal_amount=_decimal(row.nominal_amount),
+					percent=_decimal(row.percent),
+					from_date=getdate(row.from_date),
+					to_date=_date(row.to_date),
+					tax_number=_shareholder_tax_number(row),
+					idnr=_compact(row.tax_id_number),
+					wid_nr=_compact(row.economic_id),
+					foreign_id=_text(row.foreign_tax_id),
+					street=_text(row.street),
+					postal_code_and_town=_text(
+						" ".join(filter(None, (_text(row.postal_code), _text(row.town))))
+					),
+				)
+			)
+		rules.check_shareholders(found)
+	return found
+
+
+def establishments(company: str) -> list[rules.Establishment]:
+	"""The Betriebsstätten of every period with their Amtlicher Gemeindeschlüssel and Hebenummer."""
+	label = _("Establishments")
+	with identity_errors(company):
+		found = []
+		for row in _rows(company, "establishments"):
+			rules.elster_text(
+				row.get("municipality"),
+				_("{0} in row {1} of {2}").format(_("Municipality"), row.idx, label),
+				999,
+			)
+			rules.elster_text(
+				row.get("trade_tax_number"),
+				_("{0} in row {1} of {2}").format(_("Trade Tax Number"), row.idx, label),
+				28,
+			)
+			found.append(
+				rules.Establishment(
+					row=row.idx,
+					municipality=cstr(row.municipality).strip(),
+					postal_code=cstr(row.postal_code).strip(),
+					ags=row.municipality_key,
+					from_date=getdate(row.from_date),
+					to_date=_date(row.to_date),
+					hebenummer=_text(row.trade_tax_number),
+				)
+			)
+		rules.check_establishments(found)
+	return found
+
+
+def _shareholder_tax_number(row) -> str | None:
+	"""The 13 digits of a shareholder's Steuernummer; ERP-Germany has checked its form when the company was saved."""
+	number = cstr(row.tax_number).strip()
+	if not number:
+		return None
+	elster = elster_tax_number(row.tax_number_state, number)
+	if elster is None:
+		raise rules.SettingsError(SHAREHOLDER_TAX_NUMBER, row.idx)
+	return elster
+
+
+def _rows(company: str, table: str) -> list:
+	"""The rows of a child table of the company; past permission level 1, for the server code of a filing."""
+	if not frappe.db.exists("Company", company):
+		raise frappe.DoesNotExistError(_("Company {0} not found").format(company))
+	return list(frappe.get_doc("Company", company).get(table) or [])
+
+
+def _text(value: object) -> str | None:
+	return cstr(value).strip() or None
+
+
+def _compact(value: object) -> str | None:
+	return "".join(cstr(value).split()).upper() or None
+
+
+def _date(value: object) -> date | None:
+	return getdate(value) if value else None
+
+
+def _decimal(value: object) -> Decimal:
+	return Decimal(str(flt(value)))

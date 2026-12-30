@@ -8,7 +8,9 @@ app_email = "oss@encircle360.com"
 app_license = "AGPL-3.0-or-later"
 app_home = "/desk/steuern"
 
-required_apps = ["frappe/erpnext"]
+# ERP-Germany holds the legal and tax identity of a company that every filing reads (steuerbote/steuerbote/
+# company_identity.py); a bench has it as the app erp_germany, which install-app installs first.
+required_apps = ["frappe/erpnext", "erp_germany"]
 
 # The apps screen and the app switcher of the desk list an app from this entry. Steuerbote also mounts its
 # dock on the rail of ERPNext (dock/steuerbote), and where the desk has that rail, Frappe keeps a mounted app
