@@ -25,6 +25,10 @@ env:
   INTERMEDIATE_SHA256: b59410f367b986e98e53a9789a6580553a74be515211d9f6ecb6e8a11e83aeaa
   TAXONOMY_6_10: https://www.esteuer.de/download/taxonomie_20260615/germany-gaap-taxonomy-v6.10-2026-04-01-xbrl.zip
   TAXONOMY_6_10_SHA256: de00ceaad0e532d238dea24a48160ec335422a3a71c38dd03c7b2b34b32fff76
+  # ERP-Germany, a required app of Steuerbote, at a commit of its branch; the checkouts name the same commit as their
+  # ref, which steuerbote/tests/test_workflows.py compares.
+  ERP_GERMANY_BRANCH: main
+  ERP_GERMANY_COMMIT: ebcb2c20931b092206468c973dc4a9cf67ffc26a
 
 jobs:
   core:
@@ -182,16 +186,38 @@ jobs:
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
+      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
+      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
+      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      - name: Check out ERP-Germany
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/erp-germany
+          ref: ebcb2c20931b092206468c973dc4a9cf67ffc26a
+          path: erp-germany
+          persist-credentials: false
+
       - name: Install the app on a test site
         working-directory: /home/runner/frappe-bench
         env:
           CI: 'Yes'
         run: |
           bench get-app erpnext --branch version-16
+          if [ "$(git -C "$GITHUB_WORKSPACE/erp-germany" rev-parse HEAD)" != "$ERP_GERMANY_COMMIT" ]; then
+            echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
+            exit 1
+          fi
+          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
+          git -C "$RUNNER_TEMP/erp_germany" init --quiet
+          git -C "$RUNNER_TEMP/erp_germany" add --all
+          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
+            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE"
           bench setup requirements --dev
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app erpnext
+          bench --site test_site install-app erp_germany
           bench --site test_site install-app steuerbote
 
       - name: Download the ERiC documentation with the XML schemas
@@ -400,15 +426,37 @@ jobs:
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
+      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
+      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
+      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      - name: Check out ERP-Germany
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/erp-germany
+          ref: ebcb2c20931b092206468c973dc4a9cf67ffc26a
+          path: erp-germany
+          persist-credentials: false
+
       - name: Install the ERPNext of the image and the app on a test site
         working-directory: /home/runner/frappe-bench
         env:
           CI: 'Yes'
         run: |
           bench get-app erpnext --branch "$ERPNEXT_VERSION"
+          if [ "$(git -C "$GITHUB_WORKSPACE/erp-germany" rev-parse HEAD)" != "$ERP_GERMANY_COMMIT" ]; then
+            echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
+            exit 1
+          fi
+          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
+          git -C "$RUNNER_TEMP/erp_germany" init --quiet
+          git -C "$RUNNER_TEMP/erp_germany" add --all
+          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
+            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
           bench get-app steuerbote "$GITHUB_WORKSPACE"
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app erpnext
+          bench --site test_site install-app erp_germany
           bench --site test_site install-app steuerbote
 
       - name: Build the assets of Frappe
@@ -447,6 +495,215 @@ jobs:
           name: printouts-image
           path: ${{ runner.temp }}/printouts
           if-no-files-found: ignore
+
+  move:
+    # A site of Steuerbote 0.16.3, which held parts of the identity of a company in its own fields, with the data of
+    # the browser tests and the facts of steuerbote/tests/identity_move/old_facts.py, moves to this code by bench
+    # migrate. The filings of every document, the deadlines and the facts of each company are captured before and
+    # after (capture.py) and must be equal (compare.py), and the companies must hold the old facts in the fields of
+    # ERP-Germany, with the old fields gone (verify.py).
+    name: Move from Steuerbote 0.16.3 (with ERP-Germany)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      STEUERBOTE_PREVIOUS_BRANCH: main
+      STEUERBOTE_PREVIOUS_COMMIT: 401742fc05c81ce8915d3cdff7a8811d2b6137de
+
+    services:
+      redis-cache:
+        image: redis:alpine
+        ports:
+          - 13000:6379
+      redis-queue:
+        image: redis:alpine
+        ports:
+          - 11000:6379
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: --health-cmd="mariadb-admin ping" --health-interval=5s --health-timeout=2s --health-retries=3
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out Steuerbote 0.16.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/steuerbote
+          ref: 401742fc05c81ce8915d3cdff7a8811d2b6137de
+          path: previous/steuerbote
+          persist-credentials: false
+
+      # ERP-Germany keeps its app in the folder erp_germany of its repository, which bench get-app cannot take from the
+      # repository itself. The folder of the pinned commit becomes a repository of its own, which bench get-app then
+      # installs like any app, as the Containerfile of ERP-Germany installs it from that folder.
+      - name: Check out ERP-Germany
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: encircle360-oss/erp-germany
+          ref: ebcb2c20931b092206468c973dc4a9cf67ffc26a
+          path: erp-germany
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install MariaDB client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client
+
+      - name: Set up a bench with Frappe and ERPNext version-16
+        run: |
+          pip install frappe-bench==5.31.1
+          bench init --skip-redis-config-generation --skip-assets --python "$(which python)" --frappe-branch version-16 ~/frappe-bench
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Install Steuerbote 0.16.3 with ERP-Germany on a test site
+        working-directory: /home/runner/frappe-bench
+        env:
+          CI: 'Yes'
+        run: |
+          if [ "$(git -C "$GITHUB_WORKSPACE/previous/steuerbote" rev-parse HEAD)" != "$STEUERBOTE_PREVIOUS_COMMIT" ]; then
+            echo "::error::The checkout of Steuerbote is not $STEUERBOTE_PREVIOUS_COMMIT of $STEUERBOTE_PREVIOUS_BRANCH; give the step Check out Steuerbote 0.16.3 the commit of STEUERBOTE_PREVIOUS_COMMIT."
+            exit 1
+          fi
+          bench get-app erpnext --branch version-16
+          if [ "$(git -C "$GITHUB_WORKSPACE/erp-germany" rev-parse HEAD)" != "$ERP_GERMANY_COMMIT" ]; then
+            echo "::error::The checkout of ERP-Germany is not $ERP_GERMANY_COMMIT; give the step Check out ERP-Germany the commit of ERP_GERMANY_COMMIT."
+            exit 1
+          fi
+          cp -r "$GITHUB_WORKSPACE/erp-germany/erp_germany" "$RUNNER_TEMP/erp_germany"
+          git -C "$RUNNER_TEMP/erp_germany" init --quiet
+          git -C "$RUNNER_TEMP/erp_germany" add --all
+          git -C "$RUNNER_TEMP/erp_germany" -c user.name=CI -c user.email=ci@example.com commit --quiet \
+            --message "erp_germany of ERP-Germany $ERP_GERMANY_BRANCH at $ERP_GERMANY_COMMIT"
+          bench get-app erp_germany "$RUNNER_TEMP/erp_germany"
+          bench get-app steuerbote "$GITHUB_WORKSPACE/previous/steuerbote"
+          bench new-site --db-root-password root --admin-password admin test_site
+          bench --site test_site install-app erpnext
+          bench --site test_site install-app erp_germany
+          bench --site test_site install-app steuerbote
+
+      - name: Fill the site with the data of 0.16.3 and capture its filings
+        # The scripts of identity_move run on the old code from its tree; old_facts uses only its DocTypes.
+        working-directory: /home/runner/frappe-bench
+        run: |
+          mkdir -p "$RUNNER_TEMP/identity-move"
+          cp -r "$GITHUB_WORKSPACE/steuerbote/tests/identity_move" apps/steuerbote/steuerbote/tests/identity_move
+          bench --site test_site execute steuerbote.tests.e2e.seed.run
+          bench --site test_site execute steuerbote.tests.identity_move.old_facts.run
+          bench --site test_site execute steuerbote.tests.identity_move.capture.run --kwargs "{'path': '$RUNNER_TEMP/identity-move/before.json'}"
+
+      - name: Move the site to this code
+        working-directory: /home/runner/frappe-bench
+        run: |
+          git -C apps/steuerbote clean -fdq
+          git -C apps/steuerbote fetch --quiet "$GITHUB_WORKSPACE" HEAD
+          git -C apps/steuerbote checkout --quiet --force FETCH_HEAD
+          bench --site test_site migrate
+
+      - name: Capture the filings again and compare them
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site execute steuerbote.tests.identity_move.capture.run --kwargs "{'path': '$RUNNER_TEMP/identity-move/after.json'}"
+          (cd "$GITHUB_WORKSPACE" && python -m steuerbote.tests.identity_move.compare "$RUNNER_TEMP/identity-move/before.json" "$RUNNER_TEMP/identity-move/after.json")
+
+      - name: Check the identity of the companies in ERP-Germany and the old fields gone
+        if: ${{ !cancelled() }}
+        working-directory: /home/runner/frappe-bench
+        run: bench --site test_site execute steuerbote.tests.identity_move.verify.run
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: identity-move
+          path: ${{ runner.temp }}/identity-move
+          if-no-files-found: ignore
+
+  without-erp-germany:
+    # ERP-Germany is a required app of Steuerbote: a site without it does not get Steuerbote, and install-app says
+    # which app is missing before it installs anything of Steuerbote.
+    name: Without ERP-Germany
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      redis-cache:
+        image: redis:alpine
+        ports:
+          - 13000:6379
+      redis-queue:
+        image: redis:alpine
+        ports:
+          - 11000:6379
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: --health-cmd="mariadb-admin ping" --health-interval=5s --health-timeout=2s --health-retries=3
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install MariaDB client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client
+
+      - name: Set up a bench with Frappe and ERPNext version-16
+        run: |
+          pip install frappe-bench==5.31.1
+          bench init --skip-redis-config-generation --skip-assets --python "$(which python)" --frappe-branch version-16 ~/frappe-bench
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Refuse to install Steuerbote without ERP-Germany
+        working-directory: /home/runner/frappe-bench
+        env:
+          CI: 'Yes'
+        run: |
+          bench get-app erpnext --branch version-16
+          bench get-app steuerbote "$GITHUB_WORKSPACE"
+          bench new-site --db-root-password root --admin-password admin test_site
+          bench --site test_site install-app erpnext
+          if bench --site test_site install-app steuerbote > "$RUNNER_TEMP/install.log" 2>&1; then
+            cat "$RUNNER_TEMP/install.log"
+            echo "::error::install-app steuerbote succeeded on a site without ERP-Germany."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/install.log"
+          if ! grep -q erp_germany "$RUNNER_TEMP/install.log"; then
+            echo "::error::The refusal of install-app steuerbote does not name erp_germany."
+            exit 1
+          fi
+          if bench --site test_site list-apps | grep -q steuerbote; then
+            echo "::error::Steuerbote is installed on the site without ERP-Germany."
+            exit 1
+          fi
 
   xbrl:
     name: XBRL (Arelle)

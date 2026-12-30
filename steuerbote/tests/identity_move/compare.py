@@ -1,0 +1,52 @@
+"""Compare the captures before and after the move of the identity (capture.py):
+
+	python -m steuerbote.tests.identity_move.compare <before.json> <after.json>
+
+A document built before must give the same envelope header and Nutzdaten after, one that failed before must fail
+after; the data of each Jahresabschluss, the deadline of each draft VAT Return and the facts of each company must be
+equal. Each difference is named by its document and key, never by its values, which hold Steuernummern. The exit code
+is 1 on a difference or when nothing was built before, which would prove nothing.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+
+def differences(before: dict, after: dict) -> tuple[list[str], int]:
+	found, built = [], 0
+	for section in ("documents", "deadlines", "companies"):
+		old, new = before.get(section, {}), after.get(section, {})
+		for key in sorted(set(old) | set(new)):
+			name = f"{section}/{key}"
+			if key not in new or key not in old:
+				found.append(f"{name}: only {'before' if key in old else 'after'}")
+				continue
+			parts = old[key] if section == "documents" else {"value": old[key]}
+			changed = new[key] if section == "documents" else {"value": new[key]}
+			if "error" in parts or "error" in changed:
+				if parts.get("error") != changed.get("error"):
+					found.append(f"{name}: built {'after' if 'error' in parts else 'before'} only")
+				continue
+			for part in sorted(set(parts) | set(changed)):
+				old_part, new_part = parts.get(part), changed.get(part)
+				if isinstance(old_part, dict) and "error" in old_part:
+					if not (isinstance(new_part, dict) and new_part.get("error") == old_part["error"]):
+						found.append(f"{name}: {part} built after only")
+				elif old_part != new_part:
+					found.append(f"{name}: {part}")
+				elif section == "documents":
+					built += 1
+	return found, built
+
+
+def main(arguments: list[str]) -> int:
+	before, after = (json.loads(Path(path).read_text(encoding="utf-8")) for path in arguments)
+	found, built = differences(before, after)
+	sys.stdout.writelines(f"differs: {line}\n" for line in found)
+	sys.stdout.write(f"{built} parts of documents equal, {len(found)} differences\n")
+	return 1 if found or not built else 0
+
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv[1:]))
