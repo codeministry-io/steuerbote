@@ -17,8 +17,9 @@ day and where to maintain it instead of assuming a value.
 Private data. The tax registrations, shareholders and establishments lie on permission level 1 of Company. The
 functions that build or transmit a filing read them with ignore_permissions, because the user who may make the filing
 needs its Steuernummer even without that level; such a value goes into the XML of the filing and into no message.
-What shows the data to a user, such as a print format, asks without ignore_permissions and shows nothing to a user who
-may not read the level (tax_number_for_display).
+The printout of a filing is the filing as it is or was sent, so it shows the Steuernummer the filing carries to whoever
+may read the filing (filing_tax_number). What shows company data outside a filing, such as Steuerbote einrichten, asks
+without ignore_permissions and shows nothing to a user who may not read the level (tax_number_for_display).
 
 The values come back as the values of the rules of the filings (annual_filing_settings/rules.py), which check them as
 the forms take them; a fact the forms would not take is refused with the place where the user maintains it.
@@ -33,6 +34,7 @@ from enum import StrEnum
 
 import frappe
 from frappe import _
+from frappe.model.document import Document
 from frappe.utils import cint, cstr, escape_html, flt, getdate
 
 from steuerbote.steuerbote.doctype.annual_filing_settings import rules
@@ -50,8 +52,15 @@ MANAGING_DIRECTOR = "Managing Director"
 GERMANY = "Germany"
 # The legal forms of ERP-Germany that Steuerbote files for, as the forms name them.
 LEGAL_FORMS = {"GmbH": rules.LegalForm.GMBH, "UG (haftungsbeschränkt)": rules.LegalForm.UG}
-# The function a managing director signs the Jahresabschluss with, in the words of the German document.
+# The function a managing director signs the Jahresabschluss with, in the words of the German document, where the
+# officer row of ERP-Germany has no title of its own.
 DIRECTOR_FUNCTION = "Geschäftsführer"
+# Seam: the optional title of an officer row ("Geschäftsführerin"), which ERP-Germany adds; until the pinned ERP-Germany
+# has the field, a row holds no value under it and DIRECTOR_FUNCTION applies.
+OFFICER_TITLE = "title"
+# Seam: ERP-Germany's write function for sister apps, with which filing the Antrag on form USt 1 H records the
+# Dauerfristverlängerung in the tax regime; until the pinned ERP-Germany has it, the Antrag shows a message instead.
+RECORD_TAX_REGIME = "record_tax_regime"
 
 MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
 NO_TAX_NUMBER = "The company {0} has no Steuernummer for {1} on {2}."
@@ -195,13 +204,27 @@ def filing_day(doc) -> date:
 	return date(cint(doc.get("year")), 1, 1)
 
 
+def filing_tax_number(doc, scope: Scope) -> TaxNumber | None:
+	"""The Steuernummer a filing goes under, as its printout shows it: the printout is the filing as it is or was
+	sent, so whoever may read the filing sees the number it carries, whether or not the user may read permission level
+	1 of Company. The registration valid on the day of the filing is the one it was sent under. None for a user who
+	may not read the filing, or a company without such a registration."""
+	if (
+		not doc
+		or not doc.get("doctype")
+		or not doc.get("company")
+		or not (doc.get("to_date") or doc.get("year"))
+	):
+		return None
+	if not frappe.has_permission(doc.get("doctype"), "read", doc=doc if isinstance(doc, Document) else None):
+		return None
+	return tax_number(doc.get("company"), filing_day(doc), scope)
+
+
 def steuerbote_tax_number(doc, scope: str) -> dict:
-	"""For the print formats (jinja.methods): the Steuernummer of the scope, VAT or Income and Trade Taxes, that the
-	filing goes under, with its 13 digits and its Finanzamt; empty for a user who may not read permission level 1 of
-	Company or a company without one."""
-	if not doc or not doc.get("company") or not (doc.get("to_date") or doc.get("year")):
-		return {}
-	found = tax_number_for_display(doc.get("company"), filing_day(doc), Scope(scope))
+	"""For the print formats of the filings (jinja.methods): filing_tax_number of the scope, VAT or Income and Trade
+	Taxes, with its 13 digits and its Finanzamt; empty where filing_tax_number gives none."""
+	found = filing_tax_number(doc, Scope(scope))
 	if found is None:
 		return {}
 	return {"number": found.number, "elster": found.elster, "tax_office": found.tax_office}
@@ -248,14 +271,25 @@ def regime(company: str, day: date) -> Regime | None:
 	return None if row is None else _regime(row)
 
 
-def regimes(company: str) -> tuple[RegimePeriod, ...]:
-	"""Every row of the tax regime of the company, in the order of their days, for what asks about a span of time."""
-	rows = sorted(_rows(company, "tax_regimes"), key=lambda row: getdate(row.from_date))
+def regimes(company: str, first: date, last: date) -> tuple[RegimePeriod, ...]:
+	"""The rows of the tax regime of the company that cover a day from ``first`` through ``last``, in the order of their
+	days (erp_germany.identity.tax_regimes); a day of the span none covers is unknown."""
+	rows = _function(IDENTITY, "tax_regimes")(company, getdate(first), getdate(last))
 	return tuple(
-		RegimePeriod(getdate(row.from_date), _date(row.to_date), _regime(row))
-		for row in rows
-		if row.from_date
+		RegimePeriod(getdate(row["from_date"]), _date(row.get("to_date")), _regime(row)) for row in rows
 	)
+
+
+def record_extension(company: str, year: int) -> bool:
+	"""Record the Dauerfristverlängerung of the year in the tax regime of the company through ERP-Germany's write
+	function for sister apps (seam RECORD_TAX_REGIME); False, and nothing written, while the pinned ERP-Germany lacks
+	it."""
+	try:
+		record = _function(IDENTITY, RECORD_TAX_REGIME)
+	except AttributeError, ImportError:
+		return False
+	record(company, from_date=date(year, 1, 1), to_date=date(year, 12, 31), permanent_extension=True)
+	return True
 
 
 def regime_on(periods: tuple[RegimePeriod, ...], day: date) -> Regime | None:
@@ -356,10 +390,10 @@ def directors(company: str) -> list[rules.Director]:
 				name=cstr(row.officer_name).strip(),
 				from_date=getdate(row.from_date),
 				to_date=_date(row.to_date),
-				role=DIRECTOR_FUNCTION,
+				role=_text(row.get(OFFICER_TITLE)) or DIRECTOR_FUNCTION,
 				signs=bool(cint(row.signs_annual_accounts)),
 			)
-			for row in _rows(company, "officers")
+			for row in _officer_rows(company)
 			if row.role == MANAGING_DIRECTOR and row.from_date
 		]
 		rules.check_directors(found)
@@ -372,7 +406,7 @@ def shareholders(company: str) -> list[rules.Shareholder]:
 	label = _("Shareholders")
 	with identity_errors(company):
 		found = []
-		for row in _rows(company, "shareholders"):
+		for row in _shareholder_rows(company):
 			for fieldname, text_label in (
 				("shareholder_name", "Name"),
 				("street", "Street"),
@@ -409,7 +443,7 @@ def establishments(company: str) -> list[rules.Establishment]:
 	label = _("Establishments")
 	with identity_errors(company):
 		found = []
-		for row in _rows(company, "establishments"):
+		for row in _establishment_rows(company):
 			rules.elster_text(
 				row.get("municipality"),
 				_("{0} in row {1} of {2}").format(_("Municipality"), row.idx, label),
@@ -444,6 +478,23 @@ def _shareholder_tax_number(row) -> str | None:
 	if elster is None:
 		raise rules.SettingsError(SHAREHOLDER_TAX_NUMBER, row.idx)
 	return elster
+
+
+# One small function per table that a filing reads over a span of time. ERP-Germany is to offer range functions for
+# them; until the pinned version has them, each reads the child table of the Company document, the other interface
+# ERP-Germany names.
+
+
+def _officer_rows(company: str) -> list:
+	return _rows(company, "officers")
+
+
+def _shareholder_rows(company: str) -> list:
+	return _rows(company, "shareholders")
+
+
+def _establishment_rows(company: str) -> list:
+	return _rows(company, "establishments")
 
 
 def _rows(company: str, table: str) -> list:

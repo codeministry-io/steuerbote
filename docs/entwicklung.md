@@ -117,9 +117,15 @@ Du brauchst Python 3.14 und eine Bench mit Frappe und ERPNext 16 und der App ERP
 1. Klone deinen Fork und hol die App in die Bench:
 
    ```bash
+   git clone https://github.com/encircle360-oss/erp-germany ~/src/erp-germany
+   cp -r ~/src/erp-germany/erp_germany /tmp/erp_germany
+   git -C /tmp/erp_germany init --quiet && git -C /tmp/erp_germany add --all
+   git -C /tmp/erp_germany commit --quiet --message "erp_germany"
    git clone https://github.com/<dein-konto>/steuerbote.git ~/src/steuerbote
    cd $PATH_TO_YOUR_BENCH
+   bench get-app erp_germany /tmp/erp_germany
    bench get-app --soft-link ~/src/steuerbote
+   bench --site <site> install-app erp_germany
    bench --site <site> install-app steuerbote
    ```
 

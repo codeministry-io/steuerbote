@@ -107,7 +107,7 @@ def move(company: str) -> identity_move.Plan:
 	for note in found.notes:
 		text = note.text(company)
 		click.echo(text)
-		if note.kind != identity_move.ASSUMED:
+		if note.kind in (identity_move.CONFLICT, identity_move.NOT_AN_OPTION):
 			frappe.log_error("Steuerbote: identity moved to ERP-Germany", text)
 	if found.empty:
 		return found

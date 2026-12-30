@@ -191,6 +191,8 @@ Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Tes
 
 **Status: in Entwicklung, noch nicht einsatzfähig.** Stufe 1 ist da: Rechenkern, Einstellungen, Kontenzuordnung, Meldung, Bericht und Druckformat der Umsatzsteuer-Voranmeldung, die XML-Datei für Mein ELSTER und die Anbindung an ERiC. Stufe 2 ist da: Die Zusammenfassende Meldung lässt sich berechnen, ihre USt-IdNrn. beim BZSt bestätigen, über ERiC übermitteln und als CSV-Datei in Mein ELSTER abgeben; die Dauerfristverlängerung berechnet die Sondervorauszahlung aus den abgegebenen Voranmeldungen des Vorjahres und übermittelt den Vordruck USt 1 H über ERiC. Von Stufe 3, den Jahresmeldungen, sind alle fünf Belege da: Die Umsatzsteuererklärung 2026 lässt sich aus dem Hauptbuch berechnen, mit den abgegebenen Voranmeldungen abgleichen, drucken und als Datenart USt über ERiC übermitteln; die Körperschaft- und die Gewerbesteuererklärung 2026 lassen sich berechnen und drucken, vorläufig mit den Vordrucken von 2025, bis ELSTER die von 2026 veröffentlicht; die E-Bilanz entsteht aus Hauptbuch, Anlagen und Bilanzzuordnung und geht als Datenart Bilanz über ERiC; der Jahresabschluss entsteht aus Hauptbuch und Bilanzzuordnung, hält die Feststellung fest und gibt einer Kleinstkapitalgesellschaft oder kleinen Gesellschaft die XBRL-Datei, die sie selbst beim Unternehmensregister hochlädt. Die fünf Belege greifen ineinander: Die E-Bilanz gibt der Körperschaftsteuererklärung den Jahresüberschuss und vergleicht ihre Handelsbilanz mit dem Jahresabschluss, und die Umsatzsteuererklärung gibt einen Hinweis, wenn ihre Umsätze nicht zu den Umsatzerlösen passen. Voranmeldung und Vordruck USt 1 H 2027 kennt Steuerbote vorläufig aus der Dokumentation von ERiC 45.2.6.0: Sie lassen sich berechnen, prüfen, testsenden und senden, werden aber nicht „Bereit“ und gehen nur mit Begründung ab, bis das BMF-Schreiben mit den Vordrucken 2027 vorliegt. Die HGB-Taxonomie 6.10 steht neben 6.9 bereit; Echtfälle damit nimmt ERiC erst mit ERiC 46 an. Ohne eigene Hersteller-ID läuft jede Übermittlung über ERiC nur als Simulation: Den Vordruck USt 1 H und die Erklärungen trägt man bis dahin nach dem Druckformat in Mein ELSTER von Hand ein; eine E-Bilanz nimmt Mein ELSTER nicht an, ihre XBRL-Datei geht dann an die Steuerberatung. Den Stand jedes Pakets nennt die [Roadmap](docs/roadmap.md).
 
+> **ERP-Germany ist Voraussetzung.** Steuerbote braucht die App ERP-Germany (`erp_germany`) auf derselben Site: Sie hält die Steuernummer, die Besteuerung und die übrige Identität des Unternehmens, die jede Meldung liest. Ohne sie lässt sich Steuerbote nicht installieren, `bench --site <site> install-app steuerbote` bricht ab, bevor irgendein Teil von Steuerbote auf die Site kommt. Wie die App in die Bench kommt, steht unter [Installation](#installation).
+
 ## Voraussetzungen
 
 - Frappe und ERPNext ab Version 16. Unterstützt wird nur die jeweils aktuelle Hauptversion.
@@ -200,13 +202,22 @@ Und so sieht es auf Papier aus, gedruckt mit Steuerbote 0.16.0 aus denselben Tes
 
 ## Installation
 
+Zuerst kommt ERP-Germany in die Bench. Seine App liegt heute im Ordner `erp_germany` des Repositories [encircle360-oss/erp-germany](https://github.com/encircle360-oss/erp-germany), und `bench get-app` nimmt eine App nur aus der Wurzel eines Repositories; bis ERP-Germany das ändert, wird der Ordner zu einem eigenen Repository, wie es die CI von Steuerbote tut:
+
 ```bash
 cd $PATH_TO_YOUR_BENCH
+git clone https://github.com/encircle360-oss/erp-germany /tmp/erp-germany
+cp -r /tmp/erp-germany/erp_germany /tmp/erp_germany
+git -C /tmp/erp_germany init --quiet
+git -C /tmp/erp_germany add --all
+git -C /tmp/erp_germany commit --quiet --message "erp_germany"
+bench get-app erp_germany /tmp/erp_germany
 bench get-app https://github.com/encircle360-oss/steuerbote
+bench --site <site> install-app erp_germany
 bench --site <site> install-app steuerbote
 ```
 
-ERP-Germany muss vorher in der Bench sein; `install-app steuerbote` installiert es dann auf der Site zuerst. Seine App liegt im Ordner `erp_germany` des Repositories, wie man sie in eine Bench holt, steht unter [Entwicklung](docs/entwicklung.md#einrichtung).
+`install-app steuerbote` installiert ERP-Germany auch selbst zuerst, wenn es in der Bench ist. Fehlt es in der Bench, bricht der Befehl ab, wenn Frappe die benötigte App `erp_germany` auflöst, und Steuerbote bleibt ganz weg.
 
 ### Als Teil von ERP-Germany
 

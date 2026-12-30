@@ -572,10 +572,12 @@ class VATReturnExtension(Filing, Transmittable, Document):
 
 	def _write_prepayment(self) -> None:
 		"""The Sondervorauszahlung filed in Kz 38 goes to the row of the year in the VAT Return Settings, which the last
-		Voranmeldung of the year deducts in Kz 39, as vat_return.bridge.sondervorauszahlung_values does. Whether the
-		Dauerfristverlängerung holds is the tax regime of the company in ERP-Germany, which Steuerbote never writes: where
-		the regime of the year does not show it, a message says where to enter it."""
+		Voranmeldung of the year deducts in Kz 39, as vat_return.bridge.sondervorauszahlung_values does. Where the tax
+		regime of the year does not show the Dauerfristverlängerung yet, filing the Antrag records it there through
+		ERP-Germany's write function for sister apps (company_identity.record_extension); while the pinned ERP-Germany
+		lacks that function, a message says where to enter it."""
 		year = cint(self.year)
+		self._record_extension(year)
 		if self._with_sondervorauszahlung():
 			settings = settings_for(self.company)
 			row = next((row for row in settings.prepayments if cint(row.year) == year), None)
@@ -583,15 +585,20 @@ class VATReturnExtension(Filing, Transmittable, Document):
 				row = settings.append("prepayments", {"year": year})
 			row.sondervorauszahlung = vat_return_bridge.to_amount(self.sondervorauszahlung)
 			settings.save()
+
+	def _record_extension(self, year: int) -> None:
 		regime = company_identity.regime(self.company, self._day())
-		if regime is None or not regime.permanent_extension:
-			frappe.msgprint(
-				_(EXTENSION_NOT_IN_REGIME).format(year, escape_html(self.company))
-				+ " "
-				+ _(company_identity.MAINTAIN).format(escape_html(self.company)),
-				title=_("Dauerfristverlängerung"),
-				indicator="orange",
-			)
+		if regime is not None and regime.permanent_extension:
+			return
+		if company_identity.record_extension(self.company, year):
+			return
+		frappe.msgprint(
+			_(EXTENSION_NOT_IN_REGIME).format(year, escape_html(self.company))
+			+ " "
+			+ _(company_identity.MAINTAIN).format(escape_html(self.company)),
+			title=_("Dauerfristverlängerung"),
+			indicator="orange",
+		)
 
 	def _day(self) -> date:
 		"""The day the form asks the company's registrations and regime about: the first day of its year, at whose

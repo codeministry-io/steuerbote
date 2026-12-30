@@ -24,7 +24,7 @@ what would let a deadline drop out or a reminder reach nobody.
 """
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -109,7 +109,9 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	if settings is not None:
 		vat_rules = {
 			"period_rules": settings.get_period_rules(),
-			"extensions": extensions(company),
+			"extensions": extensions(
+				company, settings.get_period_rules(), today + timedelta(days=horizon_days)
+			),
 			"zm_rules": settings.get_zm_rules(),
 			"since": getdate(settings.creation),
 			"books_start": getdate(settings.books_start) if settings.get("books_start") else None,
@@ -127,11 +129,15 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	)
 
 
-def extensions(company: str) -> tuple[deadlines.Extension, ...]:
-	"""The rows of the tax regime of the company with whether each has the Dauerfristverlängerung."""
+def extensions(company: str, period_rules, until: date) -> tuple[deadlines.Extension, ...]:
+	"""The rows of the tax regime of the company from the year of its first rule through ``until``, with whether each
+	has the Dauerfristverlängerung."""
+	starts = [rule.year for rule in period_rules]
+	if not starts or until.year < min(starts):
+		return ()
 	return tuple(
 		deadlines.Extension(period.first, period.last, period.regime.permanent_extension)
-		for period in company_identity.regimes(company)
+		for period in company_identity.regimes(company, date(min(starts), 1, 1), until)
 	)
 
 
@@ -155,7 +161,7 @@ def annual_rules(company: str) -> deadlines.AnnualRules | None:
 def small_business_by_year(company: str, last: int) -> dict[int, bool | None]:
 	"""Per year from the first of the annual filings through ``last``: whether the tax regime of the company makes it a
 	Kleinunternehmer on the first day of the year, None where the regime of that day is unknown."""
-	periods = company_identity.regimes(company)
+	periods = company_identity.regimes(company, date(annual.FIRST_YEAR, 1, 1), date(last, 1, 1))
 	found = {}
 	for year in range(annual.FIRST_YEAR, last + 1):
 		regime = company_identity.regime_on(periods, company_identity.year_day(year))

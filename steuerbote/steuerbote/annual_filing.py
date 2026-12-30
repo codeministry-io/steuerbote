@@ -654,9 +654,9 @@ class AnnualFiling(Filing):
 		return company_identity.Scope.INCOME if self._income_tax_number() else company_identity.Scope.VAT
 
 	def shown_tax_number(self) -> company_identity.TaxNumber | None:
-		"""The Steuernummer of the document as the print shows it: nothing for a user who may not read the tax
-		registrations of the company."""
-		return company_identity.tax_number_for_display(self.company, getdate(self.to_date), self.tax_scope())
+		"""The Steuernummer of the document as its print shows it (company_identity.filing_tax_number): the filing's own,
+		for whoever may read the document."""
+		return company_identity.filing_tax_number(self, self.tax_scope())
 
 	# Transmittable.
 
