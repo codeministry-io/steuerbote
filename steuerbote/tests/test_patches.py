@@ -1,6 +1,6 @@
 """The patches of steuerbote/patches against the database of the test site."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.modules.patch_handler import PatchType, get_patches_from_app
@@ -449,10 +449,11 @@ class TestIdentityUpgrade(IntegrationTestCase):
 			move.assert_not_called()
 
 	def test_asks_erp_germany_to_create_its_fields_where_it_offers_the_function(self):
-		ensure = patch("frappe.get_attr", return_value=lambda: None)
-		with ensure as get_attr:
+		ensure = MagicMock()
+		with patch("frappe.get_attr", return_value=ensure) as get_attr, patch("frappe.clear_cache"):
 			identity_upgrade._ensure_identity_schema()
 		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_SCHEMA)
+		ensure.assert_called_once_with()
 		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_schema")):
 			identity_upgrade._ensure_identity_schema()
 
