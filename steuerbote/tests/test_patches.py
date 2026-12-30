@@ -427,8 +427,26 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 				requirement.execute()
 			sentence = echo.call_args.args[0]
 			self.assertIn(state, sentence)
-			self.assertIn("094ac787f73c58843fc70c638847e14f70ec7acd", sentence)
+			self.assertIn("5146c63545c918a242f81c64f08f0180e78a8b88", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
+
+	def test_any_failure_of_describe_is_an_erp_germany_that_is_not_ready(self):
+		"""A describe() that fails before ERP-Germany's model sync, such as one that reads child DocTypes not made yet,
+		stops with the same sentence and names only the class of the failure, never a traceback or a value."""
+		failing = patch(
+			requirement.DESCRIBE, side_effect=frappe.DoesNotExistError("Company Tax Registration 4711")
+		)
+		with (
+			failing,
+			patch.object(frappe.db, "rollback"),
+			patch("click.echo") as echo,
+			self.assertRaises(SystemExit),
+		):
+			requirement.execute()
+		printed = " ".join(call.args[0] for call in echo.call_args_list)
+		self.assertIn(requirement.WITHOUT_IDENTITY, printed)
+		self.assertIn("DoesNotExistError", printed)
+		self.assertNotIn("4711", printed)
 
 
 class TestIdentityUpgrade(IntegrationTestCase):
@@ -487,6 +505,32 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(deadlines.waiting_notes(MOVE_COMPANY), ())
 		self.assertFalse(identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY)).urgent)
 
+	def test_many_waiting_companies_are_named_once(self):
+		"""With several companies skipped, the step of a waiting company names its own reasons once and the others in
+		one note, each company once."""
+		self.addCleanup(identity_upgrade._store_not_moved, {})
+		others = ["Steuerbote Test Zweite GmbH", "Steuerbote Test Dritte GmbH"]
+		identity_upgrade._store_not_moved(
+			{MOVE_COMPANY: ["refused", "refused"], **{other: ["refused"] for other in others}}
+		)
+		result = identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY))
+		own, rest = result.notes
+		self.assertEqual(own.values, (MOVE_COMPANY, "refused"))
+		self.assertEqual(rest.values, (", ".join(sorted(others)),))
+		other = identity_upgrade.check_setup(frappe._dict(company=others[0]))
+		self.assertEqual([note.values[-1].count(MOVE_COMPANY) for note in other.notes[1:]], [1])
+
+	def test_reads_the_tables_of_the_derived_mark_from_describe(self):
+		offered = {"row_fields": {"first_day_derived": ["tax_registrations", "tax_regimes"]}}
+		with patch(identity_upgrade.DESCRIBE, return_value=offered):
+			self.assertEqual(
+				identity_upgrade.derived_marker_tables(), frozenset({"tax_registrations", "tax_regimes"})
+			)
+		with patch(identity_upgrade.DESCRIBE, return_value={"interface": 1}):
+			self.assertEqual(identity_upgrade.derived_marker_tables(), frozenset())
+		with patch(identity_upgrade.DESCRIBE, side_effect=frappe.DoesNotExistError("x")):
+			self.assertEqual(identity_upgrade.derived_marker_tables(), frozenset())
+
 	def test_runs_after_the_model_sync_and_not_after_migrate(self):
 		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
 		self.assertNotIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
@@ -531,6 +575,8 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(moved.refused, [])
 		rows = frappe.get_doc("Company", MOVE_COMPANY).tax_registrations
 		self.assertEqual([(row.kind, row.number) for row in rows], [("Tax Number", "123/456/78901")])
+		# ERP-Germany at the pin offers its mark of a derived first day on the tax registrations.
+		self.assertEqual([row.first_day_derived for row in rows], [1])
 
 	def test_skips_a_company_erp_germany_refuses_logs_it_without_values_and_lists_it(self):
 		"""The other companies move; the refused one keeps its old values in the old columns, the Error Log and the

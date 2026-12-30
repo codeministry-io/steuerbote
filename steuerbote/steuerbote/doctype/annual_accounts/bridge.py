@@ -985,9 +985,16 @@ def prior_finding(has_prior: bool, founded_in_year: bool) -> tuple[AnnualFinding
 	)
 
 
-def legal_form_finding(legal_form: object | None) -> tuple[AnnualFinding, ...]:
+IDENTITY_WAITS_TEXT = (
+	" Die Identität aus Steuerbote 0.16 wartet auf die Übernahme: Sehen Sie den Schritt „Identität aus Steuerbote 0.16“ "
+	"in „Steuerbote einrichten“ und seine Aktion „Erneut übernehmen“, bevor Sie etwas von Hand eintragen."
+)
+
+
+def legal_form_finding(legal_form: object | None, identity_waits: bool = False) -> tuple[AnnualFinding, ...]:
 	"""An error where the company names no legal form, as before ERP-Germany holds the identity moved from Steuerbote
-	0.16: the Jahresabschluss does not take a GmbH for it."""
+	0.16: the Jahresabschluss does not take a GmbH for it. Where the move skipped the company, the text points to the
+	identity that waits."""
 	if legal_form is not None:
 		return ()
 	return (
@@ -996,7 +1003,7 @@ def legal_form_finding(legal_form: object | None) -> tuple[AnnualFinding, ...]:
 			AnnualSeverity.ERROR,
 			"Die Rechtsform der Gesellschaft fehlt auf dem Reiter „Legal and Tax“ des Unternehmens: Ohne sie weiß der "
 			"Jahresabschluss nicht, ob er als Unternehmergesellschaft (haftungsbeschränkt) die gesetzliche Rücklage "
-			"bilden muss (§ 5a Abs. 3 GmbHG).",
+			"bilden muss (§ 5a Abs. 3 GmbHG)." + (IDENTITY_WAITS_TEXT if identity_waits else ""),
 			"§ 5a Abs. 3 GmbHG",
 		),
 	)

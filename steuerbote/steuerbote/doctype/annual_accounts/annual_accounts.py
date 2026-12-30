@@ -42,7 +42,7 @@ from frappe.core.doctype.file.utils import get_content_hash
 from frappe.model.document import Document
 from frappe.utils import cint, escape_html, flt, getdate
 
-from steuerbote import annual_accounts_sources, balances, deadlines, headcount, holiday_list
+from steuerbote import annual_accounts_sources, balances, deadlines, headcount, holiday_list, identity_upgrade
 from steuerbote.deadlines import Kind
 from steuerbote.hgb import instance, schemes
 from steuerbote.hgb.disclosure import adoption_problems
@@ -254,7 +254,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 				*bridge.employment_type_finding(not_counted, counted.typed),
 				*bridge.size_findings(decision, applied, record_of(history, to_date)),
 				*bridge.prior_finding(prior is not None, founded),
-				*bridge.legal_form_finding(legal_form),
+				*bridge.legal_form_finding(legal_form, identity_upgrade.waits(self.company)),
 				*bridge.annual_findings(
 					register_problems(
 						bridge.register_of(register, in_liquidation=bool(cint(self.in_liquidation)))

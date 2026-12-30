@@ -1905,6 +1905,7 @@
 "The horizon is a number of days from 0 on.","Die Vorschau ist eine Zahl von Tagen ab 0."
 "The house number of the Unternehmer","Die Hausnummer des Unternehmers"
 "The house number suffix of the Unternehmer","Der Zusatz zur Hausnummer des Unternehmers"
+"The identity from Steuerbote 0.16 also waits for {0}: run Steuerbote einrichten for each of them.","Die Identität aus Steuerbote 0.16 wartet auch für {0}: Führen Sie „Steuerbote einrichten“ für jedes dieser Unternehmen aus."
 "The identity of the company from Steuerbote 0.16 waits to be moved: see the step Identity from Steuerbote 0.16 in Steuerbote einrichten and its action Move Again","Die Identität des Unternehmens aus Steuerbote 0.16 wartet auf die Übernahme: siehe den Schritt „Identität aus Steuerbote 0.16“ in „Steuerbote einrichten“ und seine Aktion „Erneut übernehmen“"
 "The identity of {0} from Steuerbote 0.16 waits to be moved: see the step Identity from Steuerbote 0.16 in Steuerbote einrichten and its action Move Again before entering anything by hand.","Die Identität von {0} aus Steuerbote 0.16 wartet auf die Übernahme: Sehen Sie den Schritt „Identität aus Steuerbote 0.16“ in „Steuerbote einrichten“ und seine Aktion „Erneut übernehmen“, bevor Sie etwas von Hand eintragen."
 "The identity of {0} is now with the company in ERP-Germany.","Die Identität von {0} liegt jetzt am Unternehmen in ERP-Germany."

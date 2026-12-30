@@ -633,6 +633,10 @@ class FindingsTest(TestCase):
 		self.assertEqual((error.code, error.severity), ("JA-RECHTSFORM-FEHLT", AnnualSeverity.ERROR))
 		self.assertIn("§ 5a Abs. 3 GmbHG", error.text)
 		self.assertEqual(bridge.legal_form_finding(settings_rules.LegalForm.GMBH), ())
+		self.assertNotIn("Erneut übernehmen", error.text)
+		(waiting,) = bridge.legal_form_finding(None, identity_waits=True)
+		self.assertIn("„Identität aus Steuerbote 0.16“", waiting.text)
+		self.assertIn("„Erneut übernehmen“", waiting.text)
 
 	def test_the_vorjahr_is_missing_only_where_the_company_existed_before(self):
 		self.assertEqual(bridge.prior_finding(True, False), ())

@@ -119,8 +119,9 @@ MOVE_SAVEPOINT = "steuerbote_identity_move"
 MANAGER = "System Manager"
 ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
+DESCRIBE = "erp_germany.identity.describe"
 MINIMUM = (
-	"ERP-Germany with the legal and tax identity of a company (main at 094ac787f73c58843fc70c638847e14f70ec7acd or a "
+	"ERP-Germany with the legal and tax identity of a company (main at 5146c63545c918a242f81c64f08f0180e78a8b88 or a "
 	"release that contains it)"
 )
 TOO_OLD = (
@@ -144,9 +145,12 @@ STEP_OTHERS_WAIT = (
 	"Steuerbote holds nothing of the identity of {0} that is still to move to ERP-Germany, but the identity of {1} from "
 	"Steuerbote 0.16 waits: run Steuerbote einrichten for each of them."
 )
+STEP_ALSO_WAIT = (
+	"The identity from Steuerbote 0.16 also waits for {0}: run Steuerbote einrichten for each of them."
+)
 MOVE_AGAIN = "Move Again"
 MOVED_AGAIN = "The identity of {0} is now with the company in ERP-Germany."
-MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, STEP_OTHERS_WAIT, MOVE_AGAIN, MOVED_AGAIN)
+MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, STEP_OTHERS_WAIT, STEP_ALSO_WAIT, MOVE_AGAIN, MOVED_AGAIN)
 TO_RECORD_HEAD = (
 	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
 )
@@ -279,6 +283,7 @@ def move(company: str) -> Moved:
 		tables={table: [row.as_dict() for row in doc.get(table) or []] for table in TABLES},
 		register_courts=courts,
 		vat_id_registration=identity_move.VAT_ID in _kinds(),
+		derived_marker_tables=derived_marker_tables(),
 	)
 	found = identity_move.plan(old, target)
 	if found.empty:
@@ -315,17 +320,20 @@ def check_setup(context: Any) -> StepResult:
 	moves it again; otherwise nothing is left to move."""
 	company = context.company
 	waiting = not_moved()
-	sentences = waiting.get(company)
+	sentences = list(dict.fromkeys(waiting.get(company) or ()))
+	others = ", ".join(sorted(name for name in waiting if name != company))
 	if not sentences:
-		if waiting:
-			others = ", ".join(sorted(waiting))
+		if others:
 			return StepResult(
 				Outcome.UNDECIDED, (Note(STEP_OTHERS_WAIT, (company, others), open=True),), urgent=True
 			)
 		return StepResult(Outcome.SKIPPED, (Note(STEP_NOTHING, (company,)),))
+	notes = [Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True)]
+	if others:
+		notes.append(Note(STEP_ALSO_WAIT, (others,), open=True))
 	return StepResult(
 		Outcome.UNDECIDED,
-		(Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True),),
+		tuple(notes),
 		action=Action(MOVE_AGAIN, f"{__name__}.move_again"),
 		urgent=True,
 	)
@@ -411,8 +419,10 @@ def old_identity(company: str) -> identity_move.Old:
 	for doctype in DATED:
 		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
 			years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
-	creation, established = frappe.db.get_value("Company", company, ["creation", "date_of_establishment"])
-	established = getdate(established) if established else None
+	creation, established, incorporated = frappe.db.get_value(
+		"Company", company, ["creation", "date_of_establishment", "date_of_incorporation"]
+	)
+	established = getdate(established or incorporated) if (established or incorporated) else None
 	return identity_move.Old(
 		vat=vat,
 		annual=annual,
@@ -462,3 +472,14 @@ def _children(doctype: str, parenttype: str, company: str, fields: tuple[str, ..
 
 def _period_rule_years(company: str) -> list[int]:
 	return [row["year"] for row in _children("VAT Return Period Rule", VAT_SETTINGS, company, ("year",))]
+
+
+def derived_marker_tables() -> frozenset[str]:
+	"""The tables on which ERP-Germany offers its mark of a derived first day, by describe()["row_fields"]; none where
+	the installed version does not describe it."""
+	try:
+		described = frappe.get_attr(DESCRIBE)()
+	except Exception:
+		return frozenset()
+	fields = (described.get("row_fields") or {}) if isinstance(described, dict) else {}
+	return frozenset(fields.get(identity_move.FIRST_DAY_DERIVED) or ())
