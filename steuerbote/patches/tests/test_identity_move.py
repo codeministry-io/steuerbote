@@ -139,7 +139,7 @@ class RegistrationsTest(TestCase):
 		found = plan(old(), Target())
 		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
 		self.assertIn(
-			"derived, not copied: valid from the Date of Establishment",
+			"derived, not copied: valid from the date of establishment of the company, else its date of incorporation",
 			VALID_FROM_DERIVED.text("Muster GmbH"),
 		)
 		rows = found.rows["tax_registrations"]
@@ -561,14 +561,15 @@ class OpenFromTest(TestCase):
 
 class DerivedMarkerTest(TestCase):
 	"""ERP-Germany marks a row whose first day an app's move derived (first_day_derived), on the tables its describe()
-	lists; the move sets it on the registrations it writes from the derived first day, and nowhere else."""
+	lists; the move sets it on the registrations it writes from the derived first day and on the row of the tax regime
+	of the founding year, whose first day comes from the date of establishment, and nowhere else."""
 
 	def test_marks_the_registrations_where_erp_germany_offers_the_field(self):
 		marked = plan(old(), Target(derived_marker_tables=frozenset({"tax_registrations", "tax_regimes"})))
 		rows = marked.rows["tax_registrations"]
 		self.assertTrue(rows)
 		self.assertTrue(all(row[move.FIRST_DAY_DERIVED] == 1 for row in rows))
-		for table in ("tax_regimes", "officers", "shareholders", "establishments"):
+		for table in ("officers", "shareholders", "establishments"):
 			for row in marked.rows.get(table, ()):
 				with self.subTest(table=table):
 					self.assertNotIn(move.FIRST_DAY_DERIVED, row)
@@ -576,3 +577,41 @@ class DerivedMarkerTest(TestCase):
 	def test_leaves_the_field_out_where_erp_germany_does_not_offer_it(self):
 		unmarked = plan(old(), Target())
 		self.assertTrue(all(move.FIRST_DAY_DERIVED not in row for row in unmarked.rows["tax_registrations"]))
+
+	def test_marks_the_regime_row_of_the_founding_year_only(self):
+		years = [{"year": 2026, "kleinunternehmer": 0}, {"year": 2027, "kleinunternehmer": 0}]
+		founded = old(years=years, established=date(2026, 5, 12), first_day=date(2026, 5, 12))
+		marked = plan(founded, Target(derived_marker_tables=frozenset({"tax_regimes"})))
+		self.assertEqual(
+			[(row["from_date"], row.get(move.FIRST_DAY_DERIVED)) for row in marked.rows["tax_regimes"]],
+			[(date(2026, 5, 12), 1), (date(2027, 1, 1), None)],
+		)
+		unmarked = plan(founded, Target())
+		self.assertTrue(all(move.FIRST_DAY_DERIVED not in row for row in unmarked.rows["tax_regimes"]))
+
+
+class BeforeEstablishmentTest(TestCase):
+	def test_names_old_data_before_the_date_of_establishment(self):
+		"""Statuses and filings before the date of establishment get no rows: the note says the old data begins
+		earlier, so that the date is checked, without a value."""
+		years = [{"year": year, "kleinunternehmer": 0} for year in (2019, 2020, 2022)]
+		found = plan(
+			old(
+				years=years,
+				filing_years=[2019, 2021],
+				established=date(2022, 3, 1),
+				first_day=date(2022, 3, 1),
+			),
+			Target(),
+		)
+		self.assertEqual([row["from_date"].year for row in found.rows["tax_regimes"]], [2022])
+		(note,) = [note for note in found.notes if note.kind == move.BEFORE_ESTABLISHMENT]
+		self.assertEqual(note.year, 2019)
+		self.assertIn("date of establishment", note.text("Muster GmbH"))
+		self.assertNotIn("2022-03-01", note.text("Muster GmbH"))
+		self.assertEqual(
+			[
+				note.kind for note in plan(old(years=years[2:], established=date(2022, 3, 1)), Target()).notes
+			].count(move.BEFORE_ESTABLISHMENT),
+			0,
+		)

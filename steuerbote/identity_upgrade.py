@@ -38,7 +38,7 @@ from typing import Any
 import click
 import frappe
 from frappe import _
-from frappe.utils import cstr, getdate
+from frappe.utils import cint, cstr, getdate
 
 from steuerbote.patches import identity_move
 from steuerbote.setup.steps import Action, Note, Outcome, StepResult
@@ -145,12 +145,25 @@ STEP_OTHERS_WAIT = (
 	"Steuerbote holds nothing of the identity of {0} that is still to move to ERP-Germany, but the identity of {1} from "
 	"Steuerbote 0.16 waits: run Steuerbote einrichten for each of them."
 )
+STEP_BEFORE_ESTABLISHMENT = (
+	"Steuerbote holds filings of {0} from {1}, before its date of establishment: the move from 0.16 wrote no tax regime "
+	"and no registration for those years, and their filings refuse. Check the date of establishment (or of "
+	"incorporation) on the company."
+)
 STEP_ALSO_WAIT = (
 	"The identity from Steuerbote 0.16 also waits for {0}: run Steuerbote einrichten for each of them."
 )
 MOVE_AGAIN = "Move Again"
 MOVED_AGAIN = "The identity of {0} is now with the company in ERP-Germany."
-MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, STEP_OTHERS_WAIT, STEP_ALSO_WAIT, MOVE_AGAIN, MOVED_AGAIN)
+MESSAGES = (
+	STEP_NOT_MOVED,
+	STEP_NOTHING,
+	STEP_OTHERS_WAIT,
+	STEP_ALSO_WAIT,
+	STEP_BEFORE_ESTABLISHMENT,
+	MOVE_AGAIN,
+	MOVED_AGAIN,
+)
 TO_RECORD_HEAD = (
 	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
 )
@@ -322,13 +335,19 @@ def check_setup(context: Any) -> StepResult:
 	waiting = not_moved()
 	sentences = list(dict.fromkeys(waiting.get(company) or ()))
 	others = ", ".join(sorted(name for name in waiting if name != company))
+	earlier = filings_before_establishment(company)
+	before = (Note(STEP_BEFORE_ESTABLISHMENT, (company, earlier), open=True),) if earlier else ()
 	if not sentences:
 		if others:
 			return StepResult(
-				Outcome.UNDECIDED, (Note(STEP_OTHERS_WAIT, (company, others), open=True),), urgent=True
+				Outcome.UNDECIDED,
+				(Note(STEP_OTHERS_WAIT, (company, others), open=True), *before),
+				urgent=True,
 			)
+		if before:
+			return StepResult(Outcome.UNDECIDED, before)
 		return StepResult(Outcome.SKIPPED, (Note(STEP_NOTHING, (company,)),))
-	notes = [Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True)]
+	notes = [Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True), *before]
 	if others:
 		notes.append(Note(STEP_ALSO_WAIT, (others,), open=True))
 	return StepResult(
@@ -337,6 +356,25 @@ def check_setup(context: Any) -> StepResult:
 		action=Action(MOVE_AGAIN, f"{__name__}.move_again"),
 		urgent=True,
 	)
+
+
+def filings_before_establishment(company: str) -> int | None:
+	"""The first year of the company's filings in Steuerbote where it lies before the year of its date of establishment
+	(or of incorporation): the move wrote no tax regime and no registration for those years."""
+	established, incorporated = frappe.db.get_value(
+		"Company", company, ["date_of_establishment", "date_of_incorporation"]
+	) or (None, None)
+	began = established or incorporated
+	if not began:
+		return None
+	years = [
+		cint(year)
+		for doctype in FILING_DOCUMENTS
+		for year in frappe.get_all(doctype, filters={"company": company}, pluck="year")
+		if cint(year)
+	]
+	first = min(years, default=None)
+	return first if first is not None and first < getdate(began).year else None
 
 
 @frappe.whitelist(methods=["POST"])
