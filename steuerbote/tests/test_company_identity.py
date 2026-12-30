@@ -11,8 +11,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from steuerbote.steuerbote import company_identity
-from steuerbote.steuerbote.company_identity import Scope
-from steuerbote.steuerbote.doctype.elster_transmission.transmission import filing_day, vat_return_tax_number
+from steuerbote.steuerbote.company_identity import Scope, filing_day
+from steuerbote.steuerbote.doctype.elster_transmission.transmission import vat_return_tax_number
 from steuerbote.steuerbote.doctype.vat_return.vat_return import has_dauerfrist, period_regime
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
 from steuerbote.tests.helpers import (
