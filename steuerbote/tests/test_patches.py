@@ -1,5 +1,6 @@
 """The patches of steuerbote/patches against the database of the test site."""
 
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -12,9 +13,11 @@ from steuerbote.patches import fill_the_party_names_of_confirmations as party_na
 from steuerbote.patches import identity_move
 from steuerbote.patches import link_transmissions_to_their_document as transmissions
 from steuerbote.patches import mark_the_bases_of_earlier_overrides_unknown as unknown_bases
+from steuerbote.patches import move_the_identity_to_erp_germany as move_patch
 from steuerbote.patches import require_erp_germany_with_the_identity as requirement
 from steuerbote.patches import set_the_basis_of_overrides as bases
 from steuerbote.patches import use_keys_for_kz_500 as kz500
+from steuerbote.tests.helpers import make_company, set_identity
 
 TRANSMISSION = "ELSTER Transmission"
 PATCH = "steuerbote.patches.link_transmissions_to_their_document"
@@ -372,6 +375,12 @@ class TestFillThePartyNamesOfConfirmations(IntegrationTestCase):
 
 
 REQUIREMENT_PATCH = "steuerbote.patches.require_erp_germany_with_the_identity"
+MOVE_PATCH = "steuerbote.patches.move_the_identity_to_erp_germany"
+MOVE_COMPANY = "Steuerbote Test Übernahme Identität GmbH"
+OLD = identity_move.Old(
+	vat={"state": "Bayern", "tax_number": "123/456/78901", "elster_tax_number": "9123045678901"},
+	first_day=date(2026, 1, 1),
+)
 
 
 class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
@@ -419,34 +428,43 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 
 
 class TestIdentityUpgrade(IntegrationTestCase):
-	"""The move in after_migrate. A site made by this release has no old value, so it only sets the marker; the job
-	of tests.yml that moves a site from 0.16.3 proves the move on the data of that release."""
+	"""The move in the post_model_sync patch move_the_identity_to_erp_germany, as ERP-Germany documents it for a sister
+	app: ensure_identity_schema first, then a normal save per company, each in its own savepoint; a company ERP-Germany
+	refuses is skipped, logged without values and listed in Steuerbote einrichten. The jobs of tests.yml that move a site
+	from 0.16.3 prove the move on the data of that release."""
 
-	def test_a_site_of_this_release_only_sets_the_marker(self):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_company(MOVE_COMPANY, "STUM")
+
+	def setUp(self):
+		self.addCleanup(frappe.db.set_default, identity_upgrade.NOT_MOVED, "")
+		self.addCleanup(set_identity, MOVE_COMPANY, tax_registrations=[])
+
+	def test_runs_after_the_model_sync_and_not_after_migrate(self):
+		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
+		self.assertNotIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
+		self.assertNotIn("steuerbote.identity_upgrade.after_migrate", frappe.get_hooks("after_migrate"))
+
+	def test_a_site_of_this_release_has_nothing_to_move(self):
 		self.assertFalse(identity_upgrade.has_old_values())
-		self.assertTrue(identity_upgrade.identity_ready())
-		frappe.db.set_default(identity_upgrade.MARKER, "")
-		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
-		with patch.object(identity_upgrade, "move") as move:
-			identity_upgrade.after_migrate()
+		with (
+			patch.object(identity_upgrade, "_ensure_identity_schema") as ensure,
+			patch.object(identity_upgrade, "move") as move,
+		):
+			move_patch.execute()
+		ensure.assert_not_called()
 		move.assert_not_called()
-		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
 
-	def test_has_erp_germany_create_its_fields_and_stops_where_they_are_still_missing(self):
-		"""Whatever the order of the installed apps, after the model sync ERP-Germany creates the fields of the identity
-		through ensure_identity_schema; where they are still missing, bench migrate stops with exit status 1."""
-		frappe.db.set_default(identity_upgrade.MARKER, "")
-		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
+	def test_has_erp_germany_create_its_fields_first_and_stops_where_they_are_still_missing(self):
 		with (
 			patch.object(identity_upgrade, "has_old_values", return_value=True),
-			patch.object(identity_upgrade, "identity_ready", side_effect=[False, True]),
 			patch.object(identity_upgrade, "_ensure_identity_schema") as ensure,
 			patch.object(identity_upgrade, "companies", return_value=[]),
 		):
-			identity_upgrade.after_migrate()
+			identity_upgrade.run()
 		ensure.assert_called_once_with()
-		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
-		frappe.db.set_default(identity_upgrade.MARKER, "")
 		with (
 			patch.object(identity_upgrade, "has_old_values", return_value=True),
 			patch.object(identity_upgrade, "identity_ready", return_value=False),
@@ -456,11 +474,65 @@ class TestIdentityUpgrade(IntegrationTestCase):
 			patch("click.echo") as echo,
 			self.assertRaises(SystemExit) as stopped,
 		):
-			identity_upgrade.after_migrate()
+			identity_upgrade.run()
 		self.assertEqual(stopped.exception.code, 1)
 		self.assertIn("Update it to ERP-Germany", echo.call_args.args[0])
 		self.assertIn("trim-tables", echo.call_args.args[0])
-		self.assertFalse(frappe.db.get_default(identity_upgrade.MARKER))
+		move.assert_not_called()
+
+	def test_moves_a_company_by_a_normal_save(self):
+		with patch.object(identity_upgrade, "old_identity", return_value=OLD):
+			moved = identity_upgrade.move(MOVE_COMPANY)
+		self.assertEqual(moved.refused, [])
+		rows = frappe.get_doc("Company", MOVE_COMPANY).tax_registrations
+		self.assertEqual([(row.kind, row.number) for row in rows], [("Tax Number", "123/456/78901")])
+
+	def test_skips_a_company_erp_germany_refuses_logs_it_without_values_and_lists_it(self):
+		"""The other companies move; the refused one keeps its old values in the old columns, the Error Log and the
+		output name it with what to enter by hand, never a number, and Steuerbote einrichten lists it with an action
+		that moves it again."""
+		frappe.db.set_default(identity_upgrade.NOT_MOVED, "")
+		refusing = patch(
+			"frappe.model.document.Document.save", side_effect=frappe.ValidationError("123/456/78901 refused")
+		)
+		with (
+			patch.object(identity_upgrade, "has_old_values", return_value=True),
+			patch.object(identity_upgrade, "companies", return_value=[MOVE_COMPANY]),
+			patch.object(identity_upgrade, "old_identity", return_value=OLD),
+			patch("click.echo") as echo,
+			patch("frappe.log_error") as log_error,
+			refusing,
+		):
+			identity_upgrade.run()
+		printed = " ".join(str(call.args[0]) for call in echo.call_args_list)
+		self.assertIn(f"{MOVE_COMPANY}: ERP-Germany or ERPNext refuses", printed)
+		self.assertIn("by hand", printed)
+		self.assertIn("Steuerbote einrichten", printed)
+		(log,) = [
+			call for call in log_error.call_args_list if call.args[0] == identity_upgrade.NOT_MOVED_TITLE
+		]
+		self.assertIn(MOVE_COMPANY, log.args[1])
+		for text in (printed, log.args[1]):
+			self.assertNotIn("123/456/78901", text)
+		self.assertEqual(list(identity_upgrade.not_moved()), [MOVE_COMPANY])
+		self.assertEqual(frappe.get_doc("Company", MOVE_COMPANY).tax_registrations, [])
+		result = identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY))
+		self.assertTrue(result.notes[0].open)
+		self.assertEqual(result.action.method, "steuerbote.identity_upgrade.move_again")
+		with patch.object(identity_upgrade, "old_identity", return_value=OLD):
+			identity_upgrade.move_again(MOVE_COMPANY)
+		self.assertEqual(identity_upgrade.not_moved(), {})
+		self.assertEqual(
+			identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY)).outcome.value, "skipped"
+		)
+
+	def test_moving_again_is_for_a_system_manager(self):
+		with (
+			patch("frappe.only_for", side_effect=frappe.PermissionError),
+			patch.object(identity_upgrade, "move") as move,
+			self.assertRaises(frappe.PermissionError),
+		):
+			identity_upgrade.move_again(MOVE_COMPANY)
 		move.assert_not_called()
 
 	def test_asks_erp_germany_to_create_its_fields(self):
