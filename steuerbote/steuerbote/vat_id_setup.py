@@ -24,8 +24,13 @@ import frappe
 from frappe import _
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
+from steuerbote import identity_upgrade
 from steuerbote.setup.steps import Action, Note, Outcome, StepResult
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
+	VAT_ID_IN_DOUBT,
+	own_vat_id,
+	vat_id_in_doubt,
+)
 
 TAX_ID = "tax_id"
 LABELLED_DOCTYPES = ("Company", "Customer", "Supplier")
@@ -67,6 +72,7 @@ AUTOMATIC_OFF = "The automatic check of USt-IdNrn. is off for {0}: Steuerbote co
 AUTOMATIC_PARTLY = "Only one of „Confirm When a Partner Changes“ and „Renew Confirmations Daily“ is on for {0}; the action switches on both."
 AUTOMATIC_NEEDS_VAT_ID = "Enter the own USt-IdNr. of {0} in the VAT Return Settings first: without it Steuerbote confirms nothing for the company."
 SWITCH_ON = "Switch On the Automatic Check"
+KEEP_TAX_ID = "Keep the Tax ID"
 MESSAGES = (
 	LABELLED,
 	LABEL_MISLEADS,
@@ -82,6 +88,7 @@ MESSAGES = (
 	AUTOMATIC_PARTLY,
 	AUTOMATIC_NEEDS_VAT_ID,
 	SWITCH_ON,
+	KEEP_TAX_ID,
 )
 
 
@@ -173,6 +180,13 @@ def check_automatic_check(context) -> StepResult:
 	company = context.company
 	values = frappe.db.get_value(SETTINGS, company, AUTOMATIC_FIELDS, as_dict=True)
 	document = (SETTINGS, company)
+	if vat_id_in_doubt(company):
+		return StepResult(
+			Outcome.UNDECIDED,
+			(Note(VAT_ID_IN_DOUBT, (company,), open=True),),
+			document,
+			Action(KEEP_TAX_ID, f"{__name__}.keep_the_tax_id"),
+		)
 	if not own_vat_id(company):
 		return StepResult(Outcome.UNDECIDED, (Note(AUTOMATIC_NEEDS_VAT_ID, (company,), open=True),), document)
 	switched = [bool(values.get(field)) for field in AUTOMATIC_FIELDS]
@@ -195,3 +209,14 @@ def enable_automatic_check(company: str | None = None) -> None:
 		frappe.throw(_("There is no company {0}.").format(company or ""))
 	frappe.has_permission("Company", "read", doc=company, throw=True)
 	frappe.db.set_value(SETTINGS, company, dict.fromkeys(AUTOMATIC_FIELDS, 1))
+
+
+@frappe.whitelist(methods=["POST"])
+def keep_the_tax_id(company: str | None = None) -> None:
+	"""The action of vat_id_automatic_check while the own USt-IdNr. is in doubt: a System Manager who may read the
+	company confirms ERPNext's Tax ID as its own, and the number Steuerbote 0.16 held is forgotten."""
+	frappe.only_for(MANAGER, message=True)
+	if not company or not frappe.db.exists("Company", company):
+		frappe.throw(_("There is no company {0}.").format(company or ""))
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	identity_upgrade.forget_old_entered_vat_id(company)

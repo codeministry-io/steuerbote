@@ -159,6 +159,7 @@ class Code(StrEnum):
 	SIZE_HISTORY = "JA-GROESSE-EINSTELLUNGEN"
 	UG_RESERVE = "JA-UG-RUECKLAGE"
 	DEPOSIT = "JA-HINTERLEGUNG"
+	LEGAL_FORM = "JA-RECHTSFORM-FEHLT"
 	CORRECTION = "JA-KORREKTUR"
 
 
@@ -980,6 +981,23 @@ def prior_finding(has_prior: bool, founded_in_year: bool) -> tuple[AnnualFinding
 			"Das Hauptbuch hat kein Vorjahr, und die Gesellschaft ist nicht im Geschäftsjahr gegründet: Tragen Sie die "
 			"Beträge des letzten festgestellten Jahresabschlusses unter „Vorjahr von Hand“ ein (§ 265 Abs. 2 Satz 1 HGB).",
 			"§ 265 Abs. 2 HGB",
+		),
+	)
+
+
+def legal_form_finding(legal_form: object | None) -> tuple[AnnualFinding, ...]:
+	"""An error where the company names no legal form, as before ERP-Germany holds the identity moved from Steuerbote
+	0.16: the Jahresabschluss does not take a GmbH for it."""
+	if legal_form is not None:
+		return ()
+	return (
+		AnnualFinding(
+			Code.LEGAL_FORM,
+			AnnualSeverity.ERROR,
+			"Die Rechtsform der Gesellschaft fehlt auf dem Reiter „Legal and Tax“ des Unternehmens: Ohne sie weiß der "
+			"Jahresabschluss nicht, ob er als Unternehmergesellschaft (haftungsbeschränkt) die gesetzliche Rücklage "
+			"bilden muss (§ 5a Abs. 3 GmbHG).",
+			"§ 5a Abs. 3 GmbHG",
 		),
 	)
 

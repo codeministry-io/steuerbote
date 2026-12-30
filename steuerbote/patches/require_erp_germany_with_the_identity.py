@@ -10,14 +10,28 @@ import frappe
 
 from steuerbote import identity_upgrade
 
-# What the identity of ERP-Germany offers, looked up by name; a version without the identity lacks them.
+# What this release reads of ERP-Germany: the interface its describe() names and the functions of erp_germany.identity
+# it lists there, and the checks of erp_germany.tax_ids. A version without the identity has no describe().
+DESCRIBE = "erp_germany.identity.describe"
+INTERFACE = 1
 FUNCTIONS = (
-	"erp_germany.identity.tax_regimes",
-	"erp_germany.identity.officers_between",
-	"erp_germany.identity.shareholders_between",
-	"erp_germany.identity.establishments_between",
-	"erp_germany.tax_ids.validate",
+	"legal_identity",
+	"officers_between",
+	"shareholders_between",
+	"establishments_between",
+	"tax_registration",
+	"vat_id",
+	"tax_regime",
+	"tax_regimes",
+	"is_small_business",
+	"record_tax_regime",
 )
+TAX_IDS = (
+	"erp_germany.tax_ids.validate",
+	"erp_germany.tax_ids.elster_tax_number",
+	"erp_germany.tax_ids.state_of",
+)
+SCHEMA = "erp_germany.install.ensure_identity_schema"
 MISSING = (
 	"Steuerbote now reads the legal and tax identity of a company from ERP-Germany, which this site {state}. Install or "
 	"update {minimum} (bench get-app, then bench --site <site> install-app erp_germany where it is not installed) and "
@@ -31,11 +45,14 @@ def missing() -> str | None:
 	"""Why the site cannot take this release: ERP-Germany not installed, or installed without the identity."""
 	if identity_upgrade.ERP_GERMANY not in frappe.get_installed_apps():
 		return NOT_INSTALLED
-	for name in FUNCTIONS:
-		try:
+	try:
+		described = frappe.get_attr(DESCRIBE)()
+		for name in (*TAX_IDS, SCHEMA):
 			frappe.get_attr(name)
-		except AttributeError, ImportError:
-			return WITHOUT_IDENTITY
+	except AttributeError, ImportError:
+		return WITHOUT_IDENTITY
+	if described.get("interface") != INTERFACE or not set(FUNCTIONS) <= set(described.get("functions") or ()):
+		return WITHOUT_IDENTITY
 	return None
 
 

@@ -18,10 +18,13 @@ class TestRowLabels(TestCase):
 			"shareholder_name",
 		)
 		self.assertEqual(
-			[row.row_label for row in rows], ["„Max Mustermann“ from 2020-01-01", "„Erika Beispiel“ from 2024-07-01"]
+			[row.row_label for row in rows],
+			["„Max Mustermann“ from 2020-01-01", "„Erika Beispiel“ from 2024-07-01"],
 		)
 		self.assertEqual(rows[0].shareholder_name, "Max Mustermann")
 
 	def test_a_row_without_a_first_day_still_has_its_name(self):
-		(row,) = company_identity._labelled([{"municipality": "Musterstadt", "from_date": None}], "municipality")
+		(row,) = company_identity._labelled(
+			[{"municipality": "Musterstadt", "from_date": None}], "municipality"
+		)
 		self.assertEqual(row.row_label, "„Musterstadt“")

@@ -11,19 +11,25 @@ write and the notes for the operator:
 - The Steuernummer of the VAT Return Settings goes under all taxes, unless the Annual Filing Settings hold another one
   for Körperschaft- and Gewerbesteuer: then one row for the Umsatzsteuer and one for the income taxes, in the
   Bundesland of the VAT Return Settings. The old fields had no validity, so each registration is valid from 1 January
-  of the first year Steuerbote holds anything of the company: a derived value, which a note names.
+  of the first year Steuerbote holds anything of the company, or from its date of establishment where that is
+  later: a derived value, which a note names.
 - The tax regime gets a row per calendar year only where the old data says all of it. The small-business status
   comes from the row of the year in the Annual Filing Years; a year without one gets no row, so the regime stays
   unknown, and a note lists the year as to be recorded. The Dauerfristverlängerung comes from the row of the year of
   the VAT Return Settings; without one it is none, as 0.16 read a missing row, unless an earlier row had it, which
   0.16 itself called not recorded: then the year is to be recorded as well. Taxation by agreed consideration is the
   only one 0.16 knew. Each value that does not stand in an old row, a Dauerfristverlängerung read from a missing row
-  or the taxation of a company without VAT Return Settings, is derived, and a note says so.
+  or the taxation of a company without VAT Return Settings, is derived, and a note says so. The year of the
+  establishment starts on its day; a year before it gets no row.
+- The rows are closed calendar years, so a note names the first day after them without a regime, or the first day of
+  the company where nothing is recorded, and what to enter: a row without an end date, which holds until it is
+  changed. Nothing is assumed for those days.
 
 A note names the company field or table and the year, never a value: Steuernummern and identification numbers stay
 out of the output of bench migrate and the Error Log.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -62,6 +68,7 @@ ANNUAL_FIELDS = {
 CONFLICT = "conflict"
 VAT_ID_KEPT = "vat id kept"
 TO_RECORD = "to record"
+OPEN_FROM = "open from"
 DERIVED = "derived"
 NOT_AN_OPTION = "not an option"
 
@@ -76,6 +83,7 @@ class Note:
 	target: str
 	year: int | None = None
 	detail: str = ""
+	day: date | None = None
 
 	def text(self, company: str) -> str:
 		year = f" ({self.year})" if self.year is not None else ""
@@ -85,6 +93,13 @@ class Note:
 			return (
 				f"{company}: {self.target}{year} to be recorded on the company: Steuerbote held no {self.detail} for the "
 				"year, so its regime stays unknown and each filing of the year says so."
+			)
+		if self.kind == OPEN_FROM:
+			return (
+				f"{company}: no tax regime is recorded from {self.day} on, so each filing from that day on says its "
+				f"regime is unknown. Enter on the tab Legal and Tax one row of the tax regime from {self.day} without an "
+				"end date, with the Kleinunternehmer status, the taxation and the Dauerfristverlängerung as they are: a "
+				"row without an end date holds until it is changed."
 			)
 		if self.kind == DERIVED:
 			return f"{company}: {self.target}{year} derived, not copied: {self.detail}."
@@ -110,6 +125,8 @@ class Old:
 	shareholders: Sequence[Row] = ()
 	establishments: Sequence[Row] = ()
 	first_day: date = date(2000, 1, 1)
+	established: date | None = None
+	"""The company's date of establishment, where ERPNext holds one."""
 	filing_years: Sequence[int] = ()
 	"""The years of the company's Voranmeldungen, Zusammenfassende Meldungen, Dauerfristverlängerungen and rules of
 	the Voranmeldungszeitraum: years whose regime the filings need."""
@@ -141,10 +158,12 @@ class Plan:
 		return not self.fields and not self.rows
 
 
-def first_day(years: Iterable[int | None], creation_year: int) -> date:
-	"""1 January of the first year Steuerbote holds anything of the company, else of the year the company was made."""
+def first_day(years: Iterable[int | None], creation_year: int, established: date | None = None) -> date:
+	"""1 January of the first year Steuerbote holds anything of the company, else of the year the company was made; its
+	date of establishment where that is later."""
 	found = [year for year in years if year]
-	return date(min(found) if found else creation_year, 1, 1)
+	day = date(min(found) if found else creation_year, 1, 1)
+	return established if established is not None and established > day else day
 
 
 def split_town(text: object) -> tuple[str, str]:
@@ -202,22 +221,48 @@ def _fields(old: Old, target: Target, result: Plan) -> None:
 				continue
 			_set(result, target, fieldname, value)
 	if old.vat is not None:
-		vat_id = _compact(old.vat.get("ust_idnr"))
-		present = _compact(target.fields.get("tax_id"))
-		if vat_id and not present:
+		_own_vat_id(old, target, result)
+
+
+def looks_like_vat_id(value: object) -> bool:
+	"""ERP-Germany's form of a VAT ID of any state (identity_rules.looks_like_vat_id): two letters, then two to thirteen
+	letters or digits with at least one digit. A Steuernummer typed into tax_id does not have it."""
+	compact = _compact(value)
+	return bool(re.fullmatch(r"[A-Z]{2}[0-9A-Z+*]{2,13}", compact)) and any(
+		char.isdigit() for char in compact
+	)
+
+
+def _own_vat_id(old: Old, target: Target, result: Plan) -> None:
+	"""The own USt-IdNr. entered in 0.16. Where ERP-Germany has VAT ID registrations, it becomes one, valid from the
+	derived first day, unless the company has one already; a VAT ID of another number in tax_id, which ERP-Germany
+	would refuse beside such a row, is a conflict instead, and the number stays readable for vat_id_in_doubt. Without
+	VAT ID registrations it goes into an empty tax_id."""
+	vat_id = _compact(old.vat.get("ust_idnr"))
+	present = _compact(target.fields.get("tax_id"))
+	if not vat_id or present == vat_id:
+		return
+	if not target.vat_id_registration:
+		if not present:
 			result.fields["tax_id"] = vat_id
-		elif vat_id and present != vat_id:
-			if not target.vat_id_registration:
-				result.notes.append(Note(VAT_ID_KEPT, "tax_id"))
-				return
-			rows = target.tables.get("tax_registrations") or ()
-			held = {_compact(row.get("number")) for row in rows if row.get("kind") == VAT_ID}
-			if not held:
-				result.rows.setdefault("tax_registrations", []).append(
-					{"kind": VAT_ID, "number": vat_id, "valid_from": old.first_day}
-				)
-			elif vat_id not in held:
-				result.notes.append(Note(CONFLICT, "tax_registrations"))
+		else:
+			result.notes.append(Note(VAT_ID_KEPT, "tax_id"))
+		return
+	rows = target.tables.get("tax_registrations") or ()
+	held = {_compact(row.get("number")) for row in rows if row.get("kind") == VAT_ID}
+	if held:
+		if vat_id not in held:
+			result.notes.append(Note(CONFLICT, "tax_registrations"))
+		return
+	if looks_like_vat_id(present):
+		result.notes.append(Note(CONFLICT, "tax_id"))
+		return
+	result.rows.setdefault("tax_registrations", []).append(
+		{"kind": VAT_ID, "number": vat_id, "valid_from": old.first_day}
+	)
+	note = Note(DERIVED, "tax_registrations", detail=VALID_FROM)
+	if note not in result.notes:
+		result.notes.append(note)
 
 
 def _registration(scope: str, state: object, number: object, office: object, day: date) -> dict[str, object]:
@@ -268,7 +313,9 @@ def _registrations(old: Old, target: Target, result: Plan) -> None:
 	if wanted:
 		if not numbers:
 			result.rows.setdefault("tax_registrations", []).extend(wanted)
-			result.notes.append(Note(DERIVED, "tax_registrations", detail=VALID_FROM))
+			note = Note(DERIVED, "tax_registrations", detail=VALID_FROM)
+			if note not in result.notes:
+				result.notes.append(note)
 		else:
 			expected = {(row["scope"], _registration_elster(row, vat, annual)) for row in wanted}
 			if not expected <= numbers:
@@ -304,6 +351,13 @@ EXTENSION_ROW = "row of the Dauerfristverlängerung after a year with it"
 
 
 def _regimes(old: Old, target: Target, result: Plan) -> None:
+	_regime_rows(old, target, result)
+	_open_from(
+		old, list(target.tables.get("tax_regimes") or ()) or result.rows.get("tax_regimes", []), result
+	)
+
+
+def _regime_rows(old: Old, target: Target, result: Plan) -> None:
 	small = {int(row["year"]): bool(row.get("kleinunternehmer")) for row in old.years if row.get("year")}
 	extended = {
 		int(row["year"]): bool(row.get("dauerfristverlaengerung"))
@@ -311,15 +365,19 @@ def _regimes(old: Old, target: Target, result: Plan) -> None:
 		if row.get("year")
 	}
 	wanted: dict[int, dict[str, object]] = {}
+	established = old.established
 	for year in sorted(set(small) | set(extended) | {int(found) for found in old.filing_years if found}):
+		if established is not None and year < established.year:
+			continue
 		if year not in small:
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, SMALL_BUSINESS_ROW))
 			continue
 		if year not in extended and _carried(extended, year):
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, EXTENSION_ROW))
 			continue
+		start = date(year, 1, 1)
 		wanted[year] = {
-			"from_date": date(year, 1, 1),
+			"from_date": established if established is not None and established > start else start,
 			"to_date": date(year, 12, 31),
 			"small_business": int(small[year]),
 			"vat_taxation": AGREED_CONSIDERATION,
@@ -343,6 +401,19 @@ def _regimes(old: Old, target: Target, result: Plan) -> None:
 			for key in ("small_business", "vat_taxation", "permanent_extension")
 		):
 			result.notes.append(Note(CONFLICT, "tax_regimes", year))
+
+
+def _open_from(old: Old, rows: Sequence[Row], result: Plan) -> None:
+	"""The note on the first day without a regime after the rows, or from the first day of a company with filings and
+	none."""
+	if not rows:
+		if old.filing_years:
+			result.notes.append(Note(OPEN_FROM, "tax_regimes", day=old.first_day))
+		return
+	ends = [_day(row.get("to_date")) for row in rows]
+	if any(end is None for end in ends):
+		return
+	result.notes.append(Note(OPEN_FROM, "tax_regimes", day=date.fromordinal(max(ends).toordinal() + 1)))
 
 
 def _carried(extended: dict[int, bool], year: int) -> bool:
@@ -441,8 +512,9 @@ def ordered(notes: Iterable[Note]) -> list[Note]:
 	"""The notes with the years to be recorded first, which the operator must act on before the filings of those years
 	go out."""
 	notes = list(notes)
-	return [note for note in notes if note.kind == TO_RECORD] + [
-		note for note in notes if note.kind != TO_RECORD
+	first = (TO_RECORD, OPEN_FROM)
+	return [note for kind in first for note in notes if note.kind == kind] + [
+		note for note in notes if note.kind not in first
 	]
 
 
@@ -463,8 +535,22 @@ REFUSALS = {
 }
 
 
-def refusal(company: str, table: str, row: int | None, code: str) -> str:
-	"""A sentence for a value ERP-Germany refuses, naming the company, the table and the row, never the value."""
-	where = f"row {row} of {table}" if row is not None else table
+def row_label(table: str, row: Row) -> str:
+	"""A row by what it is, not by a number, which the company's form may show in another order: the kind and the
+	validity of a registration, the name and the first day of a person or a Betriebsstätte. Never a number it holds."""
+	if table == "tax_registrations":
+		scope, day = _text(row.get("scope")), _day(row.get("valid_from"))
+		return (
+			f"{_text(row.get('kind'))}{f' ({scope})' if scope else ''}{f' valid from {day}' if day else ''}"
+		)
+	name = row.get("shareholder_name") if table == "shareholders" else row.get("municipality")
+	day = _day(row.get("from_date"))
+	return f"„{_text(name)}“{f' from {day}' if day else ''}"
+
+
+def refusal(company: str, table: str, row: str | None, code: str) -> str:
+	"""A sentence for a value ERP-Germany refuses, naming the company, the table and the row (row_label), never the
+	value."""
+	where = f"the row {row} of {table}" if row is not None else table
 	what = REFUSALS.get(code, f"a value it refuses ({code})")
 	return f"{company}: ERP-Germany refuses {what} in {where}; enter it on the tab Legal and Tax of the company by hand."

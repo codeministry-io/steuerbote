@@ -79,7 +79,12 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	mapping_for,
 	settings_for,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id, xml_errors
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
+	VAT_ID_IN_DOUBT,
+	own_vat_id,
+	vat_id_in_doubt,
+	xml_errors,
+)
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
 from steuerbote.vatid import Details, UrllibFetch
@@ -88,7 +93,7 @@ from steuerbote.zm.comparison import before_start, compare, comparison_hints, ea
 from steuerbote.zm.correction import as_filed
 from steuerbote.zm.csv_file import csv_file
 from steuerbote.zm.errors import ZmError
-from steuerbote.zm.findings import Finding
+from steuerbote.zm.findings import Code, Finding
 from steuerbote.zm.lines import Art, ConfirmationAge, Override, Statement, VoucherAmount, build
 from steuerbote.zm.period import ReportingPeriod
 from steuerbote.zm.reconciliation import Filed, ledger_changes, reconcile
@@ -341,6 +346,7 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 			*reconciliation.findings,
 			*comparison_hints(compared, before, figures),
 			*((not_compared,) if not_compared else ()),
+			*own_vat_id_findings(self.company),
 		]
 		self.set(
 			"hints",
@@ -615,6 +621,8 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 		refusal of what ELSTER does not take."""
 		settings = settings_for(self.company)
 		ust_idnr = own_vat_id(self.company)
+		if not ust_idnr and vat_id_in_doubt(self.company):
+			frappe.throw(_(VAT_ID_IN_DOUBT).format(self.company))
 		if not ust_idnr:
 			frappe.throw(
 				_(
@@ -1086,6 +1094,13 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 		"""Hold the row of the statement until the request ends and read it fresh."""
 		frappe.db.get_value(DOCTYPE, self.name, "name", for_update=True)
 		self.reload()
+
+
+def own_vat_id_findings(company: str) -> list[Finding]:
+	"""An error while the own USt-IdNr. is in doubt (vat_id_in_doubt): the ZM names the company by it."""
+	if not vat_id_in_doubt(company):
+		return []
+	return [Finding(Code.OWN_VAT_ID_IN_DOUBT, _(VAT_ID_IN_DOUBT).format(company))]
 
 
 def _rows(rows: Iterable[Document], named: bool = False) -> list[dict]:

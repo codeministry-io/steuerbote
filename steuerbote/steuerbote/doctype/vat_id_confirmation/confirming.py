@@ -26,7 +26,11 @@ from frappe.utils.background_jobs import is_job_enqueued
 from steuerbote import vatid
 from steuerbote.steuerbote import guards, partner_vat_ids
 from steuerbote.steuerbote.doctype.vat_id_confirmation import vat_id_confirmation
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
+	VAT_ID_IN_DOUBT,
+	own_vat_id,
+	vat_id_in_doubt,
+)
 from steuerbote.vatid.partners import covered_today, party_label
 from steuerbote.vatid.transport import Clock, Fetch
 
@@ -155,6 +159,8 @@ class Confirming:
 def requester(company: str) -> str:
 	"""The company's own German USt-IdNr., with which it asks the BZSt about the numbers of its customers."""
 	ust_idnr = own_vat_id(company)
+	if not ust_idnr and vat_id_in_doubt(company):
+		frappe.throw(_(VAT_ID_IN_DOUBT).format(company))
 	if not ust_idnr:
 		frappe.throw(
 			_(

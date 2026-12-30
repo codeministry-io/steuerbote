@@ -254,6 +254,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 				*bridge.employment_type_finding(not_counted, counted.typed),
 				*bridge.size_findings(decision, applied, record_of(history, to_date)),
 				*bridge.prior_finding(prior is not None, founded),
+				*bridge.legal_form_finding(legal_form),
 				*bridge.annual_findings(
 					register_problems(
 						bridge.register_of(register, in_liquidation=bool(cint(self.in_liquidation)))

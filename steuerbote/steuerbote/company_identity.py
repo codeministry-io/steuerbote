@@ -44,7 +44,6 @@ TAX_IDS = "erp_germany.tax_ids"
 
 TAX_NUMBER = "Tax Number"
 ECONOMIC_ID = "Economic ID"
-VAT_ID = "VAT ID"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
 ALL_TAXES = "All Taxes"
@@ -301,9 +300,10 @@ def economic_id(company: str, day: date) -> str | None:
 
 
 def vat_id(company: str, day: date) -> str | None:
-	"""The company's own USt-IdNr., ERPNext's Tax ID where it has the form of one; every user may read it."""
-	row = _function(IDENTITY, "tax_registration")(company, VAT_ID, getdate(day))
-	return cstr(row.get("number")).strip() or None if row else None
+	"""The company's own USt-IdNr. on the day by erp_germany.identity.vat_id: the VAT ID row of its tax registrations
+	that holds on the day, or, without any such row, ERPNext's Tax ID where it has the form of one; every user may read
+	it."""
+	return cstr(_function(IDENTITY, "vat_id")(company, getdate(day))).strip() or None
 
 
 def elster_tax_number(state: str | None, number: str | None) -> str | None:
@@ -570,7 +570,7 @@ def directors(company: str) -> list[rules.Director]:
 	with identity_errors(company):
 		found = [
 			rules.Director(
-				row=row.idx,
+				row=row.row_label,
 				name=cstr(row.officer_name).strip(),
 				from_date=getdate(row.from_date),
 				to_date=_date(row.to_date),
@@ -597,11 +597,13 @@ def shareholders(company: str) -> list[rules.Shareholder]:
 				("foreign_tax_id", "Foreign Tax ID"),
 			):
 				rules.elster_text(
-					row.get(fieldname), _("{0} in row {1} of {2}").format(_(text_label), row.idx, label), 999
+					row.get(fieldname),
+					_("{0} in row {1} of {2}").format(_(text_label), row.row_label, label),
+					999,
 				)
 			found.append(
 				rules.Shareholder(
-					row=row.idx,
+					row=row.row_label,
 					name=cstr(row.shareholder_name).strip(),
 					kind=row.kind,
 					nominal_amount=_decimal(row.nominal_amount),
@@ -630,17 +632,17 @@ def establishments(company: str) -> list[rules.Establishment]:
 		for row in _establishment_rows(company):
 			rules.elster_text(
 				row.get("municipality"),
-				_("{0} in row {1} of {2}").format(_("Municipality"), row.idx, label),
+				_("{0} in row {1} of {2}").format(_("Municipality"), row.row_label, label),
 				999,
 			)
 			rules.elster_text(
 				row.get("trade_tax_number"),
-				_("{0} in row {1} of {2}").format(_("Trade Tax Number"), row.idx, label),
+				_("{0} in row {1} of {2}").format(_("Trade Tax Number"), row.row_label, label),
 				28,
 			)
 			found.append(
 				rules.Establishment(
-					row=row.idx,
+					row=row.row_label,
 					municipality=cstr(row.municipality).strip(),
 					postal_code=cstr(row.postal_code).strip(),
 					ags=row.municipality_key,
@@ -660,30 +662,38 @@ def _shareholder_tax_number(row) -> str | None:
 		return None
 	elster = elster_tax_number(row.tax_number_state, number)
 	if elster is None:
-		raise rules.SettingsError(SHAREHOLDER_TAX_NUMBER, row.idx)
+		raise rules.SettingsError(SHAREHOLDER_TAX_NUMBER, row.row_label)
 	return elster
 
 
 # One small function per table that a filing reads over a span of time, each through the range function of
-# ERP-Germany; the filings read every row (EVER) and apply the span of their period themselves. The rows come back
-# numbered in the order of their first day, as the messages of the rules name them.
+# ERP-Germany; the filings read every row (EVER) and apply the span of their period themselves. The rows come back in
+# the order of their first day, which need not be the order of the company's form, so a message names a row by its
+# name and first day (row_label), never by a number.
 EVER = (date(1900, 1, 1), date(2999, 12, 31))
 
 
-def _numbered(rows: list[dict]) -> list:
-	return [frappe._dict(row, idx=number) for number, row in enumerate(rows, 1)]
+def _labelled(rows: list[dict], name_field: str) -> list:
+	labelled = []
+	for row in rows:
+		first = row.get("from_date")
+		label = f"„{cstr(row.get(name_field)).strip()}“"
+		labelled.append(frappe._dict(row, row_label=f"{label} from {getdate(first)}" if first else label))
+	return labelled
 
 
 def _officer_rows(company: str) -> list:
-	return _numbered(_function(IDENTITY, "officers_between")(company, *EVER))
+	return _labelled(_function(IDENTITY, "officers_between")(company, *EVER), "officer_name")
 
 
 def _shareholder_rows(company: str) -> list:
-	return _numbered(_function(IDENTITY, "shareholders_between")(company, *EVER, ignore_permissions=True))
+	rows = _function(IDENTITY, "shareholders_between")(company, *EVER, ignore_permissions=True)
+	return _labelled(rows, "shareholder_name")
 
 
 def _establishment_rows(company: str) -> list:
-	return _numbered(_function(IDENTITY, "establishments_between")(company, *EVER, ignore_permissions=True))
+	rows = _function(IDENTITY, "establishments_between")(company, *EVER, ignore_permissions=True)
+	return _labelled(rows, "municipality")
 
 
 def _rows(company: str, table: str) -> list:

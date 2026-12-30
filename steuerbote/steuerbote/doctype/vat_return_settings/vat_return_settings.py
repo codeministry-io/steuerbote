@@ -6,9 +6,9 @@ import frappe
 from frappe import _
 from frappe.contacts.doctype.address.address import get_default_address
 from frappe.model.document import Document
-from frappe.utils import cint, escape_html, flt, getdate
+from frappe.utils import cint, cstr, escape_html, flt, getdate
 
-from steuerbote import prior_filings
+from steuerbote import identity_upgrade, prior_filings
 from steuerbote.elster import ustva_xml, zm_xml
 from steuerbote.setup import start
 from steuerbote.steuerbote import company_identity
@@ -21,7 +21,14 @@ SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
 	"The Sondervorauszahlung of {0} requires the Dauerfristverlängerung of that year, which the tax regime of {1} on {2} "
 	"does not state."
 )
-MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,)
+# Shown wherever the own USt-IdNr. is needed while vat_id_in_doubt holds; names no number.
+VAT_ID_IN_DOUBT = (
+	"The own USt-IdNr. that Steuerbote 0.16 held for {0} differs from the Tax ID of the company, so Steuerbote cannot "
+	"tell which one the company files under; the Zusammenfassende Meldung and the confirmations of USt-IdNrn. wait. "
+	"Enter the right one in the field VAT ID of the company, or confirm the Tax ID with „Keep the Tax ID“ under "
+	"Automatic VAT ID Check in Steuerbote einrichten."
+)
+MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, VAT_ID_IN_DOUBT)
 
 
 class VATReturnSettings(Document):
@@ -238,15 +245,26 @@ class VATReturnSettings(Document):
 
 
 def own_vat_id(company: str) -> str | None:
-	"""The company's own German USt-IdNr. as the confirmations and the Zusammenfassende Meldung write it: ERPNext's Tax
-	ID of the company where it is a German USt-IdNr. with a check digit that fits, by the check of erp_germany.tax_ids;
-	None otherwise, since the BZSt and ERiC refuse any other. It has no period, so the day is today's."""
-	if not company or not frappe.db.exists("Company", company):
+	"""The company's own German USt-IdNr. as the confirmations and the Zusammenfassende Meldung write it: what
+	ERP-Germany names as the company's VAT ID today (company_identity.vat_id) where it is a German USt-IdNr. with a check
+	digit that fits, by the check of erp_germany.tax_ids; None otherwise, since the BZSt and ERiC refuse any other, and
+	None while vat_id_in_doubt holds. A confirmation and a ZM go out today, so the day is today's."""
+	if not company or not frappe.db.exists("Company", company) or vat_id_in_doubt(company):
 		return None
 	value = company_identity.vat_id(company, getdate())
 	if not value or frappe.get_attr(f"{company_identity.TAX_IDS}.validate")("vat_id", value):
 		return None
 	return "".join(value.split()).upper()
+
+
+def vat_id_in_doubt(company: str) -> bool:
+	"""Whether the own USt-IdNr. an operator entered in Steuerbote 0.16 differs from the one ERP-Germany gives today. The
+	move writes the entered number into a VAT ID registration, and then the two agree; they differ only where the move
+	reported a conflict (the company named another one). While they differ, own_vat_id gives none."""
+	entered = identity_upgrade.old_entered_vat_id(company)
+	if not entered:
+		return False
+	return entered != "".join(cstr(company_identity.vat_id(company, getdate())).split()).upper()
 
 
 def steuerbote_own_vat_id(company: str) -> str | None:

@@ -280,7 +280,7 @@ class RegimesTest(TestCase):
 		)
 		self.assertEqual(
 			[note for note in found.notes if note.target == "tax_regimes"],
-			[Note(CONFLICT, "tax_regimes", 2026)],
+			[Note(CONFLICT, "tax_regimes", 2026), Note(OPEN_FROM, "tax_regimes", day=date(2028, 1, 1))],
 		)
 
 
@@ -360,10 +360,30 @@ class OwnVatIdTest(TestCase):
 		self.assertNotIn("DE123456788", text)
 
 	def test_it_goes_to_the_vat_id_registration_once_erp_germany_offers_one(self):
-		found = plan(old(), Target(fields={"tax_id": "123/456/78901"}, vat_id_registration=True))
-		rows = [row for row in found.rows["tax_registrations"] if row["kind"] == "VAT ID"]
-		self.assertEqual(rows, [{"kind": "VAT ID", "number": "DE123456788", "valid_from": DAY}])
-		self.assertNotIn(Note(VAT_ID_KEPT, "tax_id"), found.notes)
+		for tax_id in ("123/456/78901", None):
+			found = plan(old(), Target(fields={"tax_id": tax_id}, vat_id_registration=True))
+			rows = [row for row in found.rows["tax_registrations"] if row["kind"] == "VAT ID"]
+			with self.subTest(tax_id=tax_id):
+				self.assertEqual(rows, [{"kind": "VAT ID", "number": "DE123456788", "valid_from": DAY}])
+				self.assertNotIn("tax_id", found.fields)
+				self.assertNotIn(Note(VAT_ID_KEPT, "tax_id"), found.notes)
+				self.assertEqual(found.notes.count(VALID_FROM_DERIVED), 1)
+
+	def test_another_vat_id_in_tax_id_is_a_conflict_since_erp_germany_refuses_both(self):
+		"""ERP-Germany refuses to save a company whose tax_id has the form of a VAT ID that no VAT ID row names."""
+		found = plan(old(), Target(fields={"tax_id": "ATU12345678"}, vat_id_registration=True))
+		self.assertNotIn("VAT ID", [row["kind"] for row in found.rows.get("tax_registrations", [])])
+		self.assertIn(Note(CONFLICT, "tax_id"), found.notes)
+
+	def test_the_same_vat_id_in_tax_id_needs_no_row(self):
+		found = plan(old(), Target(fields={"tax_id": "de 123456788"}, vat_id_registration=True))
+		self.assertNotIn("VAT ID", [row["kind"] for row in found.rows.get("tax_registrations", [])])
+
+	def test_the_form_of_a_vat_id(self):
+		self.assertTrue(move.looks_like_vat_id("ATU12345678"))
+		self.assertTrue(move.looks_like_vat_id("de 123456788"))
+		self.assertFalse(move.looks_like_vat_id("123/456/78901"))
+		self.assertFalse(move.looks_like_vat_id("DEABC"))
 
 	def test_a_vat_id_registration_the_company_has_is_kept_or_a_conflict(self):
 		same = [{"kind": "VAT ID", "number": "de123456788"}]
@@ -420,7 +440,9 @@ class FilingYearsTest(TestCase):
 
 class RefusalTest(TestCase):
 	def test_names_table_and_row_by_its_content_never_the_value(self):
-		row = move.row_label("shareholders", {"shareholder_name": "Max Mustermann", "from_date": date(2020, 1, 1)})
+		row = move.row_label(
+			"shareholders", {"shareholder_name": "Max Mustermann", "from_date": date(2020, 1, 1)}
+		)
 		self.assertEqual(
 			move.refusal("Muster GmbH", "Shareholders", row, "tax_id_number.form"),
 			"Muster GmbH: ERP-Germany refuses a value that is no steuerliche Identifikationsnummer in the row "
@@ -434,7 +456,8 @@ class RefusalTest(TestCase):
 		)
 		self.assertEqual(registration, "Tax Number (VAT) valid from 2026-01-01")
 		self.assertIn(
-			"(tax_number.new)", move.refusal("Muster GmbH", "Tax Registrations", registration, "tax_number.new")
+			"(tax_number.new)",
+			move.refusal("Muster GmbH", "Tax Registrations", registration, "tax_number.new"),
 		)
 		self.assertEqual(
 			move.row_label("establishments", {"municipality": "Musterstadt", "from_date": DAY}),
@@ -466,7 +489,7 @@ class FoundingYearTest(TestCase):
 
 	def test_a_year_before_the_establishment_gets_no_row(self):
 		found = plan(
-			old(established=self.FOUNDED, years=[{"year": 2025, "kleinunternehmer": 0}, {"year": 2026}]),
+			old(established=self.FOUNDED, years=[{"year": 2025, "kleinunternehmer": 0}]),
 			Target(),
 		)
 		self.assertNotIn("tax_regimes", found.rows)
@@ -487,8 +510,12 @@ class OpenFromTest(TestCase):
 		self.assertIn(Note(OPEN_FROM, "tax_regimes", day=DAY), found.notes)
 
 	def test_an_open_ended_row_of_the_company_leaves_nothing_open(self):
-		present = [{"from_date": date(2026, 1, 1), "to_date": None, "small_business": 0, "permanent_extension": 0}]
-		found = plan(old(years=[{"year": 2026, "kleinunternehmer": 0}]), Target(tables={"tax_regimes": present}))
+		present = [
+			{"from_date": date(2026, 1, 1), "to_date": None, "small_business": 0, "permanent_extension": 0}
+		]
+		found = plan(
+			old(years=[{"year": 2026, "kleinunternehmer": 0}]), Target(tables={"tax_regimes": present})
+		)
 		self.assertFalse([note for note in found.notes if note.kind == OPEN_FROM])
 
 	def test_without_vat_return_settings_and_rows_nothing_is_named(self):

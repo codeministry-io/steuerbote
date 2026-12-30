@@ -258,7 +258,7 @@ class Period:
 		)
 
 
-def _period(first: date, last: date | None, template: str, row: int) -> Period:
+def _period(first: date, last: date | None, template: str, row: int | str) -> Period:
 	"""The period of a row, refused with ``template`` when it ends before it starts."""
 	if last is not None and last < first:
 		raise SettingsError(template, row, day_label(last), day_label(first))
@@ -423,7 +423,7 @@ class Shareholder:
 	for the KSt 1 only (§ 139b Abs. 2 AO) and stay out of messages and logs.
 	"""
 
-	row: int
+	row: int | str
 	name: str
 	kind: ShareholderKind
 	nominal_amount: Decimal
@@ -494,7 +494,7 @@ DIRECTOR_TWICE = "Rows {0} and {1} of the managing directors name {2} for the sa
 class Director:
 	"""A Geschäftsführer for the days of the office."""
 
-	row: int
+	row: int | str
 	name: str
 	from_date: date
 	to_date: date | None = None
@@ -559,7 +559,7 @@ def minimum_hebesatz(year: int) -> Decimal:
 class Establishment:
 	"""A Betriebsstätte of the company in a Gemeinde for the days it existed."""
 
-	row: int
+	row: int | str
 	municipality: str
 	postal_code: str
 	ags: str

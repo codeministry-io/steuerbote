@@ -151,6 +151,7 @@ Neben den Befunden der Bilanzzuordnung (`BILANZ-…`) schreibt „Berechnen“ d
 | `JA-ANGABE-UNBEKANNT` | Fehler | eine Antwort gehört zu keiner Angabe des Katalogs |
 | `JA-ANGABE-DOPPELT` | Fehler | eine Angabe ist mehrfach beantwortet |
 | `JA-REGISTERANGABEN` | Fehler | Firma, Sitz, Registergericht oder Registernummer fehlen (§ 264 Abs. 1a HGB) |
+| `JA-RECHTSFORM-FEHLT` | Fehler | das Unternehmen nennt keine Rechtsform; der Jahresabschluss nimmt keine GmbH an, weil die Rücklage einer UG davon abhängt (§ 5a Abs. 3 GmbHG) |
 | `JA-NICHT-FESTGESTELLT` | Fehler | der Tag der Feststellung fehlt |
 | `JA-FESTSTELLUNG-DATUM` | Fehler | der Tag der Feststellung liegt im Geschäftsjahr |
 | `JA-UNTERSCHRIFT-FEHLT` | Fehler | ein Geschäftsführer, der am Tag der Feststellung im Amt ist, hat nicht unterzeichnet |

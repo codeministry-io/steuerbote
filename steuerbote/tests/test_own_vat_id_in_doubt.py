@@ -10,7 +10,9 @@ from frappe.tests import IntegrationTestCase
 
 from steuerbote import identity_upgrade
 from steuerbote.steuerbote import vat_id_setup
-from steuerbote.steuerbote.doctype.recapitulative_statement.recapitulative_statement import own_vat_id_findings
+from steuerbote.steuerbote.doctype.recapitulative_statement.recapitulative_statement import (
+	own_vat_id_findings,
+)
 from steuerbote.steuerbote.doctype.vat_id_confirmation.confirming import requester
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id, vat_id_in_doubt
 from steuerbote.tests.helpers import make_company, make_settings, set_identity

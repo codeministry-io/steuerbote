@@ -391,10 +391,18 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 		without_app = patch.object(
 			frappe, "get_installed_apps", return_value=["frappe", "erpnext", "steuerbote"]
 		)
-		without_identity = patch.object(frappe, "get_attr", side_effect=AttributeError("tax_regimes"))
+		without_identity = patch.object(frappe, "get_attr", side_effect=AttributeError("describe"))
+		other_interface = patch(
+			f"{requirement.DESCRIBE}", return_value={"interface": 2, "functions": list(requirement.FUNCTIONS)}
+		)
+		fewer_functions = patch(
+			f"{requirement.DESCRIBE}", return_value={"interface": 1, "functions": ["vat_id"]}
+		)
 		for cause, state in (
 			(without_app, requirement.NOT_INSTALLED),
 			(without_identity, requirement.WITHOUT_IDENTITY),
+			(other_interface, requirement.WITHOUT_IDENTITY),
+			(fewer_functions, requirement.WITHOUT_IDENTITY),
 		):
 			with (
 				self.subTest(state=state),
@@ -406,7 +414,7 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 				requirement.execute()
 			sentence = echo.call_args.args[0]
 			self.assertIn(state, sentence)
-			self.assertIn("362ba3940f002c32ce66f2e0590e71226483bf28", sentence)
+			self.assertIn("bf2b40c4051f58f450024fd3e27fe4afbd4f364c", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
 
 
@@ -424,57 +432,59 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		move.assert_not_called()
 		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
 
-	def test_waits_for_erp_germany_when_it_runs_later_and_stops_when_it_is_too_old(self):
-		"""Where ERP-Germany runs its after_migrate after this app's, the move is pending: bench migrate goes on, so
-		that ERP-Germany creates its fields, and then ends with exit status 1 and the sentence, so that a deployment
-		that runs it once notices. Where ERP-Germany ran first, it is too old, and bench migrate stops at once."""
+	def test_has_erp_germany_create_its_fields_and_stops_where_they_are_still_missing(self):
+		"""Whatever the order of the installed apps, after the model sync ERP-Germany creates the fields of the identity
+		through ensure_identity_schema; where they are still missing, bench migrate stops with exit status 1."""
 		frappe.db.set_default(identity_upgrade.MARKER, "")
 		self.addCleanup(frappe.db.set_default, identity_upgrade.MARKER, "1")
-		later = ["frappe", "erpnext", "steuerbote", "erp_germany"]
-		earlier = ["frappe", "erpnext", "erp_germany", "steuerbote"]
+		with (
+			patch.object(identity_upgrade, "has_old_values", return_value=True),
+			patch.object(identity_upgrade, "identity_ready", side_effect=[False, True]),
+			patch.object(identity_upgrade, "_ensure_identity_schema") as ensure,
+			patch.object(identity_upgrade, "companies", return_value=[]),
+		):
+			identity_upgrade.after_migrate()
+		ensure.assert_called_once_with()
+		self.assertEqual(frappe.db.get_default(identity_upgrade.MARKER), "1")
+		frappe.db.set_default(identity_upgrade.MARKER, "")
 		with (
 			patch.object(identity_upgrade, "has_old_values", return_value=True),
 			patch.object(identity_upgrade, "identity_ready", return_value=False),
+			patch.object(identity_upgrade, "_ensure_identity_schema"),
 			patch.object(identity_upgrade, "move") as move,
 			patch.object(frappe.db, "rollback"),
 			patch("click.echo") as echo,
+			self.assertRaises(SystemExit) as stopped,
 		):
-			with (
-				patch.object(frappe, "get_installed_apps", return_value=later),
-				patch("atexit.register") as at_exit,
-			):
-				identity_upgrade.after_migrate()
-			self.assertIn("Run bench migrate once more", echo.call_args.args[0])
-			self.assertIn("trim-tables", echo.call_args.args[0])
-			self.assertFalse(frappe.db.get_default(identity_upgrade.MARKER))
-			((ending, sentence), _) = at_exit.call_args
-			self.assertEqual(sentence, identity_upgrade.PENDING)
-			with patch("os._exit") as exit_now:
-				ending(sentence)
-			exit_now.assert_called_once_with(1)
-			with (
-				patch.object(frappe, "get_installed_apps", return_value=earlier),
-				self.assertRaises(SystemExit),
-			):
-				identity_upgrade.after_migrate()
-			self.assertIn("Update it to ERP-Germany", echo.call_args.args[0])
-			move.assert_not_called()
+			identity_upgrade.after_migrate()
+		self.assertEqual(stopped.exception.code, 1)
+		self.assertIn("Update it to ERP-Germany", echo.call_args.args[0])
+		self.assertIn("trim-tables", echo.call_args.args[0])
+		self.assertFalse(frappe.db.get_default(identity_upgrade.MARKER))
+		move.assert_not_called()
 
-	def test_asks_erp_germany_to_create_its_fields_where_it_offers_the_function(self):
+	def test_asks_erp_germany_to_create_its_fields(self):
 		ensure = MagicMock()
 		with patch("frappe.get_attr", return_value=ensure) as get_attr, patch("frappe.clear_cache"):
 			identity_upgrade._ensure_identity_schema()
 		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_SCHEMA)
 		ensure.assert_called_once_with()
-		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_schema")):
-			identity_upgrade._ensure_identity_schema()
+
+	def test_the_pinned_erp_germany_offers_what_the_move_calls(self):
+		frappe.get_attr(identity_upgrade.ENSURE_IDENTITY_SCHEMA)()
+		self.assertTrue(frappe.get_attr(requirement.DESCRIBE)()["schema"])
 
 	def test_names_a_refused_value_by_table_and_row_never_the_value(self):
 		found = identity_move.Plan(
 			fields={"tax_id": "DE12345"},
 			rows={
 				"tax_registrations": [
-					{"kind": "Tax Number", "number": "12/345/67890", "state": "Bayern", "valid_from": "2026-01-01"},
+					{
+						"kind": "Tax Number",
+						"number": "12/345/67890",
+						"state": "Bayern",
+						"valid_from": "2026-01-01",
+					},
 					{"kind": "Economic ID", "number": "DE1"},
 				],
 				"shareholders": [

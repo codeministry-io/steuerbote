@@ -8,20 +8,22 @@ tables: ERP-Germany creates its Company fields in its own after_install and afte
 the model sync.
 
 Order. The patch require_erp_germany_with_the_identity stops bench migrate before anything changes where ERP-Germany
-or its identity is missing. after_migrate then requires every field and table it writes. Where they are missing it
-asks ERP-Germany to create them through its function erp_germany.install.ensure_identity_schema, where the installed version
-has it; where ERP-Germany runs its after_migrate after this app's (it comes later in the installed apps), the move
-waits for the next bench migrate and changes nothing; where it ran before and the fields are still missing, the
-installed ERP-Germany is too old, and bench migrate stops with what it needs. A marker in the defaults of the site
-(steuerbote_identity_moved) keeps the move to one run; a site made by this release has no old value and only sets it.
+or its identity is missing (erp_germany.identity.describe). after_migrate then requires every field and table it
+writes; where they are missing, it has ERP-Germany create them through erp_germany.install.ensure_identity_schema,
+which works after the model sync whatever the order of the installed apps, so the move runs in the bench migrate that
+updates both apps. Where the fields are still missing, bench migrate stops with what it needs. A marker in the
+defaults of the site (steuerbote_identity_moved) keeps the move to one run; a site made by this release has no old
+value and only sets it. A move that is still pending, refused or stopped, ends bench migrate with exit status 1, so
+that a deployment notices; the old values stay in the database until it has run, which bench trim-tables and bench
+trim-database would delete.
 
 What the move writes, steuerbote.patches.identity_move decides: only where the company holds nothing yet, with a
 conflict in the output and the Error Log where it holds something else; the years of the tax regime to be recorded by
 hand first. ERP-Germany checks the company when it is saved; where it refuses a value, the output names the company,
 the table and the row with what is wrong, never the value, and bench migrate stops before the marker is set, so that
 the move runs again once the company holds the value by hand. No output names a Steuernummer or an identification
-number. old_entered_vat_id keeps the own USt-IdNr. an operator entered in 0.16 readable where it differs from
-ERPNext's tax_id, until ERP-Germany has a VAT-ID registration of its own.
+number. The own USt-IdNr. an operator entered in 0.16 becomes a VAT ID registration; where the company names another
+VAT ID, old_entered_vat_id keeps it readable, and the ZM and the confirmations wait (vat_id_in_doubt).
 """
 
 import sys
@@ -100,19 +102,18 @@ MARKER = "steuerbote_identity_moved"
 ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
 MINIMUM = (
-	"ERP-Germany with the legal and tax identity of a company (main at 362ba3940f002c32ce66f2e0590e71226483bf28 or a "
+	"ERP-Germany with the legal and tax identity of a company (main at bf2b40c4051f58f450024fd3e27fe4afbd4f364c or a "
 	"release that contains it)"
 )
 TOO_OLD = (
 	"Steuerbote cannot move the legal and tax identity of the companies: the installed ERP-Germany has not created the "
 	"fields and tables of the identity on the Company. Update it to {minimum}, then run bench migrate again; nothing of "
-	"the old values is lost meanwhile."
+	"the old values is lost meanwhile, unless bench trim-tables or bench trim-database runs before."
 )
-NEXT_MIGRATE = (
-	"Steuerbote moves the legal and tax identity of the companies to ERP-Germany in the next bench migrate, once "
-	"ERP-Germany has created its fields in this one. Run bench migrate once more; the old values stay until then."
+REFUSED = (
+	"Steuerbote stopped the move of the identity, so that it runs again with the next bench migrate; do not run bench "
+	"trim-tables or bench trim-database until then, which would delete the old values."
 )
-REFUSED = "Steuerbote stopped the move of the identity, so that it runs again with the next bench migrate."
 TO_RECORD_HEAD = (
 	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
 )
@@ -128,9 +129,6 @@ def after_migrate() -> None:
 	if not identity_ready():
 		_ensure_identity_schema()
 	if not identity_ready():
-		if _owner_runs_later():
-			click.echo(NEXT_MIGRATE)
-			return
 		_stop(TOO_OLD.format(minimum=MINIMUM))
 	plans = {company: move(company) for company in companies()}
 	_report(plans)
@@ -154,20 +152,10 @@ def identity_ready() -> bool:
 
 
 def _ensure_identity_schema() -> None:
-	"""ERP-Germany's function that creates the fields and tables of the identity now (ensure_identity_schema, in review
-	at ERP-Germany), where the installed version has it."""
-	try:
-		ensure = frappe.get_attr(ENSURE_IDENTITY_SCHEMA)
-	except AttributeError, ImportError:
-		return
-	ensure()
+	"""ERP-Germany creates the fields of the identity on Company now, as its after_migrate would (idempotent; its child
+	DocTypes exist after the model sync)."""
+	frappe.get_attr(ENSURE_IDENTITY_SCHEMA)()
 	frappe.clear_cache(doctype="Company")
-
-
-def _owner_runs_later() -> bool:
-	"""Whether ERP-Germany runs its after_migrate after this app's in this bench migrate."""
-	apps = frappe.get_installed_apps()
-	return ERP_GERMANY in apps and "steuerbote" in apps and apps.index(ERP_GERMANY) > apps.index("steuerbote")
 
 
 def _stop(sentence: str) -> None:
@@ -180,13 +168,14 @@ def _stop(sentence: str) -> None:
 def _report(plans: dict[str, identity_move.Plan]) -> None:
 	"""The notes of the move, the years to be recorded first and as one block."""
 	notes = [(company, note) for company, plan in plans.items() for note in plan.notes]
-	to_record = [(company, note) for company, note in notes if note.kind == identity_move.TO_RECORD]
+	first = (identity_move.TO_RECORD, identity_move.OPEN_FROM)
+	to_record = [(company, note) for kind in first for company, note in notes if note.kind == kind]
 	if to_record:
 		click.echo(TO_RECORD_HEAD)
 		for company, note in to_record:
 			click.echo("  " + note.text(company))
 	for company, note in notes:
-		if note.kind == identity_move.TO_RECORD:
+		if note.kind in first:
 			continue
 		text = note.text(company)
 		click.echo(text)
@@ -196,14 +185,23 @@ def _report(plans: dict[str, identity_move.Plan]) -> None:
 
 def old_entered_vat_id(company: str) -> str | None:
 	"""The own USt-IdNr. an operator entered in the VAT Return Settings of 0.16, read from the column the model sync
-	left; None where the column or the value is not there. A seam for own_vat_id until ERP-Germany has a VAT-ID
-	registration of its own."""
+	left; None where the column or the value is not there. vat_id_in_doubt compares it with the company's VAT ID until a
+	System Manager keeps the Tax ID (forget_old_entered_vat_id)."""
 	if not (frappe.db.table_exists(VAT_SETTINGS) and frappe.db.has_column(VAT_SETTINGS, "ust_idnr")):
 		return None
 	table = frappe.qb.DocType(VAT_SETTINGS)
 	found = frappe.qb.from_(table).select(table.ust_idnr).where(table.name == company).run(pluck=True)
 	value = "".join(cstr(found[0] if found else "").split()).upper()
 	return value or None
+
+
+def forget_old_entered_vat_id(company: str) -> None:
+	"""Empty the own USt-IdNr. of 0.16 in the column the model sync left, once a System Manager has confirmed that
+	ERPNext's Tax ID is the company's own (vat_id_setup.keep_the_tax_id); nothing on a site without the column."""
+	if not (frappe.db.table_exists(VAT_SETTINGS) and frappe.db.has_column(VAT_SETTINGS, "ust_idnr")):
+		return
+	table = frappe.qb.DocType(VAT_SETTINGS)
+	frappe.qb.update(table).set(table.ust_idnr, None).where(table.name == company).run()
 
 
 def companies() -> list[str]:
@@ -259,28 +257,31 @@ def refusals(company: str, found: identity_move.Plan) -> list[str]:
 	erp_germany.tax_ids, as sentences without the values."""
 	validate = frappe.get_attr(f"{TAX_IDS}.validate")
 	checks = []
-	for number, row in enumerate(found.rows.get("tax_registrations", []), 1):
+	for row in found.rows.get("tax_registrations", []):
+		label = identity_move.row_label("tax_registrations", row)
 		if row.get("kind") == identity_move.TAX_NUMBER:
-			checks.append(("Tax Registrations", number, "tax_number", row.get("number"), row.get("state")))
+			checks.append(("Tax Registrations", label, "tax_number", row.get("number"), row.get("state")))
 		elif row.get("kind") == identity_move.ECONOMIC_ID:
-			checks.append(("Tax Registrations", number, "economic_id", row.get("number"), None))
-	for number, row in enumerate(found.rows.get("shareholders", []), 1):
+			checks.append(("Tax Registrations", label, "economic_id", row.get("number"), None))
+	for row in found.rows.get("shareholders", []):
+		label = identity_move.row_label("shareholders", row)
 		for kind, fieldname in (
 			("tax_number", "tax_number"),
 			("tax_id_number", "tax_id_number"),
 			("economic_id", "economic_id"),
 		):
 			if row.get(fieldname):
-				checks.append(("Shareholders", number, kind, row.get(fieldname), row.get("tax_number_state")))
-	for number, row in enumerate(found.rows.get("establishments", []), 1):
-		checks.append(("Establishments", number, "municipality_key", row.get("municipality_key"), None))
+				checks.append(("Shareholders", label, kind, row.get(fieldname), row.get("tax_number_state")))
+	for row in found.rows.get("establishments", []):
+		label = identity_move.row_label("establishments", row)
+		checks.append(("Establishments", label, "municipality_key", row.get("municipality_key"), None))
 	if found.fields.get("tax_id", "").startswith("DE"):
 		checks.append(("the field tax_id", None, "vat_id", found.fields["tax_id"], None))
 	sentences = []
-	for table, number, kind, value, state in checks:
+	for table, label, kind, value, state in checks:
 		for finding in validate(kind, cstr(value), state=state or None):
 			if finding.severity == "blocking":
-				sentences.append(identity_move.refusal(company, table, number, finding.code))
+				sentences.append(identity_move.refusal(company, table, label, finding.code))
 	return sentences
 
 
@@ -310,11 +311,15 @@ def old_identity(company: str) -> identity_move.Old:
 	for doctype in DATED:
 		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
 			years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
-	creation = frappe.db.get_value("Company", company, "creation")
+	creation, established = frappe.db.get_value("Company", company, ["creation", "date_of_establishment"])
+	established = getdate(established) if established else None
 	return identity_move.Old(
 		vat=vat,
 		annual=annual,
-		first_day=identity_move.first_day((int(year) for year in years if year), getdate(creation).year),
+		established=established,
+		first_day=identity_move.first_day(
+			(int(year) for year in years if year), getdate(creation).year, established
+		),
 		filing_years=sorted({int(year) for year in filing_years if year}),
 		income_state=_state_of(annual),
 		**children,
