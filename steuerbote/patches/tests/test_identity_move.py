@@ -8,6 +8,7 @@ from steuerbote.patches.identity_move import (
 	CONFLICT,
 	DERIVED,
 	NOT_AN_OPTION,
+	OPEN_FROM,
 	TO_RECORD,
 	VAT_ID_KEPT,
 	Note,
@@ -227,6 +228,7 @@ class RegimesTest(TestCase):
 			[
 				Note(TO_RECORD, "tax_regimes", 2025, move.SMALL_BUSINESS_ROW),
 				Note(DERIVED, "tax_regimes", 2028, move.EXTENSION_FROM_NO_ROW),
+				Note(OPEN_FROM, "tax_regimes", day=date(2029, 1, 1)),
 			],
 		)
 
@@ -236,7 +238,7 @@ class RegimesTest(TestCase):
 		found = plan(old(years=years, prepayments=prepayments), Target())
 		self.assertEqual([row["from_date"] for row in found.rows["tax_regimes"]], [date(2026, 1, 1)])
 		self.assertIn(Note(TO_RECORD, "tax_regimes", 2027, move.EXTENSION_ROW), found.notes)
-		self.assertIn("to be recorded on the company", found.notes[-1].text("Muster GmbH"))
+		self.assertIn("to be recorded on the company", found.notes[-2].text("Muster GmbH"))
 
 	def test_without_vat_settings_the_taxation_is_derived(self):
 		found = plan(old(vat=None, years=[{"year": 2026, "kleinunternehmer": 0}]), Target())
@@ -245,6 +247,7 @@ class RegimesTest(TestCase):
 			[
 				Note(DERIVED, "tax_regimes", 2026, move.EXTENSION_FROM_NO_ROW),
 				Note(DERIVED, "tax_regimes", 2026, move.TAXATION_WITHOUT_SETTINGS),
+				Note(OPEN_FROM, "tax_regimes", day=date(2027, 1, 1)),
 			],
 		)
 
@@ -329,6 +332,10 @@ class HelpersTest(TestCase):
 		self.assertEqual(move.first_day([2027, None, 2025], 2024), date(2025, 1, 1))
 		self.assertEqual(move.first_day([], 2024), date(2024, 1, 1))
 
+	def test_the_first_day_of_a_company_founded_later_is_its_date_of_establishment(self):
+		self.assertEqual(move.first_day([2026], 2026, date(2026, 5, 12)), date(2026, 5, 12))
+		self.assertEqual(move.first_day([2026], 2026, date(2019, 3, 1)), date(2026, 1, 1))
+
 	def test_notes_name_no_value(self):
 		self.assertEqual(
 			Note(CONFLICT, "tax_id").text("Muster GmbH"),
@@ -412,15 +419,85 @@ class FilingYearsTest(TestCase):
 
 
 class RefusalTest(TestCase):
-	def test_names_table_and_row_never_the_value(self):
+	def test_names_table_and_row_by_its_content_never_the_value(self):
+		row = move.row_label("shareholders", {"shareholder_name": "Max Mustermann", "from_date": date(2020, 1, 1)})
 		self.assertEqual(
-			move.refusal("Muster GmbH", "Shareholders", 2, "tax_id_number.form"),
-			"Muster GmbH: ERP-Germany refuses a value that is no steuerliche Identifikationsnummer in row 2 of "
-			"Shareholders; enter it on the tab Legal and Tax of the company by hand.",
+			move.refusal("Muster GmbH", "Shareholders", row, "tax_id_number.form"),
+			"Muster GmbH: ERP-Germany refuses a value that is no steuerliche Identifikationsnummer in the row "
+			"„Max Mustermann“ from 2020-01-01 of Shareholders; enter it on the tab Legal and Tax of the company by hand.",
 		)
 		self.assertIn(
 			"Tax Registrations;", move.refusal("Muster GmbH", "Tax Registrations", None, "vat_id.form")
 		)
-		self.assertIn(
-			"(tax_number.new)", move.refusal("Muster GmbH", "Tax Registrations", 1, "tax_number.new")
+		registration = move.row_label(
+			"tax_registrations", {"kind": "Tax Number", "scope": "VAT", "number": "123", "valid_from": DAY}
 		)
+		self.assertEqual(registration, "Tax Number (VAT) valid from 2026-01-01")
+		self.assertIn(
+			"(tax_number.new)", move.refusal("Muster GmbH", "Tax Registrations", registration, "tax_number.new")
+		)
+		self.assertEqual(
+			move.row_label("establishments", {"municipality": "Musterstadt", "from_date": DAY}),
+			"„Musterstadt“ from 2026-01-01",
+		)
+
+
+class FoundingYearTest(TestCase):
+	"""A company founded on 12 May 2026: its registrations and its regime start that day, not on 1 January, since
+	nobody stated anything of the days before."""
+
+	FOUNDED = date(2026, 5, 12)
+
+	def test_registrations_and_regime_start_on_the_day_of_establishment(self):
+		found = plan(
+			old(
+				first_day=self.FOUNDED,
+				established=self.FOUNDED,
+				years=[{"year": 2026, "kleinunternehmer": 0}],
+				prepayments=[{"year": 2026, "dauerfristverlaengerung": 1}],
+			),
+			Target(),
+		)
+		self.assertEqual({row["valid_from"] for row in found.rows["tax_registrations"]}, {self.FOUNDED})
+		self.assertEqual(
+			[(row["from_date"], row["to_date"]) for row in found.rows["tax_regimes"]],
+			[(self.FOUNDED, date(2026, 12, 31))],
+		)
+
+	def test_a_year_before_the_establishment_gets_no_row(self):
+		found = plan(
+			old(established=self.FOUNDED, years=[{"year": 2025, "kleinunternehmer": 0}, {"year": 2026}]),
+			Target(),
+		)
+		self.assertNotIn("tax_regimes", found.rows)
+
+
+class OpenFromTest(TestCase):
+	"""The move writes closed calendar years; it names the first day without a regime and what to enter, and assumes
+	nothing for it."""
+
+	def test_names_the_day_after_the_last_recorded_year(self):
+		years = [{"year": 2026, "kleinunternehmer": 0}, {"year": 2027, "kleinunternehmer": 0}]
+		found = plan(old(years=years), Target())
+		self.assertIn(Note(OPEN_FROM, "tax_regimes", day=date(2028, 1, 1)), found.notes)
+		self.assertEqual(max(row["to_date"] for row in found.rows["tax_regimes"]), date(2027, 12, 31))
+
+	def test_without_any_row_it_names_the_first_day_of_the_company(self):
+		found = plan(old(filing_years=[2026]), Target())
+		self.assertIn(Note(OPEN_FROM, "tax_regimes", day=DAY), found.notes)
+
+	def test_an_open_ended_row_of_the_company_leaves_nothing_open(self):
+		present = [{"from_date": date(2026, 1, 1), "to_date": None, "small_business": 0, "permanent_extension": 0}]
+		found = plan(old(years=[{"year": 2026, "kleinunternehmer": 0}]), Target(tables={"tax_regimes": present}))
+		self.assertFalse([note for note in found.notes if note.kind == OPEN_FROM])
+
+	def test_without_vat_return_settings_and_rows_nothing_is_named(self):
+		self.assertFalse([note for note in plan(old(vat=None), Target()).notes if note.kind == OPEN_FROM])
+
+	def test_the_text_says_what_to_enter_and_comes_first(self):
+		note = Note(OPEN_FROM, "tax_regimes", day=date(2028, 1, 1))
+		text = note.text("Muster GmbH")
+		self.assertIn("from 2028-01-01 on", text)
+		self.assertIn("without an end date", text)
+		self.assertIn("holds until it is changed", text)
+		self.assertEqual(move.ordered([Note(CONFLICT, "tax_id"), note])[0], note)
