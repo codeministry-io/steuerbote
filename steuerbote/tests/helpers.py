@@ -220,18 +220,20 @@ def make_settings(
 	company: str,
 	period_rules: Iterable[tuple[int, str, int]],
 	prepayments: Iterable[tuple[int, bool, Amount]] = (),
+	vat_id: str | None = None,
 	**fields,
 ) -> Document:
 	"""VAT Return Settings with rules (year, rhythm, valid from month) and Sondervorauszahlungen per year, and the
-	company's identity in ERP-Germany: an invented Steuernummer of Bayern for all taxes and the tax regime of every year
+	company's identity in ERP-Germany: an invented Steuernummer of Bayern for all taxes, the tax regime of every year
 	from 2020 through 2030, with the Dauerfristverlängerung in the years of ``prepayments`` (year,
-	Dauerfristverlängerung, Sondervorauszahlung) that have it. ``fields`` go to the settings themselves, such as the
-	Datenlieferant."""
+	Dauerfristverlängerung, Sondervorauszahlung) that have it, and ``vat_id``, the own USt-IdNr., as ERPNext's Tax ID
+	of the company. ``fields`` go to the settings themselves, such as the Datenlieferant."""
 	prepayments = tuple(prepayments)
 	set_identity(
 		company,
 		tax_registrations=[tax_number_row()],
 		tax_regimes=regime_rows(extended=[year for year, dauerfrist, _ in prepayments if dauerfrist]),
+		tax_id=vat_id,
 	)
 	return frappe.get_doc(
 		{

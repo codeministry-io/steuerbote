@@ -214,9 +214,7 @@ class TestOffeneFristen(IntegrationTestCase):
 	def test_a_dauerfristverlaengerung_sent_but_not_submitted_files_its_deadline(self):
 		"""ELSTER accepted the form, or the outcome of its Senden is unknown, while it stayed a draft or was
 		discarded: the Finanzamt has it, or may have it."""
-		settings = frappe.get_doc("VAT Return Settings", COMPANY)
-		settings.append("prepayments", {"year": 2027, "dauerfristverlaengerung": 1})
-		settings.save()
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2027]))
 		draft = frappe.get_doc({"doctype": "VAT Return Extension", "company": COMPANY, "year": 2027}).insert()
 		sondervorauszahlung = (SVZ, "2027", date(2027, 2, 10), 82)
 		self.assertIn((*sondervorauszahlung, "Offen"), self.deadlines(horizon=90))

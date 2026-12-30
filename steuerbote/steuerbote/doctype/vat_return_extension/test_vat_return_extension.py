@@ -1,6 +1,7 @@
 """The Dauerfristverlängerung on a site: Berechnen from the VAT Returns filed for the previous year, the base by
 hand, the deadlines with the holidays of the company, the filing marks that write the Sondervorauszahlung into
-the VAT Return Settings, the guards around them, and the print format."""
+the VAT Return Settings and leave the tax regime of the company in ERP-Germany to the user, the guards around them,
+and the print format."""
 
 from datetime import date
 from decimal import Decimal
@@ -20,6 +21,8 @@ from steuerbote.tests.helpers import (
 	make_settings,
 	make_user,
 	post_journal_entry,
+	regime_rows,
+	set_identity,
 )
 
 # The companies, their accounts and the vouchers are made by the tests themselves.
@@ -125,12 +128,12 @@ def remove(name: str) -> None:
 	frappe.delete_doc(DOCTYPE, name, force=True)
 
 
-def prepayments(company: str) -> list[tuple[int, int, Decimal]]:
+def prepayments(company: str) -> list[tuple[int, Decimal]]:
 	settings = frappe.get_doc("VAT Return Settings", company)
-	return [
-		(row.year, row.dauerfristverlaengerung, money(row.sondervorauszahlung))
-		for row in settings.prepayments
-	]
+	return [(row.year, money(row.sondervorauszahlung)) for row in settings.prepayments]
+
+
+NOT_IN_REGIME = "does not show the extension for that year yet"
 
 
 class TestVATReturnExtension(IntegrationTestCase):
@@ -555,12 +558,22 @@ class TestVATReturnExtension(IntegrationTestCase):
 			(doc.base_rows, money(doc.sondervorauszahlung), doc.status), ([], money(0), "Berechnet")
 		)
 
-	def test_the_filed_antrag_ticks_the_dauerfristverlaengerung_of_its_year_and_stays(self):
+	def test_the_filed_antrag_leaves_the_regime_to_the_user_and_says_where_to_enter_it(self):
+		"""Steuerbote never writes the tax regime of the company: an Antrag of a year whose regime lacks the extension
+		says so, one whose regime has it says nothing, and neither writes a row without a Sondervorauszahlung."""
+		frappe.clear_messages()
 		doc = self.calculated(
 			QUARTERLY_COMPANY, 2028, antrag=1, first_month=1, remarks="Vordruck 2028 in Mein ELSTER von Hand"
 		)
 		doc.mark_filed_outside(filed_via="mein_elster")
-		self.assertEqual(prepayments(QUARTERLY_COMPANY), [(2028, 1, money(0))])
+		self.assertEqual(prepayments(QUARTERLY_COMPANY), [])
+		self.assertIn(NOT_IN_REGIME, str(frappe.message_log))
+		self.assertIn("tab Legal and Tax of the company", str(frappe.message_log))
+		self.assertFalse(
+			frappe.get_attr("erp_germany.identity.tax_regime")(QUARTERLY_COMPANY, date(2028, 1, 1))[
+				"permanent_extension"
+			]
+		)
 		doc.reload()
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be corrected"):
 			doc.cancel()
@@ -623,9 +636,13 @@ class TestVATReturnExtension(IntegrationTestCase):
 		)
 
 	def test_filing_writes_the_sondervorauszahlung_into_the_row_of_its_year(self):
+		self.addCleanup(set_identity, COMPANY, tax_regimes=regime_rows(extended=[2026]))
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2026, 2027]))
+		frappe.clear_messages()
 		doc = self.calculated(remarks="Januar bis November liegen der Steuerberatung vor.")
 		doc.mark_filed_outside(filed_via="mein_elster")
-		self.assertIn((2027, 1, money(4000)), prepayments(COMPANY))
+		self.assertIn((2027, money(4000)), prepayments(COMPANY))
+		self.assertNotIn(NOT_IN_REGIME, str(frappe.message_log))
 		self.assertEqual(
 			frappe.get_doc("VAT Return Settings", COMPANY).sondervorauszahlung(2027), money(4000)
 		)
@@ -639,7 +656,7 @@ class TestVATReturnExtension(IntegrationTestCase):
 			("Bereit", None, date(2026, 2, 10), money(4000)),
 		)
 		doc.mark_filed_outside(filed_via="other_way", note="Am 10. Februar 2026 durch die Steuerberatung")
-		self.assertEqual(prepayments(FILING_COMPANY), [(2026, 1, money(4000))])
+		self.assertEqual(prepayments(FILING_COMPANY), [(2026, money(4000))])
 		december = new_vat_return(FILING_COMPANY, 12)
 		december.calculate()
 		december.reload()
@@ -677,7 +694,7 @@ class TestVATReturnExtension(IntegrationTestCase):
 		doc.mark_filed_outside(filed_via="mein_elster")
 		doc.reload()
 		doc.cancel()
-		self.assertIn((2027, 1, money(4000)), prepayments(COMPANY))
+		self.assertIn((2027, money(4000)), prepayments(COMPANY))
 		amendment = frappe.copy_doc(doc)
 		amendment.update({"amended_from": doc.name, "docstatus": 0})
 		# Amend in the form copies the calculation and the filing too, as copy_doc does.

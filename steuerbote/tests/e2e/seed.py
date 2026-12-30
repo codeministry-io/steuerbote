@@ -196,7 +196,7 @@ def make_settings_once(company: str = data.COMPANY) -> None:
 		company,
 		[(data.YEAR, "monthly", 1)],
 		[(data.YEAR, True, "1100.00")],
-		ust_idnr=data.OWN_VAT_ID,
+		vat_id=data.OWN_VAT_ID,
 		zm_rules=[{"year": data.YEAR, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 		**DATENLIEFERANT,
 	)

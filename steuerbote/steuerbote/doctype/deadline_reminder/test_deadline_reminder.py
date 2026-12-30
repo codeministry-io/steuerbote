@@ -20,6 +20,8 @@ from steuerbote.tests.helpers import (
 	make_mapping,
 	make_settings,
 	post_journal_entry,
+	regime_rows,
+	set_identity,
 )
 
 # The companies and their accounts are made by the tests themselves.
@@ -276,18 +278,20 @@ class TestDeadlineReminder(IntegrationTestCase):
 		self.assertEqual(zm_november.due, date(2026, 12, 28))
 		self.assertIn("keine Feiertagsliste", deadlines.note_text(zm_november, "de"))
 
-	def test_the_setup_checks_the_holidays_the_extension_and_the_reminder(self):
-		settings = frappe.get_doc(SETTINGS, COMPANY)
-		settings.append("prepayments", {"year": 2025, "dauerfristverlaengerung": 1})
-		settings.save()
+	def test_the_setup_checks_the_holidays_the_regime_and_the_reminder(self):
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2025], last=2025))
 		result = deadlines.check_setup(SimpleNamespace(company=COMPANY, today=date(2026, 11, 20)))
 		templates = {note.template: note for note in result.notes}
 		self.assertTrue(templates[deadlines.HOLIDAY_LIST_MISSING].open)
-		self.assertEqual(templates[deadlines.DAUERFRIST_CARRIED].values, (2025, 2026))
+		self.assertEqual(templates[deadlines.REGIME_UNKNOWN].values, (COMPANY, 2026))
+		self.assertTrue(templates[deadlines.REGIME_UNKNOWN].open)
 		self.assertIn(deadlines.RECIPIENTS_SET, templates)
 		self.assertEqual(deadlines.NO_OUTGOING_ACCOUNT in templates, not deadlines.outgoing_account())
 		self.assertEqual(result.outcome.value, "undecided")
 		self.assertEqual(result.document, (SETTINGS, COMPANY))
+		set_identity(COMPANY, tax_regimes=regime_rows())
+		result = deadlines.check_setup(SimpleNamespace(company=COMPANY, today=date(2026, 11, 20)))
+		self.assertNotIn(deadlines.REGIME_UNKNOWN, {note.template for note in result.notes})
 
 	def test_a_reminder_is_recorded_once_for_a_deadline_and_a_day(self):
 		values = {

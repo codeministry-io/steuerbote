@@ -100,7 +100,7 @@ class TestPartnerVatIds(IntegrationTestCase):
 		make_settings(
 			COMPANY,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			vat_id_check_on_change=1,
 			# These tests ask at once on a change, as the settings do with a wait of 0; the wait has its own tests in
 			# test_change_delay.py.
@@ -110,7 +110,7 @@ class TestPartnerVatIds(IntegrationTestCase):
 		)
 		make_settings(OTHER, [(2026, "monthly", 1)])
 		make_company(TWIN, "STPZ")
-		make_settings(TWIN, [(2026, "monthly", 1)], ust_idnr=OWN_VAT_ID, vat_id_check_german=0)
+		make_settings(TWIN, [(2026, "monthly", 1)], vat_id=OWN_VAT_ID, vat_id_check_german=0)
 		make_mapping(COMPANY)
 		make_customer(ALPEN, "Austria", AUSTRIAN, city="Wien")
 		make_customer(PARIS, "France", FRENCH, city="Paris")
@@ -365,7 +365,7 @@ class TestPartnerVatIds(IntegrationTestCase):
 			enqueue.assert_not_called()
 			self.assertTrue(partner_module.confirm_vat_id("Supplier", ROMA))
 			self.assertEqual(enqueue.call_args.kwargs["trigger"], "Manual")
-		frappe.db.set_value(SETTINGS, COMPANY, "ust_idnr", None)
+		frappe.db.set_value("Company", COMPANY, "tax_id", None)
 		with self.assertRaisesRegex(frappe.ValidationError, "No company confirms USt-IdNrn. yet"):
 			partner_module.confirm_vat_id("Customer", ALPEN)
 
@@ -538,7 +538,8 @@ class TestPartnerVatIds(IntegrationTestCase):
 		self.renew(service, lambda: datetime(2026, 11, 25, 23, 30, tzinfo=UTC))
 		frappe.db.set_value(SETTINGS, COMPANY, "vat_id_renewal", 0)
 		self.renew(service)
-		frappe.db.set_value(SETTINGS, COMPANY, {"vat_id_renewal": 1, "ust_idnr": None})
+		frappe.db.set_value(SETTINGS, COMPANY, "vat_id_renewal", 1)
+		frappe.db.set_value("Company", COMPANY, "tax_id", None)
 		self.renew(service)
 		self.assertEqual(service.requests, [])
 		self.assertIn(

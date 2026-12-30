@@ -37,7 +37,7 @@ class TestPartyDeletion(IntegrationTestCase):
 		super().setUpClass()
 		make_company(COMPANY, "STPL")
 		if not frappe.db.exists("VAT Return Settings", COMPANY):
-			make_settings(COMPANY, [(2026, "monthly", 1)], ust_idnr=OWN_VAT_ID, vat_id_renewal=1)
+			make_settings(COMPANY, [(2026, "monthly", 1)], vat_id=OWN_VAT_ID, vat_id_renewal=1)
 
 	def setUp(self):
 		super().setUp()

@@ -1,15 +1,11 @@
 from decimal import Decimal
-from pathlib import Path
-from unittest.mock import patch
 
 import frappe
 from frappe.model.document import Document
 from frappe.tests import IntegrationTestCase
 from frappe.translate import clear_cache as clear_translation_cache
 
-from steuerbote.eric.runtime import RuntimeInfo
-from steuerbote.steuerbote.doctype.eric_settings.eric_settings import eric_log_root
-from steuerbote.tests.helpers import insert_record, make_user
+from steuerbote.tests.helpers import insert_record, make_user, regime_rows, set_identity
 from steuerbote.ustva import Rhythm
 from steuerbote.zm.rhythm import Rhythm as ZmRhythm
 from steuerbote.zm.rhythm import Rule as ZmRule
@@ -55,6 +51,7 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 	def setUpClass(cls) -> None:
 		super().setUpClass()
 		make_company(COMPANY, ABBR)
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2026]))
 		make_company(CONTACT_COMPANY, "STBDL")
 		frappe.db.set_value("Company", CONTACT_COMPANY, CONTACT)
 		# Saving an address renders it with the default Address Template, which only the setup wizard makes, so
@@ -93,95 +90,33 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			{
 				"doctype": "VAT Return Settings",
 				"company": COMPANY,
-				"state": "Bayern",
-				"tax_number": "123/456/78901",
 				"period_rules": [{"year": 2026, "rhythm": "monthly", "valid_from_month": 1}],
 				**values,
 			}
 		)
-
-	def test_refuses_a_steuernummer_whose_check_digit_eric_refuses(self):
-		"""EricPruefeSteuernummer of the installed ERiC (steuerbote.eric.service.steuernummer_valid); without a runtime
-		it cannot say, and the settings are saved."""
-		adapter = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.steuernummer_valid"
-		with (
-			patch(adapter, return_value=False) as checked,
-			self.assertRaisesRegex(frappe.ValidationError, "ERiC refuses the Steuernummer 123/456/78901"),
-		):
-			self.make_settings().insert()
-		checked.assert_called_once_with("9123045678901")
-		with patch(adapter, return_value=None):
-			self.make_settings().insert()
-		with patch(adapter, return_value=False) as checked:
-			frappe.get_doc("VAT Return Settings", COMPANY).save()
-		checked.assert_not_called()
-
-	def test_says_at_the_save_when_eric_did_not_check_the_steuernummer_and_why(self):
-		"""A check that gives no answer does not pass silently: the save goes through and names why ERiC did not
-		check the number, which the first Prüfen of a return then does."""
-		adapter = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter"
-		frappe.clear_messages()
-		with (
-			patch(f"{adapter}.steuernummer_valid", return_value=None),
-			patch(f"{adapter}.runtime.detect", return_value=None),
-		):
-			self.make_settings().insert()
-		self.assertIn("ERiC has not checked the Steuernummer 123/456/78901", str(frappe.message_log))
-		self.assertIn("No ERiC runtime is installed", str(frappe.message_log))
-
-	def test_refuses_a_steuernummer_of_nothing_but_zeros_without_eric(self):
-		adapter = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.steuernummer_valid"
-		with (
-			patch(adapter, return_value=None) as checked,
-			self.assertRaisesRegex(frappe.ValidationError, "000/000/00000 is no Steuernummer"),
-		):
-			self.make_settings(tax_number="000/000/00000").insert()
-		checked.assert_not_called()
-
-	def test_eric_checks_the_steuernummer_with_a_directory_for_its_log_in_the_site(self):
-		"""ERiC does not start without a directory for eric.log; the check writes it beside the logs of the
-		transmissions of the site, which the worker makes."""
-		adapter = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter"
-		runtime = RuntimeInfo("44.3.6.0", Path("/lib"), Path("/lib"), Path("/nowhere/log"), "", True)
-		with (
-			patch(f"{adapter}.runtime.detect", return_value=runtime) as detect,
-			patch(f"{adapter}.service.steuernummer_valid", return_value=True) as checked,
-		):
-			self.make_settings().insert()
-		self.assertEqual(detect.call_args.kwargs["log_dir"], eric_log_root() / "steuernummer")
-		checked.assert_called_once()
 
 	def test_refuses_recipients_of_the_reminder_that_are_no_text(self):
 		"""Through the API a list instead of the lines of the field is refused with a message, not a traceback."""
 		with self.assertRaisesRegex(frappe.ValidationError, "one address per line"):
 			self.make_settings(deadline_recipients=["buchhaltung@example.org"]).insert()
 
-	def test_derives_the_elster_tax_number_and_keeps_the_defaults(self):
-		self.make_settings(elster_tax_number="0000000000000").insert()
+	def test_keeps_the_defaults_and_no_identity_of_the_company(self):
+		"""The Steuernummer, the W-IdNr., the own USt-IdNr. and the tax regime are the company's in ERP-Germany; the
+		settings hold none of them."""
+		self.make_settings().insert()
 		settings = frappe.get_doc("VAT Return Settings", COMPANY)
-		self.assertEqual(settings.name, COMPANY)
-		self.assertEqual(settings.elster_tax_number, "9123045678901")
-		self.assertEqual(settings.chart, "SKR03")
-		self.assertEqual(settings.taxation_type, "Soll")
-		self.assertEqual(settings.tolerance, 0.01)
-
-	def test_follows_a_new_tax_number(self):
-		settings = self.make_settings().insert()
-		settings.state = "Nordrhein-Westfalen"
-		settings.tax_number = "123/4567/8901"
-		settings.save()
-		self.assertEqual(
-			frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number"), "5123045678901"
-		)
-
-	def test_refuses_a_tax_number_of_another_shape(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "format FFF/BBB/UUUUP of Bayern"):
-			self.make_settings(tax_number="12/345/67890").insert()
-		self.assertFalse(frappe.db.exists("VAT Return Settings", COMPANY))
-
-	def test_a_missing_tax_number_is_left_to_the_mandatory_check(self):
-		with self.assertRaises(frappe.MandatoryError):
-			self.make_settings(tax_number=None).insert()
+		self.assertEqual((settings.name, settings.chart, settings.tolerance), (COMPANY, "SKR03", 0.01))
+		for fieldname in (
+			"state",
+			"tax_number",
+			"elster_tax_number",
+			"tax_office",
+			"wid_nr",
+			"ust_idnr",
+			"taxation_type",
+		):
+			self.assertFalse(settings.meta.has_field(fieldname))
+		self.assertFalse(frappe.get_meta("VAT Return Prepayment").has_field("dauerfristverlaengerung"))
 
 	def test_looks_up_the_rules_of_the_saved_rows(self):
 		self.make_settings(
@@ -203,9 +138,6 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 		self.assertIs(settings.rhythm_for(2027, 3), Rhythm.QUARTERLY)
 		with self.assertRaisesRegex(frappe.ValidationError, "No Voranmeldung is due for month 1 of 2028"):
 			settings.rhythm_for(2028, 1)
-		self.assertTrue(settings.has_dauerfrist(2026))
-		self.assertFalse(settings.has_dauerfrist(2027))
-		self.assertFalse(settings.has_dauerfrist(2028))
 		self.assertEqual(settings.sondervorauszahlung(2026), Decimal("1234.56"))
 		self.assertEqual(settings.sondervorauszahlung(2027), Decimal("0"))
 
@@ -239,15 +171,8 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			).insert()
 
 	def test_refuses_two_rows_for_the_same_year(self):
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "Dauerfristverlängerung of 2026 is entered twice"
-		):
-			self.make_settings(
-				prepayments=[
-					{"year": 2026, "dauerfristverlaengerung": 1},
-					{"year": 2026, "dauerfristverlaengerung": 0},
-				]
-			).insert()
+		with self.assertRaisesRegex(frappe.ValidationError, "Sondervorauszahlung of 2026 is entered twice"):
+			self.make_settings(prepayments=[{"year": 2026}, {"year": 2026}]).insert()
 
 	def test_frappe_reads_the_german_translations_of_the_app(self):
 		clear_translation_cache()
@@ -256,13 +181,29 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 		)
 		self.assertEqual(frappe._("Filing Period", lang="de"), "Voranmeldungszeitraum")
 
-	def test_refuses_a_sondervorauszahlung_without_dauerfristverlaengerung(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "requires the Dauerfristverlängerung"):
-			self.make_settings(
-				prepayments=[{"year": 2026, "dauerfristverlaengerung": 0, "sondervorauszahlung": 500}]
-			).insert()
+	def test_a_sondervorauszahlung_the_regime_does_not_back_is_saved_with_a_message(self):
+		"""§ 47 Abs. 1 UStDV: the Sondervorauszahlung comes with the Dauerfristverlängerung, which the tax regime of the
+		company states. Filing the Antrag writes the amount before the regime may show the extension, so the save
+		says so instead of refusing; the last Voranmeldung of the year holds until both agree."""
+		frappe.clear_messages()
+		self.make_settings(prepayments=[{"year": 2026, "sondervorauszahlung": 500}]).insert()
+		self.assertNotIn("Sondervorauszahlung", str(frappe.message_log))
+		frappe.delete_doc("VAT Return Settings", COMPANY)
+		for year, expected in (
+			(2027, "The Sondervorauszahlung of 2027 requires the Dauerfristverlängerung of that year"),
+			(2031, f"The tax regime of {COMPANY} on"),
+		):
+			with self.subTest(year=year):
+				frappe.clear_messages()
+				self.make_settings(prepayments=[{"year": year, "sondervorauszahlung": 500}]).insert()
+				self.assertIn(expected, str(frappe.message_log))
+				self.assertIn("orange", str(frappe.message_log))
+				self.assertEqual(
+					frappe.get_doc("VAT Return Settings", COMPANY).sondervorauszahlung(year), Decimal("500")
+				)
+				frappe.delete_doc("VAT Return Settings", COMPANY)
 
-	def test_keeps_the_datenlieferant_and_the_wid_nr_as_elster_takes_it(self):
+	def test_keeps_the_datenlieferant_as_elster_takes_it(self):
 		self.make_settings(
 			filer_name="Beispiel GmbH",
 			street="Hauptstraße 1",
@@ -270,22 +211,13 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			city="München",
 			phone="089 1234567",
 			email="erika@example.org",
-			wid_nr="de 123456788",
 		).insert()
 		settings = frappe.get_doc("VAT Return Settings", COMPANY)
 		self.assertEqual(
 			(settings.filer_name, settings.street, settings.postal_code, settings.city),
 			("Beispiel GmbH", "Hauptstraße 1", "80331", "München"),
 		)
-		self.assertEqual(
-			(settings.phone, settings.email, settings.wid_nr),
-			("089 1234567", "erika@example.org", "DE123456788"),
-		)
-
-	def test_keeps_the_wid_nr_with_its_unterscheidungsmerkmal(self):
-		"""The Voranmeldung of 2027 takes the W-IdNr. with it (UStVA-2027.xsd of ERiC 45.2.6.0)."""
-		self.make_settings(wid_nr="de 123456788 - 00001").insert()
-		self.assertEqual(frappe.db.get_value("VAT Return Settings", COMPANY, "wid_nr"), "DE123456788-00001")
+		self.assertEqual((settings.phone, settings.email), ("089 1234567", "erika@example.org"))
 
 	def contact_settings(self, **values: object) -> Document:
 		settings = self.make_settings(company=CONTACT_COMPANY, **values).insert()
@@ -331,42 +263,12 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			(COMPANY, None, None, None),
 		)
 
-	def test_refuses_a_wid_nr_of_another_shape(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "is not a Wirtschafts-Identifikationsnummer"):
-			self.make_settings(wid_nr="DE12345678").insert()
-
 	def test_refuses_a_datenlieferant_that_elster_does_not_take(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "town of the Datenlieferant contains characters"):
 			self.make_settings(city="Łódź").insert()
 		with self.assertRaisesRegex(frappe.ValidationError, "has 31 characters, ELSTER takes at most 30"):
 			self.make_settings(street="x" * 31).insert()
 		self.assertFalse(frappe.db.exists("VAT Return Settings", COMPANY))
-
-	def test_takes_the_ust_idnr_from_the_tax_id_of_the_company_when_it_is_one(self):
-		frappe.db.set_value("Company", COMPANY, "tax_id", "de 987 654 328")
-		try:
-			self.assertEqual(self.make_settings().insert().ust_idnr, "DE987654328")
-			frappe.delete_doc("VAT Return Settings", COMPANY)
-			self.assertEqual(self.make_settings(ust_idnr="DE123456788").insert().ust_idnr, "DE123456788")
-			frappe.delete_doc("VAT Return Settings", COMPANY)
-			frappe.db.set_value("Company", COMPANY, "tax_id", "DE987654321")
-			self.assertIsNone(self.make_settings().insert().ust_idnr)
-			frappe.delete_doc("VAT Return Settings", COMPANY)
-			frappe.db.set_value("Company", COMPANY, "tax_id", "123/456/78901")
-			self.assertIsNone(self.make_settings().insert().ust_idnr)
-		finally:
-			frappe.db.set_value("Company", COMPANY, "tax_id", None)
-
-	def test_refuses_an_ust_idnr_that_is_not_german(self):
-		with self.assertRaisesRegex(frappe.ValidationError, r"ATU12345678 is not a German USt-IdNr\."):
-			self.make_settings(ust_idnr="ATU12345678").insert()
-
-	def test_refuses_an_ust_idnr_or_a_w_idnr_with_a_wrong_check_digit(self):
-		"""ERiC refuses them in the ZM and the Voranmeldung (validation with ERiC 44.3.6.0)."""
-		with self.assertRaisesRegex(frappe.ValidationError, r"DE123456789 is not a valid German USt-IdNr\."):
-			self.make_settings(ust_idnr="DE123456789").insert()
-		with self.assertRaisesRegex(frappe.ValidationError, r"W-IdNr\. DE123456789 is not valid"):
-			self.make_settings(wid_nr="DE123456789").insert()
 
 	def test_the_teilnehmernummer_of_the_zm_is_optional_and_one_the_bzst_assigns(self):
 		"""Jahresdokumentation ZMDO 2, rule 170015024: seven or eight digits from 0300000 on; without one the ZM
@@ -425,8 +327,8 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 				self.make_settings(zm_rules=rules).insert()
 
 	def test_an_accounts_user_reads_the_settings_and_an_accounts_manager_changes_them(self):
-		"""Steuernummer, rhythm, Sondervorauszahlung and tolerance of the Verprobung decide what is filed and with
-		which Finanzamt, so only who may file a return may change them."""
+		"""Rhythm, Sondervorauszahlung and tolerance of the Verprobung decide what is filed and when, so only who may
+		file a return may change them."""
 		self.make_settings().insert()
 		for user, role, may_change in (
 			(ACCOUNTANT, "Accounts User", False),
