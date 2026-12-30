@@ -1,4 +1,4 @@
-"""What the patch move_the_identity_to_erp_germany writes to a company, decided on plain values without Frappe.
+"""What the move of steuerbote/identity_upgrade.py writes to a company, decided on plain values without Frappe.
 
 Steuerbote up to 0.16 held parts of a company's legal and tax identity in its VAT Return Settings and Annual Filing
 Settings; ERP-Germany holds them now on ERPNext's Company (docs/schnittstellen.md of ERP-Germany, „Woher die Felder

@@ -1,4 +1,4 @@
-"""What the patch move_the_identity_to_erp_germany writes, decided without a site. Every number is invented."""
+"""What the move of steuerbote/identity_upgrade.py writes, decided without a site. Every number is invented."""
 
 from datetime import date
 from unittest import TestCase

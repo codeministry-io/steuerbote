@@ -1,17 +1,34 @@
-"""The legal and tax identity Steuerbote held moves to the company in ERP-Germany.
+"""The legal and tax identity Steuerbote held moves to the company in ERP-Germany, once, in this app's after_migrate.
 
-Before the model sync of this release removes them, the patch reads the old fields and tables of the VAT Return
-Settings and the Annual Filing Settings of each company and writes them to ERP-Germany's fields and tables of the
-Company, as steuerbote.patches.identity_move decides: only where the company holds nothing yet, with a conflict in the
-output and the Error Log where it holds something else. It runs again without harm. ERP-Germany checks the company when
-it is saved; where it refuses what Steuerbote held, the patch stops, so that bench migrate ends before the old fields
-are gone, and names the company and the fields to enter by hand. No output names a Steuernummer or an identification
-number.
+Steuerbote up to 0.16.3 held parts of a company's identity in its VAT Return Settings and Annual Filing Settings. The
+model sync of this release takes those fields off the forms, but Frappe keeps their columns, and the tables of the
+removed child DocTypes stay when it deletes their DocType records (frappe.model.sync.remove_orphan_doctypes). So the
+move reads the old values through the database after the model sync, when ERP-Germany has created its fields and
+tables: ERP-Germany creates its Company fields in its own after_install and after_migrate and its child DocTypes in
+the model sync.
+
+Order. The patch require_erp_germany_with_the_identity stops bench migrate before anything changes where ERP-Germany
+or its identity is missing. after_migrate then requires every field and table it writes. Where they are missing it
+asks ERP-Germany to create them through its documented function ensure_identity_fields, where the installed version
+has it; where ERP-Germany runs its after_migrate after this app's (it comes later in the installed apps), the move
+waits for the next bench migrate and changes nothing; where it ran before and the fields are still missing, the
+installed ERP-Germany is too old, and bench migrate stops with what it needs. A marker in the defaults of the site
+(steuerbote_identity_moved) keeps the move to one run; a site made by this release has no old value and only sets it.
+
+What the move writes, steuerbote.patches.identity_move decides: only where the company holds nothing yet, with a
+conflict in the output and the Error Log where it holds something else; the years of the tax regime to be recorded by
+hand first. ERP-Germany checks the company when it is saved; where it refuses a value, the output names the company,
+the table and the row with what is wrong, never the value, and bench migrate stops before the marker is set, so that
+the move runs again once the company holds the value by hand. No output names a Steuernummer or an identification
+number. old_entered_vat_id keeps the own USt-IdNr. an operator entered in 0.16 readable where it differs from
+ERPNext's tax_id, until ERP-Germany has a VAT-ID registration of its own.
 """
+
+import sys
 
 import click
 import frappe
-from frappe.utils import getdate
+from frappe.utils import cstr, getdate
 
 from steuerbote.patches import identity_move
 
@@ -70,16 +87,122 @@ DATED = (
 	"Annual Accounts",
 )
 TABLES = ("tax_registrations", "tax_regimes", "officers", "shareholders", "establishments")
+CHILD_DOCTYPES = (
+	"Company Tax Registration",
+	"Company Tax Regime",
+	"Company Officer",
+	"Company Shareholder",
+	"Company Establishment",
+)
+# The documents whose years are years of filings, whose tax regime the filings need.
+FILING_DOCUMENTS = ("VAT Return", "Recapitulative Statement", "VAT Return Extension")
+MARKER = "steuerbote_identity_moved"
+ENSURE_IDENTITY_FIELDS = "erp_germany.identity.ensure_identity_fields"
+TAX_IDS = "erp_germany.tax_ids"
+MINIMUM = (
+	"ERP-Germany with the legal and tax identity of a company (main at 0a7237057d519a80a8a95cf2ccaf32653eb5b1b4 or a "
+	"release that contains it)"
+)
+TOO_OLD = (
+	"Steuerbote cannot move the legal and tax identity of the companies: the installed ERP-Germany has not created the "
+	"fields and tables of the identity on the Company. Update it to {minimum}, then run bench migrate again; nothing of "
+	"the old values is lost meanwhile."
+)
+NEXT_MIGRATE = (
+	"Steuerbote moves the legal and tax identity of the companies to ERP-Germany in the next bench migrate, once "
+	"ERP-Germany has created its fields in this one. Run bench migrate once more; the old values stay until then."
+)
+REFUSED = "Steuerbote stopped the move of the identity, so that it runs again with the next bench migrate."
+TO_RECORD_HEAD = (
+	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
+)
 
 
-def execute():
-	if ERP_GERMANY not in frappe.get_installed_apps():
-		raise frappe.ValidationError(
-			"Steuerbote reads the legal and tax identity of a company from ERP-Germany now. Install it first: "
-			"bench --site <site> install-app erp_germany, then run bench migrate again."
-		)
-	for company in companies():
-		move(company)
+def after_migrate() -> None:
+	"""hooks.after_migrate: the move, once, when ERP-Germany holds the fields and tables it writes."""
+	if frappe.db.get_default(MARKER):
+		return
+	if not has_old_values():
+		frappe.db.set_default(MARKER, "1")
+		return
+	if not identity_ready():
+		_ensure_identity_fields()
+	if not identity_ready():
+		if _owner_runs_later():
+			click.echo(NEXT_MIGRATE)
+			return
+		_stop(TOO_OLD.format(minimum=MINIMUM))
+	plans = {company: move(company) for company in companies()}
+	_report(plans)
+	frappe.db.set_default(MARKER, "1")
+
+
+def has_old_values() -> bool:
+	"""Whether the database still holds what Steuerbote up to 0.16.3 held of the identity."""
+	return (frappe.db.table_exists(VAT_SETTINGS) and frappe.db.has_column(VAT_SETTINGS, "tax_number")) or (
+		frappe.db.table_exists(ANNUAL_SETTINGS) and frappe.db.has_column(ANNUAL_SETTINGS, "legal_form")
+	)
+
+
+def identity_ready() -> bool:
+	"""Whether the Company has every field and table the move writes, and each child DocType exists."""
+	meta = frappe.get_meta("Company", cached=False)
+	fields = ["legal_form", *identity_move.ANNUAL_FIELDS.values(), *TABLES]
+	return all(meta.has_field(fieldname) for fieldname in fields) and all(
+		frappe.db.exists("DocType", doctype) for doctype in CHILD_DOCTYPES
+	)
+
+
+def _ensure_identity_fields() -> None:
+	"""ERP-Germany's documented function that creates its fields now, where the installed version has it."""
+	try:
+		ensure = frappe.get_attr(ENSURE_IDENTITY_FIELDS)
+	except AttributeError, ImportError:
+		return
+	ensure()
+	frappe.clear_cache(doctype="Company")
+
+
+def _owner_runs_later() -> bool:
+	"""Whether ERP-Germany runs its after_migrate after this app's in this bench migrate."""
+	apps = frappe.get_installed_apps()
+	return ERP_GERMANY in apps and "steuerbote" in apps and apps.index(ERP_GERMANY) > apps.index("steuerbote")
+
+
+def _stop(sentence: str) -> None:
+	"""End bench migrate with a sentence for the operator instead of a traceback; nothing uncommitted stays."""
+	frappe.db.rollback()
+	click.echo(sentence, err=True)
+	sys.exit(1)
+
+
+def _report(plans: dict[str, identity_move.Plan]) -> None:
+	"""The notes of the move, the years to be recorded first and as one block."""
+	notes = [(company, note) for company, plan in plans.items() for note in plan.notes]
+	to_record = [(company, note) for company, note in notes if note.kind == identity_move.TO_RECORD]
+	if to_record:
+		click.echo(TO_RECORD_HEAD)
+		for company, note in to_record:
+			click.echo("  " + note.text(company))
+	for company, note in notes:
+		if note.kind == identity_move.TO_RECORD:
+			continue
+		text = note.text(company)
+		click.echo(text)
+		if note.kind in (identity_move.CONFLICT, identity_move.NOT_AN_OPTION, identity_move.VAT_ID_KEPT):
+			frappe.log_error("Steuerbote: identity moved to ERP-Germany", text)
+
+
+def old_entered_vat_id(company: str) -> str | None:
+	"""The own USt-IdNr. an operator entered in the VAT Return Settings of 0.16, read from the column the model sync
+	left; None where the column or the value is not there. A seam for own_vat_id until ERP-Germany has a VAT-ID
+	registration of its own."""
+	if not (frappe.db.table_exists(VAT_SETTINGS) and frappe.db.has_column(VAT_SETTINGS, "ust_idnr")):
+		return None
+	table = frappe.qb.DocType(VAT_SETTINGS)
+	found = frappe.qb.from_(table).select(table.ust_idnr).where(table.name == company).run(pluck=True)
+	value = "".join(cstr(found[0] if found else "").split()).upper()
+	return value or None
 
 
 def companies() -> list[str]:
@@ -102,13 +225,9 @@ def move(company: str) -> identity_move.Plan:
 		fields={fieldname: doc.get(fieldname) for fieldname in _fieldnames(meta)},
 		tables={table: [row.as_dict() for row in doc.get(table) or []] for table in TABLES},
 		register_courts=courts,
+		vat_id_registration=identity_move.VAT_ID in _kinds(),
 	)
 	found = identity_move.plan(old, target)
-	for note in found.notes:
-		text = note.text(company)
-		click.echo(text)
-		if note.kind in (identity_move.CONFLICT, identity_move.NOT_AN_OPTION):
-			frappe.log_error("Steuerbote: identity moved to ERP-Germany", text)
 	if found.empty:
 		return found
 	doc.update(found.fields)
@@ -116,22 +235,57 @@ def move(company: str) -> identity_move.Plan:
 		for row in rows:
 			doc.append(table, row)
 	# The save writes only the identity: ERPNext makes a chart of accounts and warehouses on saving a company that has
-	# no accounts, which is not the patch's to do.
+	# no accounts, which is not the move's to do.
 	ignore_chart_of_accounts = frappe.local.flags.ignore_chart_of_accounts
 	frappe.local.flags.ignore_chart_of_accounts = True
 	try:
 		doc.save(ignore_permissions=True)
 	except frappe.ValidationError as error:
 		frappe.local.message_log = []
-		written = ", ".join([*found.fields, *found.rows])
-		raise frappe.ValidationError(
-			f"ERP-Germany or ERPNext refuses the legal and tax identity Steuerbote held for {company} ({written}; "
-			f"{type(error).__name__}). Enter it on the tab Legal and Tax of the company by hand, then run bench migrate "
-			"again."
-		) from None
+		sentences = refusals(company, found) or [
+			f"{company}: ERP-Germany or ERPNext refuses the identity Steuerbote held ({type(error).__name__}); enter it "
+			"on the tab Legal and Tax of the company by hand."
+		]
+		_stop("\n".join([*sentences, REFUSED]))
 	finally:
 		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
 	return found
+
+
+def refusals(company: str, found: identity_move.Plan) -> list[str]:
+	"""What ERP-Germany refuses of the values the move writes, by the checks of its documented module
+	erp_germany.tax_ids, as sentences without the values."""
+	validate = frappe.get_attr(f"{TAX_IDS}.validate")
+	checks = []
+	for number, row in enumerate(found.rows.get("tax_registrations", []), 1):
+		if row.get("kind") == identity_move.TAX_NUMBER:
+			checks.append(("Tax Registrations", number, "tax_number", row.get("number"), row.get("state")))
+		elif row.get("kind") == identity_move.ECONOMIC_ID:
+			checks.append(("Tax Registrations", number, "economic_id", row.get("number"), None))
+	for number, row in enumerate(found.rows.get("shareholders", []), 1):
+		for kind, fieldname in (
+			("tax_number", "tax_number"),
+			("tax_id_number", "tax_id_number"),
+			("economic_id", "economic_id"),
+		):
+			if row.get(fieldname):
+				checks.append(("Shareholders", number, kind, row.get(fieldname), row.get("tax_number_state")))
+	for number, row in enumerate(found.rows.get("establishments", []), 1):
+		checks.append(("Establishments", number, "municipality_key", row.get("municipality_key"), None))
+	if found.fields.get("tax_id", "").startswith("DE"):
+		checks.append(("the field tax_id", None, "vat_id", found.fields["tax_id"], None))
+	sentences = []
+	for table, number, kind, value, state in checks:
+		for finding in validate(kind, cstr(value), state=state or None):
+			if finding.severity == "blocking":
+				sentences.append(identity_move.refusal(company, table, number, finding.code))
+	return sentences
+
+
+def _kinds() -> list[str]:
+	"""The kinds of ERP-Germany's tax registrations."""
+	field = frappe.get_meta("Company Tax Registration").get_field("kind")
+	return [option for option in cstr(field.options if field else "").split("\n") if option]
 
 
 def _fieldnames(meta) -> list[str]:
@@ -146,8 +300,11 @@ def old_identity(company: str) -> identity_move.Old:
 		key: _children(doctype, parenttype, company, fields)
 		for key, (doctype, parenttype, fields) in CHILDREN.items()
 	}
-	years = [row.get("year") for key in ("years", "prepayments") for row in children[key]]
-	years += _period_rule_years(company)
+	filing_years = [row.get("year") for row in children["prepayments"]] + _period_rule_years(company)
+	for doctype in FILING_DOCUMENTS:
+		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
+			filing_years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
+	years = [row.get("year") for row in children["years"]] + filing_years
 	for doctype in DATED:
 		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
 			years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
@@ -156,8 +313,16 @@ def old_identity(company: str) -> identity_move.Old:
 		vat=vat,
 		annual=annual,
 		first_day=identity_move.first_day((int(year) for year in years if year), getdate(creation).year),
+		filing_years=sorted({int(year) for year in filing_years if year}),
+		income_state=_state_of(annual),
 		**children,
 	)
+
+
+def _state_of(annual: dict | None) -> str | None:
+	"""The Bundesland of the 13-digit Steuernummer for KSt and GewSt (erp_germany.tax_ids.state_of)."""
+	elster = cstr((annual or {}).get("elster_income_tax_number")).strip()
+	return frappe.get_attr(f"{TAX_IDS}.state_of")(elster) if elster else None
 
 
 def _record(doctype: str, company: str, fields: tuple[str, ...]) -> dict | None:
