@@ -323,8 +323,9 @@ def move_again(company: str | None = None) -> None:
 	if outcome.refused:
 		found[company] = outcome.refused
 		_store_not_moved(found)
-		frappe.db.commit()
-		frappe.throw("<br>".join(outcome.refused))
+		# A message, not an error: an error would roll back the stored refusal with the request.
+		frappe.msgprint("<br>".join(outcome.refused), title=_("Not Moved"), indicator="red")
+		return
 	found.pop(company, None)
 	_store_not_moved(found)
 	frappe.msgprint(_(MOVED_AGAIN).format(company))

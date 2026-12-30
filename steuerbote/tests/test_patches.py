@@ -526,6 +526,19 @@ class TestIdentityUpgrade(IntegrationTestCase):
 			identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY)).outcome.value, "skipped"
 		)
 
+	def test_moving_again_keeps_a_new_refusal_listed_and_says_so(self):
+		refused = frappe._dict(
+			refused=["ERP-Germany refuses the row of the tax registrations Tax Number, All Taxes."]
+		)
+		self.addCleanup(identity_upgrade._store_not_moved, {})
+		with (
+			patch.object(identity_upgrade, "move", return_value=refused),
+			patch("frappe.msgprint") as message,
+		):
+			identity_upgrade.move_again(MOVE_COMPANY)
+		self.assertEqual(identity_upgrade.not_moved(), {MOVE_COMPANY: refused.refused})
+		self.assertIn("Tax Number, All Taxes", message.call_args.args[0])
+
 	def test_moving_again_is_for_a_system_manager(self):
 		with (
 			patch("frappe.only_for", side_effect=frappe.PermissionError),
