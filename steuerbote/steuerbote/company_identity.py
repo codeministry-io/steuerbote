@@ -57,9 +57,10 @@ LEGAL_FORMS = {"GmbH": rules.LegalForm.GMBH, "UG (haftungsbeschränkt)": rules.L
 DIRECTOR_FUNCTION = "Geschäftsführer"
 # Seam: the optional title of an officer row ("Geschäftsführerin"), which ERP-Germany adds; until the pinned ERP-Germany
 # has the field, a row holds no value under it and DIRECTOR_FUNCTION applies.
-OFFICER_TITLE = "title"
+OFFICER_TITLE = "officer_title"
 # Seam: ERP-Germany's write function for sister apps, with which filing the Antrag on form USt 1 H records the
 # Dauerfristverlängerung in the tax regime; until the pinned ERP-Germany has it, the Antrag shows a message instead.
+# Its refusals carry a code that starts with "tax_regime." (TaxRegimeRefused).
 RECORD_TAX_REGIME = "record_tax_regime"
 
 MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
@@ -282,16 +283,42 @@ def regimes(company: str, first: date, last: date) -> tuple[RegimePeriod, ...]:
 	)
 
 
-def record_extension(company: str, year: int) -> bool:
-	"""Record the Dauerfristverlängerung of the year in the tax regime of the company through ERP-Germany's write
-	function for sister apps (seam RECORD_TAX_REGIME); False, and nothing written, while the pinned ERP-Germany lacks
-	it."""
+# What record_extension did: written through ERP-Germany, nothing to write since the pinned ERP-Germany lacks the
+# function, or refused by it with one of the codes of TaxRegimeRefused.
+RECORDED = "recorded"
+UNAVAILABLE = "unavailable"
+UNKNOWN_DAYS = "tax_regime.unknown_days"
+COMPANY_NOT_SAVED = "tax_regime.company_not_saved"
+REFUSAL_PREFIX = "tax_regime."
+
+
+def record_extension(company: str, year: int, reason: str) -> str:
+	"""Record the Dauerfristverlängerung from 1 January of the year on, until it is given up or revoked (§ 46 UStDV), in
+	the tax regime of the company through ERP-Germany's write function for sister apps (seam RECORD_TAX_REGIME):
+	record_tax_regime(company, from_date, to_date=None, *, permanent_extension=True, reason, ignore_permissions=True).
+	The filed Antrag is the fact, so the function writes past the user's permission on Company; ``reason`` names the
+	filing and its day for the comment ERP-Germany leaves on the company. Returns RECORDED, UNAVAILABLE while the
+	pinned ERP-Germany lacks the function, or the code of a refusal (TaxRegimeRefused), which never reaches the
+	caller as an error: the Antrag is filed either way."""
 	try:
 		record = _function(IDENTITY, RECORD_TAX_REGIME)
 	except AttributeError, ImportError:
-		return False
-	record(company, from_date=date(year, 1, 1), to_date=date(year, 12, 31), permanent_extension=True)
-	return True
+		return UNAVAILABLE
+	try:
+		record(
+			company,
+			date(year, 1, 1),
+			None,
+			permanent_extension=True,
+			reason=reason,
+			ignore_permissions=True,
+		)
+	except Exception as error:
+		code = cstr(getattr(error, "code", ""))
+		if not code.startswith(REFUSAL_PREFIX):
+			raise
+		return code
+	return RECORDED
 
 
 def regime_on(periods: tuple[RegimePeriod, ...], day: date) -> Regime | None:

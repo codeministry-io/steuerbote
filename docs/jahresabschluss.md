@@ -90,7 +90,7 @@ Ein Speichern nimmt aus der Tabelle nur die Antworten, Texte und Beträge; „Be
 
 | Feld | Bezeichnung | Inhalt |
 |---|---|---|
-| `signatory_name`, `function` | Name, Funktion | wer unterzeichnet; „Berechnen“ schlägt jeden Geschäftsführer, der unterzeichnet und am Tag der Feststellung im Amt ist, mit dem Titel seiner Zeile bei ERP-Germany als Funktion vor, etwa „Geschäftsführerin“, ohne Titel mit „Geschäftsführer“; die Funktion lässt sich am Beleg ändern |
+| `signatory_name`, `function` | Name, Funktion | wer unterzeichnet; „Berechnen“ schlägt jeden Geschäftsführer, der unterzeichnet und am Tag der Feststellung im Amt ist, mit dem Titel seiner Zeile bei ERP-Germany (`officer_title`) als Funktion vor, etwa „Geschäftsführerin“, ohne Titel mit „Geschäftsführer“; die Funktion lässt sich am Beleg ändern |
 | `place`, `signed_on` | Ort, Datum der Unterschrift | wo und wann; das Druckformat schreibt jede Unterschrift als „Musterstadt, 12. Mai 2027: gez. Erika Beispiel, Geschäftsführerin“ |
 
 ### Vorjahr

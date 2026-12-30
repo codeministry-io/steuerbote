@@ -87,6 +87,29 @@ EXTENSION_NOT_IN_REGIME = (
 	"The Antrag auf Dauerfristverlängerung for {0} is filed, but the tax regime of {1} does not show the extension for "
 	"that year yet; the deadlines of its Voranmeldungen follow the regime."
 )
+EXTENSION_RECORDED = "The Dauerfristverlängerung from {0} on is recorded in the tax regime of {1}."
+REGIME_FIRST = (
+	"ERP-Germany did not record the extension, because the tax regime of {0} has no row for these days. Record the "
+	"regime of the company from {1} on, with the Dauerfristverlängerung, in the table Tax Regime on the tab Legal and "
+	"Tax of the company."
+)
+COMPANY_TO_CORRECT = (
+	"ERP-Germany did not record the extension, because the company {0} cannot be saved as it is. Correct the company, "
+	"then record the Dauerfristverlängerung from {1} on in the table Tax Regime on the tab Legal and Tax."
+)
+EXTENSION_REFUSED = (
+	"ERP-Germany did not record the extension ({0}). Record the Dauerfristverlängerung from {1} on in the table Tax "
+	"Regime on the tab Legal and Tax of the company {2}."
+)
+EXTENSION_REASON = "Antrag auf Dauerfristverlängerung {0} for {1}, filed on {2}"
+MESSAGES = (
+	EXTENSION_NOT_IN_REGIME,
+	EXTENSION_RECORDED,
+	REGIME_FIRST,
+	COMPANY_TO_CORRECT,
+	EXTENSION_REFUSED,
+	EXTENSION_REASON,
+)
 
 
 class VATReturnExtension(Filing, Transmittable, Document):
@@ -587,18 +610,32 @@ class VATReturnExtension(Filing, Transmittable, Document):
 			settings.save()
 
 	def _record_extension(self, year: int) -> None:
+		"""The filed Antrag records the Dauerfristverlängerung from 1 January of its year on, unless the regime shows it
+		already. A refusal of ERP-Germany never stops or undoes the filing: the person learns what to do, and the step
+		„Fristen und Erinnerung“ of Steuerbote einrichten lists the year until the regime shows the extension."""
 		regime = company_identity.regime(self.company, self._day())
 		if regime is not None and regime.permanent_extension:
 			return
-		if company_identity.record_extension(self.company, year):
+		company = escape_html(self.company)
+		day = formatdate(self._day())
+		reason = _(EXTENSION_REASON).format(self.name, year, formatdate(self.filed_on or getdate()))
+		outcome = company_identity.record_extension(self.company, year, reason)
+		if outcome == company_identity.RECORDED:
+			frappe.msgprint(_(EXTENSION_RECORDED).format(day, company), title=_("Dauerfristverlängerung"))
 			return
-		frappe.msgprint(
-			_(EXTENSION_NOT_IN_REGIME).format(year, escape_html(self.company))
-			+ " "
-			+ _(company_identity.MAINTAIN).format(escape_html(self.company)),
-			title=_("Dauerfristverlängerung"),
-			indicator="orange",
-		)
+		if outcome == company_identity.UNAVAILABLE:
+			message = (
+				_(EXTENSION_NOT_IN_REGIME).format(year, company)
+				+ " "
+				+ _(company_identity.MAINTAIN).format(company)
+			)
+		elif outcome == company_identity.UNKNOWN_DAYS:
+			message = _(REGIME_FIRST).format(company, day)
+		elif outcome == company_identity.COMPANY_NOT_SAVED:
+			message = _(COMPANY_TO_CORRECT).format(company, day)
+		else:
+			message = _(EXTENSION_REFUSED).format(escape_html(outcome), day, company)
+		frappe.msgprint(message, title=_("Dauerfristverlängerung"), indicator="orange")
 
 	def _day(self) -> date:
 		"""The day the form asks the company's registrations and regime about: the first day of its year, at whose

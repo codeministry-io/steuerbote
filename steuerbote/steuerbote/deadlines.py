@@ -129,6 +129,23 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	)
 
 
+def extensions_not_recorded(company: str, year: int) -> list[tuple[str, int]]:
+	"""The filed Anträge auf Dauerfristverlängerung of the year and the years before whose extension the tax regime of
+	the company does not show on 1 January of their year, as ERP-Germany refused to record it or could not yet."""
+	filed = frappe.get_all(
+		VAT_RETURN_EXTENSION,
+		filters={"company": company, "docstatus": 1, "year": ["<=", year]},
+		fields=["name", "year"],
+		order_by="year asc",
+	)
+	found = []
+	for row in filed:
+		regime = company_identity.regime(company, company_identity.year_day(cint(row.year)))
+		if regime is None or not regime.permanent_extension:
+			found.append((row.name, cint(row.year)))
+	return found
+
+
 def extensions(company: str, period_rules, until: date) -> tuple[deadlines.Extension, ...]:
 	"""The rows of the tax regime of the company from the year of its first rule through ``until``, with whether each
 	has the Dauerfristverlängerung."""
@@ -443,6 +460,7 @@ RECIPIENTS_SET = (
 )
 NO_VAT_RETURN_STATED = "The Annual Filing Settings state that {0} owes no Umsatzsteuererklärung for {1}: {2}. This is the statement of the company, made with its Steuerberatung; Steuerbote does not judge the status for VAT."
 REGIME_UNKNOWN = "The tax regime of {0} has no row for {1}, so its deadlines are those without the Dauerfristverlängerung and Steuerbote assumes neither the small-business status nor the extension. Enter the year in the table Tax Regime on the tab Legal and Tax of the company."
+EXTENSION_NOT_RECORDED = "{1} is filed for {0} with the Antrag auf Dauerfristverlängerung for {2}, but the tax regime of the company does not show the extension from 1 January {2} on. Record it in the table Tax Regime on the tab Legal and Tax of the company; until then the deadlines are those the regime gives."
 SETUP_MESSAGES = (
 	HOLIDAY_LIST_SET,
 	HOLIDAY_LIST_MISSING,
@@ -451,6 +469,7 @@ SETUP_MESSAGES = (
 	NO_OUTGOING_ACCOUNT,
 	RECIPIENTS_SET,
 	REGIME_UNKNOWN,
+	EXTENSION_NOT_RECORDED,
 	NO_VAT_RETURN_STATED,
 )
 
@@ -470,6 +489,8 @@ def check_setup(context: Any) -> StepResult:
 	regime = company_identity.regime(company, company_identity.year_day(year))
 	if regime is None:
 		notes.append(StepNote(REGIME_UNKNOWN, (company, year), open=True))
+	for name, filed_year in extensions_not_recorded(company, year):
+		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
 	if invalid:
 		notes.append(StepNote(INVALID_RECIPIENTS, (", ".join(invalid),), open=True))
