@@ -269,20 +269,23 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 		self.assertTrue(company_identity.regime_on(periods, date(2027, 6, 30)).small_business)
 
 	def test_the_umsatzsteuererklaerung_reports_an_unknown_regime_and_one_it_does_not_compute(self):
-		"""An unknown regime of 1 January is an error naming the day and where to maintain it, as is taxation by
-		received consideration, which Kz 133 of the return does not state."""
+		"""A year with an unknown day is an error naming the day and where to maintain it, as is taxation by received
+		consideration, which Kz 133 of the return does not state."""
 		for year, code in (
 			(2026, None),
 			(2027, None),
 			(2028, "SB-IST-VERSTEUERUNG"),
 			(2029, "SB-BESTEUERUNG-UNBEKANNT"),
 		):
-			day = company_identity.year_day(year)
-			found = regime_findings(COMPANY, day, company_identity.regime(COMPANY, day))
+			found = regime_findings(COMPANY, year, company_identity.year_regime(COMPANY, year))
 			with self.subTest(year=year):
 				self.assertEqual([finding.code for finding in found], [code] if code else [])
 				for finding in found:
 					self.assertEqual(finding.values, (COMPANY, f"01.01.{year}"))
-		(unknown,) = regime_findings(COMPANY, date(2029, 1, 1), None)
+		(unknown,) = regime_findings(
+			COMPANY,
+			2029,
+			company_identity.YearRegime(company_identity.YearStatus.UNKNOWN, unknown_day=date(2029, 1, 1)),
+		)
 		self.assertEqual(unknown.template, company_identity.REGIME_UNKNOWN)
 		self.assertIn("Legal and Tax of the company {0}", unknown.template)

@@ -294,8 +294,8 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		)
 
 	def test_a_refusal_of_erp_germany_never_stops_the_antrag(self):
-		"""A refusal (TaxRegimeRefused) comes back as its code, never as an error, so the Antrag is filed either way;
-		another error still raises."""
+		"""A refusal (TaxRegimeRefused) comes back as its code and any other failure as NOT_RECORDED, never as an error
+		and rolled back to a savepoint, so the Antrag is filed either way."""
 		import erp_germany.identity
 
 		class Refused(Exception):
@@ -315,8 +315,11 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		broken = patch.object(
 			erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True, side_effect=KeyError("x")
 		)
-		with broken, self.assertRaises(KeyError):
-			company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001")
+		with broken:
+			self.assertEqual(
+				company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"),
+				company_identity.NOT_RECORDED,
+			)
 
 	def test_the_setup_step_lists_a_filed_antrag_whose_extension_the_regime_lacks(self):
 		from steuerbote.steuerbote.deadlines import extensions_not_recorded
@@ -356,3 +359,107 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				[director.role for director in company_identity.directors(COMPANY)],
 				["Geschäftsführerin", "Geschäftsführer"],
 			)
+
+	def test_a_year_is_small_business_only_where_every_day_of_it_is(self):
+		"""Since 2025 the status ends with the turnover that exceeds 100,000 euros (§ 19 Abs. 1 Satz 1 UStG): a regime
+		small business until July and regular from 5 August makes the year partly of a Kleinunternehmer, with the day of
+		the switch; a founding year counts from the first row of the company, and a gap is unknown."""
+		self.restore_identity()
+		small = {"vat_taxation": "Agreed Consideration", "permanent_extension": 0}
+		set_identity(
+			COMPANY,
+			tax_regimes=[
+				{**small, "from_date": "2025-05-01", "to_date": "2026-08-04", "small_business": 1},
+				{**small, "from_date": "2026-08-05", "to_date": "2027-06-30", "small_business": 0},
+				{**small, "from_date": "2027-08-01", "small_business": 0},
+			],
+		)
+		self.assertEqual(
+			company_identity.year_regime(COMPANY, 2025).status, company_identity.YearStatus.SMALL
+		)
+		partly = company_identity.year_regime(COMPANY, 2026)
+		self.assertEqual(
+			(partly.status, partly.switch_day), (company_identity.YearStatus.PARTLY, date(2026, 8, 5))
+		)
+		gap = company_identity.year_regime(COMPANY, 2027)
+		self.assertEqual(
+			(gap.status, gap.unknown_day), (company_identity.YearStatus.UNKNOWN, date(2027, 7, 1))
+		)
+		self.assertEqual(
+			company_identity.year_regime(COMPANY, 2028).status, company_identity.YearStatus.REGULAR
+		)
+		self.assertEqual(
+			company_identity.year_regime(COMPANY, 2024).status, company_identity.YearStatus.UNKNOWN
+		)
+
+	def test_the_dauerfristverlaengerung_of_a_founding_year_asks_its_first_voranmeldungszeitraum(self):
+		"""A company founded on 1 May with its Steuernummer and regime from then on: the form of the year asks about 1 May,
+		not 1 January, as 0.16.3 filed it."""
+		self.restore_identity()
+		founded = make_company("Steuerbote Test Gründung GmbH", "STGR")
+		self.addCleanup(frappe.delete_doc_if_exists, "VAT Return Settings", founded)
+		make_settings(founded, [(2026, "monthly", 5)])
+		set_identity(
+			founded,
+			tax_registrations=[tax_number_row(valid_from="2026-05-01")],
+			tax_regimes=[
+				{
+					"from_date": "2026-05-01",
+					"small_business": 0,
+					"vat_taxation": "Agreed Consideration",
+					"permanent_extension": 0,
+				}
+			],
+		)
+		self.assertEqual(company_identity.extension_day(founded, 2026), date(2026, 5, 1))
+		self.assertEqual(company_identity.extension_day(founded, 2027), date(2027, 1, 1))
+		extension = frappe._dict(company=founded, year=2026, identity_day=lambda: date(2026, 5, 1))
+		self.assertEqual(vat_return_tax_number(founded, filing_day(extension)), "9123045678901")
+
+	def test_a_filing_sent_after_a_change_of_office_goes_to_the_new_office(self):
+		"""§ 26 Satz 1 AO: the new Finanzamt is competent from the change on, for earlier periods as well. A return for
+		June sent after the move on 1 July goes under the new Steuernummer, in either scope; the company must have had a
+		Steuernummer for the period."""
+		self.restore_identity()
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-06-30"),
+				tax_number_row("181/815/08155", valid_from="2026-07-01"),
+			],
+		)
+		june = date(2026, 6, 30)
+		with self.freeze_time("2026-07-15 09:00:00"):
+			for scope in (Scope.VAT, Scope.INCOME):
+				with self.subTest(scope=scope):
+					self.assertEqual(
+						company_identity.sending_tax_number(COMPANY, june, scope).elster, "9181081508155"
+					)
+			self.assertEqual(vat_return_tax_number(COMPANY, june), "9181081508155")
+			with self.assertRaisesRegex(frappe.ValidationError, "has no Steuernummer for VAT"):
+				company_identity.sending_tax_number(COMPANY, date(1999, 12, 31), Scope.VAT)
+		with self.freeze_time("2026-06-20 09:00:00"):
+			self.assertEqual(
+				company_identity.sending_tax_number(COMPANY, june, Scope.VAT).elster, "9123045678901"
+			)
+
+	def test_the_print_of_a_sent_filing_shows_the_steuernummer_it_carried(self):
+		self.restore_identity()
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-06-30", tax_office="Finanzamt Musterstadt"),
+				tax_number_row(
+					"181/815/08155", valid_from="2026-07-01", tax_office="Finanzamt Beispielstadt"
+				),
+			],
+		)
+		doc = frappe._dict(doctype="VAT Return", company=COMPANY, to_date="2026-06-30", year=2026)
+		doc.sent_tax_number = lambda: "9123045678901"
+		with self.freeze_time("2026-07-15 09:00:00"):
+			self.assertEqual(
+				company_identity.steuerbote_tax_number(doc, "VAT"),
+				{"number": "123/456/78901", "elster": "9123045678901", "tax_office": "Finanzamt Musterstadt"},
+			)
+			doc.sent_tax_number = lambda: None
+			self.assertEqual(company_identity.steuerbote_tax_number(doc, "VAT")["elster"], "9181081508155")
