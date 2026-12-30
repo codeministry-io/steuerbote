@@ -65,7 +65,7 @@ from steuerbote.ledger import (
 )
 from steuerbote.registers import register_lines
 from steuerbote.setup.start import before_start
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	EXTERN,
 	FILED_VIA,
@@ -366,6 +366,11 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			hints,
 			release_hints,
 			return_hints(self.company, period, mapping, lines, settings, result),
+			obligations.regime_hints(
+				period,
+				period_regime(self.company, period),
+				bridge.to_amount(settings.sondervorauszahlung(year)),
+			),
 			self._correction_hints(),
 		)
 		self.set("hints", bridge.hint_rows(hints))
@@ -513,7 +518,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		with xml_errors(_("XML for Mein ELSTER")):
 			period = saved._chosen_period(cint(saved.year))
 			voranmeldung = bridge.voranmeldung(saved, period, saved._reported_before())
-			filer = bridge.filer(settings_for(saved.company))
+			filer = filer_of(saved.company, period.end, settings_for(saved.company))
 			content = ustva_xml.to_import_file(filer, voranmeldung, getdate())
 		return saved._attach(ustva_xml.import_file_name(voranmeldung), content)
 
@@ -636,7 +641,10 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self._require_amounts_as_stored(self)
 		self._require_explained_differences()
 		with xml_errors(_("ELSTER Transmission")):
-			bridge.check_wid_nr(settings_for(self.company), cint(self.year))
+			bridge.check_wid_nr(
+				company_identity.economic_id(self.company, self._chosen_period(cint(self.year)).end),
+				cint(self.year),
+			)
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the return, once: it needs the return fit for filing and no earlier filing."""
@@ -694,7 +702,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		with xml_errors(_("ELSTER Transmission")):
 			period = self._chosen_period(cint(self.year))
 			voranmeldung = bridge.voranmeldung(self, period, self._reported_before())
-			filer = bridge.filer(settings_for(self.company))
+			filer = filer_of(self.company, period.end, settings_for(self.company))
 			return ustva_xml.to_nutzdaten(filer, voranmeldung, getdate(), hersteller_id)
 
 	def _lacks_mandatory_values(self) -> bool:
@@ -741,7 +749,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 				"from_date": period.start,
 				"to_date": period.end,
 				"deadline": period.deadline(
-					dauerfristverlaengerung=settings.has_dauerfrist(year), holidays=()
+					dauerfristverlaengerung=has_dauerfrist(self.company, period), holidays=()
 				),
 			}
 		)
@@ -957,6 +965,29 @@ def _read_rows(read, rows, *args):
 		frappe.throw(messages[error.problem].format(error.kennzahl))
 
 
+def period_regime(company: str, period: ustva.Period) -> obligations.PeriodRegime | None:
+	"""The tax regime of the company on the first day of the period; None where it is unknown."""
+	regime = company_identity.regime(company, period.start)
+	if regime is None:
+		return None
+	return obligations.PeriodRegime(regime.received_consideration, regime.permanent_extension)
+
+
+def has_dauerfrist(company: str, period: ustva.Period) -> bool:
+	"""Whether the Dauerfristverlängerung holds for the period, by the tax regime of its first day; an unknown regime
+	counts as without it, the earlier deadline, and holds the return (obligations.regime_hints)."""
+	regime = company_identity.regime(company, period.start)
+	return bool(regime and regime.permanent_extension)
+
+
+def filer_of(company: str, day: date, settings: Document) -> ustva_xml.Filer:
+	"""The company as a file names it: the Steuernummer for VAT and the W-IdNr. on the day the filing asks about, the
+	last day of the period of a Voranmeldung, and the Datenlieferant of the settings. It builds the filing, so it reads
+	past permission level 1."""
+	number = company_identity.required_tax_number(company, day, company_identity.Scope.VAT)
+	return bridge.filer(settings, number.elster, company_identity.economic_id(company, day))
+
+
 def settings_for(company: str) -> Document:
 	"""The company's VAT Return Settings: rhythm, Dauerfristverlängerung, Sondervorauszahlung, tolerance, the tax of the
 	bases at a statutory rate."""
@@ -998,7 +1029,7 @@ def _calculated(
 			mapping,
 			extra_values=bridge.sondervorauszahlung_values(
 				period,
-				settings.has_dauerfrist(period.year),
+				has_dauerfrist(settings.company, period),
 				bridge.to_amount(settings.sondervorauszahlung(period.year)),
 			),
 			tolerance=bridge.to_amount(settings.tolerance),

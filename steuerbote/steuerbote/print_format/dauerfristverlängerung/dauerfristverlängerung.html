@@ -6,7 +6,7 @@
 	the form it takes (steuerbote/ustva/years.py), 2027 until the BMF letter with the form of 2027. Text fields print
 	as Frappe formats them, since Frappe sanitises their markup when a document is saved.
 -#}
-{%- set settings = frappe.db.get_value("VAT Return Settings", doc.company, ["tax_number", "elster_tax_number", "tax_office"], as_dict=True) or {} -%}
+{%- set tax_number = steuerbote_tax_number(doc, "VAT") -%}
 {%- set with_sondervorauszahlung = doc.context == "Umsatzsteuersondervorauszahlung" -%}
 {%- set previous_year = doc.year - 1 -%}
 {%- set supplementary = {
@@ -42,7 +42,7 @@
 {% include "steuerbote/templates/includes/print/style.html" %}
 {%- set running_title = ("Anmeldung der Sondervorauszahlung " if with_sondervorauszahlung else "Antrag auf Dauerfristverlängerung ") ~ doc.year -%}
 {%- set running_number_label = "Steuernummer" -%}
-{%- set running_number = settings.tax_number -%}
+{%- set running_number = tax_number.number -%}
 {%- set running_period = "Kalenderjahr " ~ doc.year -%}
 {% include "steuerbote/templates/includes/print/running.html" %}
 <div class="sb-print">
@@ -60,10 +60,10 @@
 
 	<table class="sb-head">
 		<tr><td class="sb-label">Unternehmen</td><td class="sb-value">{{ doc.company | e }}</td></tr>
-		<tr><td class="sb-label">Steuernummer</td><td class="sb-value">{{ (settings.tax_number or "") | e }}</td></tr>
-		<tr><td class="sb-label">Steuernummer im ELSTER-Format</td><td class="sb-value">{{ (settings.elster_tax_number or "") | e }}</td></tr>
-		{%- if settings.tax_office %}
-		<tr><td class="sb-label">Finanzamt</td><td class="sb-value">{{ settings.tax_office | e }}</td></tr>
+		<tr><td class="sb-label">Steuernummer</td><td class="sb-value">{{ (tax_number.number or "") | e }}</td></tr>
+		<tr><td class="sb-label">Steuernummer im ELSTER-Format</td><td class="sb-value">{{ (tax_number.elster or "") | e }}</td></tr>
+		{%- if tax_number.tax_office %}
+		<tr><td class="sb-label">Finanzamt</td><td class="sb-value">{{ tax_number.tax_office | e }}</td></tr>
 		{%- endif %}
 		{%- if doc.antrag %}
 		<tr><td class="sb-label">Verlängert ab</td><td class="sb-value">{{ (doc.first_period_label or "") | e }}</td></tr>

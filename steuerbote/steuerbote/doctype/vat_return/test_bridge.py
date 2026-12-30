@@ -629,21 +629,20 @@ class ToAmountTest(TestCase):
 SETTINGS_DOCTYPE = Path(__file__).parents[1] / "vat_return_settings" / "vat_return_settings.json"
 SETTINGS = {
 	"company": "Beispiel GmbH",
-	"elster_tax_number": "9123045678901",
 	"filer_name": None,
 	"street": "Hauptstraße 1",
 	"postal_code": "80331",
 	"city": "München",
 	"phone": None,
 	"email": None,
-	"wid_nr": None,
 }
+STEUERNUMMER = "9123045678901"
 
 
 class FilerTest(TestCase):
-	def test_takes_the_steuernummer_and_the_datenlieferant_from_the_settings(self):
+	def test_takes_the_steuernummer_and_the_w_idnr_given_and_the_datenlieferant_of_the_settings(self):
 		filer = bridge.filer(
-			{**SETTINGS, "phone": "089 1234567", "email": "erika@example.org", "wid_nr": "DE123456788"}
+			{**SETTINGS, "phone": "089 1234567", "email": "erika@example.org"}, STEUERNUMMER, "DE123456788"
 		)
 		self.assertEqual(
 			(filer.steuernummer, filer.name, filer.street, filer.postal_code, filer.city),
@@ -654,19 +653,20 @@ class FilerTest(TestCase):
 		)
 
 	def test_without_a_name_of_its_own_the_datenlieferant_is_the_company(self):
-		self.assertEqual(bridge.filer(SETTINGS).name, "Beispiel GmbH")
+		self.assertEqual(bridge.filer(SETTINGS, STEUERNUMMER).name, "Beispiel GmbH")
 		self.assertEqual(
-			bridge.filer({**SETTINGS, "filer_name": "Beispiel Holding"}).name, "Beispiel Holding"
+			bridge.filer({**SETTINGS, "filer_name": "Beispiel Holding"}, STEUERNUMMER).name,
+			"Beispiel Holding",
 		)
 
-	def test_the_wid_nr_of_the_settings_fits_the_year_before_the_job_runs(self):
+	def test_the_wid_nr_of_the_company_fits_the_year_before_the_job_runs(self):
 		"""Prüfen and Senden say before the job what the XML of the year would refuse: from 2027 a W-IdNr. without its
 		Unterscheidungsmerkmal."""
-		bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788"}, 2026)
-		bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788-00001"}, 2027)
-		bridge.check_wid_nr(SETTINGS, 2027)
+		bridge.check_wid_nr("DE123456788", 2026)
+		bridge.check_wid_nr("DE123456788-00001", 2027)
+		bridge.check_wid_nr(None, 2027)
 		with self.assertRaises(ustva_xml.XmlError) as raised:
-			bridge.check_wid_nr({**SETTINGS, "wid_nr": "DE123456788"}, 2027)
+			bridge.check_wid_nr("DE123456788", 2027)
 		self.assertEqual(
 			(raised.exception.template, raised.exception.values),
 			(ustva_xml.WID_NR_WITHOUT_UNTERSCHEIDUNGSMERKMAL, ("DE123456788", 2027)),
@@ -674,7 +674,7 @@ class FilerTest(TestCase):
 
 	def test_a_missing_street_is_refused(self):
 		with self.assertRaises(ustva_xml.XmlError) as raised:
-			bridge.filer({**SETTINGS, "street": None})
+			bridge.filer({**SETTINGS, "street": None}, STEUERNUMMER)
 		self.assertEqual(raised.exception.label, ustva_xml.STREET_LABEL)
 
 	def test_the_settings_hold_each_part_of_the_datenlieferant_as_long_as_elster_takes_it(self):
@@ -684,7 +684,7 @@ class FilerTest(TestCase):
 		for attribute, fieldname in bridge.DATENLIEFERANT_FIELDS.items():
 			with self.subTest(field=fieldname):
 				self.assertEqual(lengths[fieldname], ustva_xml.DATENLIEFERANT[attribute].length)
-		self.assertEqual(lengths["wid_nr"], len("DE123456788-00001"))
+		self.assertNotIn("wid_nr", lengths)
 
 
 # The company, its address and its contact as datenlieferant_defaults takes them, invented.
@@ -836,11 +836,11 @@ class VoranmeldungTest(TestCase):
 			bridge.filer(
 				{
 					"company": "Beispiel GmbH",
-					"elster_tax_number": "9198011310010",
 					"street": "Hauptstraße 1",
 					"postal_code": "80331",
 					"city": "München",
-				}
+				},
+				"9198011310010",
 			),
 			voranmeldung,
 			date(2027, 2, 3),
@@ -1440,7 +1440,9 @@ class StatutoryTaxTest(TestCase):
 		voranmeldung = bridge.voranmeldung({**doc, "kennzahlen": rows}, Period.month(2026, 3))
 		self.assertEqual(dict(voranmeldung.taxes), {"81": d("18.99")})
 		self.assertEqual(voranmeldung.amounts["83"], d("18.99"))
-		content = ustva_xml.to_import_file(bridge.filer(SETTINGS), voranmeldung, date(2026, 4, 2))
+		content = ustva_xml.to_import_file(
+			bridge.filer(SETTINGS, STEUERNUMMER), voranmeldung, date(2026, 4, 2)
+		)
 		self.assertIn(b"<Kz83>18.99</Kz83>", content)
 
 	def test_the_file_of_a_return_from_the_base_gives_no_taxes(self):

@@ -93,6 +93,9 @@ class Code(StrEnum):
 	INPUT_TAX_ABOVE_13B_TAX = "VORSTEUER-UEBER-STEUER-13B"
 	TAX_WITHOUT_BASE = "STEUER-OHNE-GRUNDLAGE"
 	BASE_WITHOUT_TAX = "GRUNDLAGE-OHNE-STEUER"
+	REGIME_UNKNOWN = "BESTEUERUNG-UNBEKANNT"
+	RECEIVED_CONSIDERATION = "IST-VERSTEUERUNG"
+	SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = "SONDERVORAUSZAHLUNG-OHNE-DAUERFRIST"
 
 
 # A turnover that loses its exemption without a valid USt-IdNr. of the customer and an override that hides a change of
@@ -135,6 +138,9 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.INPUT_TAX_ABOVE_13B_TAX: Severity.ERROR,
 		Code.TAX_WITHOUT_BASE: Severity.ERROR,
 		Code.BASE_WITHOUT_TAX: Severity.WARNING,
+		Code.REGIME_UNKNOWN: Severity.ERROR,
+		Code.RECEIVED_CONSIDERATION: Severity.ERROR,
+		Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST: Severity.ERROR,
 	}
 )
 # The order of the hints of a return: errors, then warnings, then hints.

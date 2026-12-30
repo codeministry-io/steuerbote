@@ -725,8 +725,8 @@ def file_lines(
 	return correct(period, held, statement.meldezeilen).lines, True
 
 
-def unternehmer(settings: Row, country: str | None) -> zm_xml.Unternehmer:
-	"""The company as the Zusammenfassende Meldung names it, from its VAT Return Settings: its own USt-IdNr., the
+def unternehmer(settings: Row, ust_idnr: str, country: str | None) -> zm_xml.Unternehmer:
+	"""The company as the Zusammenfassende Meldung names it: its own USt-IdNr., and from its VAT Return Settings the
 	name and address of the Datenlieferant, without a name of its own that of the company, its phone and its
 	Teilnehmernummer, if it has one; ``country`` is the code of the country of the company.
 
@@ -734,7 +734,7 @@ def unternehmer(settings: Row, country: str | None) -> zm_xml.Unternehmer:
 	and leave the house number to the filer (Jahresdokumentation ZMDO 2, 170025002).
 	"""
 	return zm_xml.Unternehmer(
-		ust_idnr=settings.get("ust_idnr") or "",
+		ust_idnr=ust_idnr or "",
 		name=settings.get("filer_name") or settings.get("company"),
 		street=settings.get("street"),
 		postal_code=settings.get("postal_code") or None,

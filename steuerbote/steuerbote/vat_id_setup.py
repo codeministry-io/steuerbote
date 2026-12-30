@@ -24,8 +24,8 @@ import frappe
 from frappe import _
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
-from steuerbote import vatid
 from steuerbote.setup.steps import Action, Note, Outcome, StepResult
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
 
 TAX_ID = "tax_id"
 LABELLED_DOCTYPES = ("Company", "Customer", "Supplier")
@@ -171,9 +171,9 @@ def check_automatic_check(context) -> StepResult:
 	"""The step vat_id_automatic_check: done when the company confirms on a change and renews daily; otherwise it says
 	what the automatic check sends and to whom, and offers to switch both on, once the company has its own USt-IdNr."""
 	company = context.company
-	values = frappe.db.get_value(SETTINGS, company, ["ust_idnr", *AUTOMATIC_FIELDS], as_dict=True)
+	values = frappe.db.get_value(SETTINGS, company, AUTOMATIC_FIELDS, as_dict=True)
 	document = (SETTINGS, company)
-	if not vatid.is_german(values.ust_idnr):
+	if not own_vat_id(company):
 		return StepResult(Outcome.UNDECIDED, (Note(AUTOMATIC_NEEDS_VAT_ID, (company,), open=True),), document)
 	switched = [bool(values.get(field)) for field in AUTOMATIC_FIELDS]
 	if all(switched):

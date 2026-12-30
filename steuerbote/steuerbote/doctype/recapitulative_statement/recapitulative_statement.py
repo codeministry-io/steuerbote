@@ -52,7 +52,7 @@ from frappe.core.doctype.file.utils import get_content_hash
 from frappe.model.document import Document
 from frappe.utils import cint, escape_html, formatdate, getdate
 
-from steuerbote import holiday_list, prior_filings, vatid, zm_sources
+from steuerbote import holiday_list, prior_filings, zm_sources
 from steuerbote.elster import zm_xml
 from steuerbote.eric import datenart as eric_datenart
 from steuerbote.setup import start as first_year
@@ -79,7 +79,7 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	mapping_for,
 	settings_for,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import xml_errors
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id, xml_errors
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
 from steuerbote.vatid import Details, UrllibFetch
@@ -607,19 +607,21 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 			return zm_xml.to_nutzdaten(unternehmer, zm, getdate())
 
 	def _unternehmer(self) -> zm_xml.Unternehmer:
-		"""The company that files the ZM, from the VAT Return Settings, or the refusal of what ELSTER does not take."""
+		"""The company that files the ZM, its own USt-IdNr. and the Datenlieferant of the VAT Return Settings, or the
+		refusal of what ELSTER does not take."""
 		settings = settings_for(self.company)
-		if not vatid.is_german(settings.ust_idnr):
+		ust_idnr = own_vat_id(self.company)
+		if not ust_idnr:
 			frappe.throw(
 				_(
-					"Enter the USt-IdNr. of {0} in the VAT Return Settings, DE and nine digits: the Zusammenfassende Meldung names the company by it."
+					"Enter the own USt-IdNr. of {0} in the field VAT ID of the company, DE and nine digits with a check digit that fits: the Zusammenfassende Meldung names the company by it."
 				).format(self.company)
 			)
 		country = frappe.db.get_value(
 			"Country", frappe.db.get_value("Company", self.company, "country"), "code"
 		)
 		with xml_errors(_("ELSTER Transmission")):
-			return bridge.unternehmer(settings, country)
+			return bridge.unternehmer(settings, ust_idnr, country)
 
 	def check_transmittable(self) -> None:
 		"""A calculated draft whose USt-IdNrn. are not being confirmed."""

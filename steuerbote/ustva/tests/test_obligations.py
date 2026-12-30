@@ -5,9 +5,11 @@ from unittest import TestCase
 
 from steuerbote.ustva.obligations import (
 	ZM_KENNZAHLEN,
+	PeriodRegime,
 	correction_hints,
 	has_ended,
 	period_hints,
+	regime_hints,
 	zm_rhythm_hints,
 )
 from steuerbote.ustva.period import Period
@@ -35,6 +37,43 @@ class HasEndedTest(TestCase):
 
 	def test_a_period_that_has_not_begun_has_not_ended(self):
 		self.assertFalse(has_ended(Period.month(2026, 12), date(2026, 11, 25)))
+
+
+class RegimeHintsTest(TestCase):
+	def test_a_known_regime_by_agreed_consideration_gives_no_hint(self):
+		self.assertEqual(regime_hints(NOVEMBER, PeriodRegime()), [])
+		self.assertEqual(
+			regime_hints(NOVEMBER, PeriodRegime(permanent_extension=True), Decimal("500.00")), []
+		)
+
+	def test_an_unknown_regime_holds_the_return_and_names_the_day_and_where_to_maintain_it(self):
+		(hint,) = regime_hints(NOVEMBER, None)
+		self.assertIs(hint.code, Code.REGIME_UNKNOWN)
+		self.assertIs(hint.severity, Severity.ERROR)
+		self.assertIn("am 1. November 2026 ist nicht erfasst", hint.text)
+		self.assertIn("Reiter „Recht und Steuern“ in der Tabelle „Besteuerung“", hint.text)
+
+	def test_received_consideration_holds_the_return(self):
+		(hint,) = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True))
+		self.assertIs(hint.code, Code.RECEIVED_CONSIDERATION)
+		self.assertIs(SEVERITIES[hint.code], Severity.ERROR)
+		self.assertIn("§ 20 UStG", hint.text)
+		self.assertIn("am 1. Oktober 2026", hint.text)
+
+	def test_a_sondervorauszahlung_without_the_extension_holds_the_last_return_of_the_year(self):
+		(hint,) = regime_hints(Period.month(2026, 12), PeriodRegime(), Decimal("500.00"))
+		self.assertIs(hint.code, Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST)
+		self.assertIs(hint.severity, Severity.ERROR)
+		self.assertIn("Für 2026 ist eine Sondervorauszahlung erfasst", hint.text)
+		self.assertEqual(regime_hints(NOVEMBER, PeriodRegime(), Decimal("500.00")), [])
+		self.assertEqual(regime_hints(Period.month(2026, 12), PeriodRegime(), Decimal("0")), [])
+
+	def test_both_errors_come_together(self):
+		hints = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True), Decimal("1.00"))
+		self.assertEqual(
+			[hint.code for hint in hints],
+			[Code.RECEIVED_CONSIDERATION, Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST],
+		)
 
 
 class PeriodHintsTest(TestCase):

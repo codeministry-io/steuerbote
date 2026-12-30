@@ -9,7 +9,6 @@
   "company",
   "chart",
   "column_break_company",
-  "taxation_type",
   "tolerance",
   "period_basis",
   "late_documents",
@@ -18,14 +17,7 @@
   "comparison_threshold_percent",
   "column_break_comparison",
   "comparison_threshold_amount",
-  "tax_number_section",
-  "state",
-  "tax_number",
-  "column_break_tax_number",
-  "elster_tax_number",
-  "tax_office",
-  "wid_nr",
-  "ust_idnr",
+  "vat_ids_section",
   "max_confirmation_age",
   "teilnehmernummer",
   "vat_id_checks_section",
@@ -82,15 +74,6 @@
   {
    "fieldname": "column_break_company",
    "fieldtype": "Column Break"
-  },
-  {
-   "default": "Soll",
-   "description": "Ist-Versteuerung is not supported yet.",
-   "fieldname": "taxation_type",
-   "fieldtype": "Select",
-   "label": "Taxation",
-   "options": "Soll",
-   "reqd": 1
   },
   {
    "default": "0.01",
@@ -156,54 +139,10 @@
    "options": "Company:company:default_currency"
   },
   {
-   "fieldname": "tax_number_section",
+   "fieldname": "vat_ids_section",
    "fieldtype": "Section Break",
-   "label": "Steuernummer and Tax Office"
-  },
-  {
-   "fieldname": "state",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Federal State",
-   "options": "\nBaden-Württemberg\nBayern\nBerlin\nBrandenburg\nBremen\nHamburg\nHessen\nMecklenburg-Vorpommern\nNiedersachsen\nNordrhein-Westfalen\nRheinland-Pfalz\nSaarland\nSachsen\nSachsen-Anhalt\nSchleswig-Holstein\nThüringen",
-   "reqd": 1
-  },
-  {
-   "description": "As issued by the Finanzamt, in the format of the Bundesland. When a changed number is saved, ERiC checks it if a runtime is installed and the ERiC Settings record the confirmation of the Datenschutzhinweise; otherwise a message says so, and the first Prüfen of a return checks it.",
-   "fieldname": "tax_number",
-   "fieldtype": "Data",
-   "label": "Steuernummer",
-   "reqd": 1
-  },
-  {
-   "fieldname": "column_break_tax_number",
-   "fieldtype": "Column Break"
-  },
-  {
-   "description": "13 digits, derived from the Steuernummer and the Bundesland.",
-   "fieldname": "elster_tax_number",
-   "fieldtype": "Data",
-   "label": "ELSTER Steuernummer",
-   "read_only": 1
-  },
-  {
-   "fieldname": "tax_office",
-   "fieldtype": "Data",
-   "label": "Tax Office"
-  },
-  {
-   "description": "DE and nine digits with the five-digit Unterscheidungsmerkmal, such as DE123456788-00001, if the company has one. The Voranmeldung 2026 and the annual filings take the nine digits alone, the Voranmeldung from 2027 the whole number.",
-   "fieldname": "wid_nr",
-   "fieldtype": "Data",
-   "label": "Wirtschafts-Identifikationsnummer",
-   "length": 17
-  },
-  {
-   "description": "The company's own German USt-IdNr., DE and nine digits, with which the USt-IdNrn. of its customers are confirmed. Empty: the field VAT ID of the company (tax_id), if it holds a German USt-IdNr.",
-   "fieldname": "ust_idnr",
-   "fieldtype": "Data",
-   "label": "VAT ID",
-   "length": 11
+   "label": "VAT IDs",
+   "description": "The Steuernummer, the tax office, the Wirtschafts-Identifikationsnummer and the tax regime (small business, Ist-Versteuerung, Dauerfristverlängerung) are maintained on the tab Legal and Tax of the company, the company's own USt-IdNr. in its field VAT ID (tax_id); every filing reads them from there."
   },
   {
    "default": "90",
@@ -224,7 +163,7 @@
    "fieldname": "vat_id_checks_section",
    "fieldtype": "Section Break",
    "label": "VAT ID Checks",
-   "description": "How Steuerbote confirms the USt-IdNrn. of customers and suppliers at the BZSt. Nothing is asked without the own USt-IdNr. above, and nothing by itself until a confirmation on a change or the daily renewal is switched on; the buttons on the partner and on the invoice work regardless. Agree the ages with the tax adviser: no law names a number of days."
+   "description": "How Steuerbote confirms the USt-IdNrn. of customers and suppliers at the BZSt. Nothing is asked without the company's own USt-IdNr., and nothing by itself until a confirmation on a change or the daily renewal is switched on; the buttons on the partner and on the invoice work regardless. Agree the ages with the tax adviser: no law names a number of days."
   },
   {
    "default": "0",
@@ -369,10 +308,10 @@
    "fieldtype": "Section Break"
   },
   {
-   "description": "One row per year. Without a row, the deadlines of that year are not extended.",
+   "description": "One row per year with the Sondervorauszahlung of a monthly filer with Dauerfristverlängerung. Whether the Dauerfristverlängerung holds, the tax regime of the company says.",
    "fieldname": "prepayments",
    "fieldtype": "Table",
-   "label": "Dauerfristverlängerung and Sondervorauszahlung",
+   "label": "Sondervorauszahlung",
    "options": "VAT Return Prepayment"
   },
   {
@@ -413,7 +352,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Settings",

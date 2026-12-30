@@ -30,6 +30,7 @@ keeps either in protocol_pdf.
 import base64
 import binascii
 from collections.abc import Collection
+from datetime import date
 
 import frappe
 from frappe import _
@@ -37,7 +38,7 @@ from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
 from frappe.recorder import do_not_record
-from frappe.utils import cast, cint, escape_html, now_datetime, strip_html
+from frappe.utils import cast, cint, escape_html, getdate, now_datetime, strip_html
 from frappe.utils.background_jobs import is_job_enqueued
 
 import steuerbote
@@ -47,7 +48,7 @@ from steuerbote.eric.header import EnvelopeHeader
 from steuerbote.eric.result import TESTMERKER, Operation, Outcome
 from steuerbote.eric.runtime import RuntimeIntegrityError
 from steuerbote.eric.service import PIN
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.elster_transmission import messages
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	DOCUMENT_TYPES,
@@ -65,7 +66,6 @@ from steuerbote.steuerbote.doctype.vat_return import transmission_adapter
 
 TRANSMISSION = "ELSTER Transmission"
 ERIC_SETTINGS = "ERiC Settings"
-SETTINGS_DOCTYPE = "VAT Return Settings"
 OPERATIONS = (VALIDATE, TEST_SEND, SEND)
 LOCK_FIELD = "transmission_in_progress"
 TRANSMISSION_JOB = "steuerbote.steuerbote.doctype.elster_transmission.transmission.run_transmission"
@@ -117,9 +117,9 @@ class Transmittable:
 		return self.datenart().printout
 
 	def elster_tax_number(self) -> str:
-		"""The 13-digit Steuernummer the document goes under, whose Finanzamt receives it: that of the VAT Return
-		Settings."""
-		return vat_return_tax_number(self.company)
+		"""The 13-digit Steuernummer the document goes under, whose Finanzamt receives it: the company's Steuernummer for
+		VAT on the day of the filing (filing_day)."""
+		return vat_return_tax_number(self.company, filing_day(self))
 
 	def nutzdaten_datenlieferant(self) -> str | None:
 		"""The DatenLieferant of the NutzdatenHeader, which the envelope carries for a Datenart that names one; the
@@ -647,12 +647,17 @@ def finanzamt(doc: Document) -> str:
 	return doc.elster_tax_number()[:4]
 
 
-def vat_return_tax_number(company: str) -> str:
-	"""The 13-digit Steuernummer of the VAT Return Settings of the company."""
-	elster_tax_number = frappe.db.get_value(SETTINGS_DOCTYPE, company, "elster_tax_number")
-	if not elster_tax_number:
-		frappe.throw(_("The VAT Return Settings of {0} have no ELSTER Steuernummer.").format(company))
-	return elster_tax_number
+def filing_day(doc: Document) -> date:
+	"""The day a filing asks the company's tax registrations about: the last day of the period it reports, or, for a
+	form of a year such as the Dauerfristverlängerung, which is filed at its start, the first day of that year."""
+	if doc.get("to_date"):
+		return getdate(doc.to_date)
+	return company_identity.year_day(cint(doc.year))
+
+
+def vat_return_tax_number(company: str, day: date) -> str:
+	"""The 13 digits of the company's Steuernummer for VAT on the day, read for the filing past permission level 1."""
+	return company_identity.required_tax_number(company, day, company_identity.Scope.VAT).elster
 
 
 def _take_certificate(doc: Document, transmission: Document) -> tuple[bytes | None, str | None]:

@@ -9,20 +9,19 @@ from frappe.model.document import Document
 from frappe.utils import cint, escape_html, flt, getdate
 
 from steuerbote import prior_filings
-from steuerbote.elster import (
-	SCHEMES,
-	STATE_CODES,
-	SteuernummerError,
-	ZeroSteuernummerError,
-	to_elster,
-	ustva_xml,
-	zm_xml,
-)
+from steuerbote.elster import ustva_xml, zm_xml
 from steuerbote.setup import start
-from steuerbote.steuerbote.doctype.vat_return import bridge, transmission_adapter
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
 from steuerbote.ustva import Rhythm
 from steuerbote.zm.rhythm import Rule as ZmRule
+
+SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
+	"The Sondervorauszahlung of {0} requires the Dauerfristverlängerung of that year, which the tax regime of {1} on {2} "
+	"does not state."
+)
+MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,)
 
 
 class VATReturnSettings(Document):
@@ -49,7 +48,6 @@ class VATReturnSettings(Document):
 		comparison_threshold_amount: DF.Currency
 		comparison_threshold_percent: DF.Percent
 		deadline_recipients: DF.SmallText | None
-		elster_tax_number: DF.Data | None
 		email: DF.Data | None
 		filer_name: DF.Data | None
 		late_documents: DF.Literal["Corrected Return", "Current Period"]
@@ -60,33 +58,10 @@ class VATReturnSettings(Document):
 		postal_code: DF.Data | None
 		prepayments: DF.Table[VATReturnPrepayment]
 		reminder_days: DF.Int
-		state: DF.Literal[
-			"",
-			"Baden-Württemberg",
-			"Bayern",
-			"Berlin",
-			"Brandenburg",
-			"Bremen",
-			"Hamburg",
-			"Hessen",
-			"Mecklenburg-Vorpommern",
-			"Niedersachsen",
-			"Nordrhein-Westfalen",
-			"Rheinland-Pfalz",
-			"Saarland",
-			"Sachsen",
-			"Sachsen-Anhalt",
-			"Schleswig-Holstein",
-			"Thüringen",
-		]
 		statutory_tax: DF.Literal["From the Base in Full Euros", "As Booked"]
 		street: DF.Data | None
-		tax_number: DF.Data
-		tax_office: DF.Data | None
-		taxation_type: DF.Literal["Soll"]
 		teilnehmernummer: DF.Data | None
 		tolerance: DF.Currency
-		ust_idnr: DF.Data | None
 		vat_id_change_delay: DF.Int
 		vat_id_check_german: DF.Check
 		vat_id_check_on_change: DF.Check
@@ -95,7 +70,6 @@ class VATReturnSettings(Document):
 		vat_id_invoice_goods: DF.Literal["Block", "Warn", "Off"]
 		vat_id_invoice_services: DF.Literal["Block", "Warn", "Off"]
 		vat_id_renewal: DF.Check
-		wid_nr: DF.Data | None
 		zm_rules: DF.Table[ZMRule]
 	# end: auto-generated types
 
@@ -103,10 +77,8 @@ class VATReturnSettings(Document):
 		self.set_onload("filed_periods", filed_periods(self.company))
 
 	def validate(self) -> None:
-		self.set_elster_tax_number()
 		self.set_datenlieferant()
 		self.check_for_elster()
-		self.set_ust_idnr()
 		self.set_teilnehmernummer()
 		self.sort_period_rules()
 		self.sort_zm_rules()
@@ -114,8 +86,35 @@ class VATReturnSettings(Document):
 			rules.check_period_rules(self.get_period_rules())
 			rules.check_prepayments(self.get_prepayments())
 			rules.check_zm_rules(self.get_zm_rules())
+		self.check_sondervorauszahlungen()
 		self.check_books_start()
 		self.check_reminder()
+
+	def check_sondervorauszahlungen(self) -> None:
+		"""A Sondervorauszahlung comes with the Dauerfristverlängerung of its year (§ 47 Abs. 1 UStDV), which the tax
+		regime of the company states: a message where the regime of the first day of the year says there is none or is
+		unknown. It does not refuse the save, since filing the Antrag writes the amount before the regime may show the
+		extension; the last Voranmeldung of the year holds until both agree (ustva.obligations.regime_hints)."""
+		for prepayment in self.get_prepayments():
+			if not prepayment.sondervorauszahlung:
+				continue
+			day = company_identity.year_day(prepayment.year)
+			regime = company_identity.regime(self.company, day)
+			if regime is None:
+				message = _(company_identity.REGIME_UNKNOWN).format(
+					escape_html(self.company), frappe.format(day, "Date")
+				)
+			elif not regime.permanent_extension:
+				message = (
+					_(SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST).format(
+						prepayment.year, escape_html(self.company), frappe.format(day, "Date")
+					)
+					+ " "
+					+ _(company_identity.MAINTAIN).format(escape_html(self.company))
+				)
+			else:
+				continue
+			frappe.msgprint(message, title=_("VAT Return Settings"), indicator="orange")
 
 	def check_reminder(self) -> None:
 		"""Every line of the recipients of the reminder is an e-mail address, so that a typo does not silently mean no
@@ -174,51 +173,18 @@ class VATReturnSettings(Document):
 				).format(later[0].name, later[0].period.label)
 			)
 
-	def set_elster_tax_number(self) -> None:
-		"""A missing state or number is reported by the mandatory check, which runs after validate."""
-		state = STATE_CODES.get(self.state)
-		if state is None or not self.tax_number:
-			self.elster_tax_number = None
-			return
-		try:
-			self.elster_tax_number = to_elster(state, self.tax_number)
-		except ZeroSteuernummerError:
-			frappe.throw(
-				transmission_adapter.zero_steuernummer(self.tax_number), title=_("Invalid Steuernummer")
-			)
-		except SteuernummerError:
-			frappe.throw(
-				_("The Steuernummer {0} does not have the format {1} of {2}.").format(
-					escape_html(self.tax_number), SCHEMES[state].standard, self.state
-				),
-				title=_("Invalid Steuernummer"),
-			)
-		if self.has_value_changed("elster_tax_number"):
-			transmission_adapter.require_valid_steuernummer(self.elster_tax_number, self.tax_number)
-
 	def set_datenlieferant(self) -> None:
 		"""Fill an empty part of the Datenlieferant from the company and its address; what the user entered stays."""
 		if self.company:
 			self.update(bridge.datenlieferant_defaults(self, company_contact(self.company)))
 
 	def check_for_elster(self) -> None:
-		"""Refuse a W-IdNr. or a Datenlieferant that ELSTER would not take, before the first file is made."""
-		with xml_errors(_("VAT Return Settings")):
-			self.wid_nr = ustva_xml.normalized_wid_nr(self.wid_nr)
-		year = ustva_xml.first_year_needing_unterscheidungsmerkmal(self.wid_nr)
-		if year is not None and self.has_value_changed("wid_nr"):
-			frappe.msgprint(_(ustva_xml.WID_NR_NOTICE).format(self.wid_nr, year), indicator="orange")
+		"""Refuse a Datenlieferant that ELSTER would not take, before the first file is made."""
 		with xml_errors(_("VAT Return Settings")):
 			for attribute, field in ustva_xml.DATENLIEFERANT.items():
 				ustva_xml.elster_text(
 					self.get(bridge.DATENLIEFERANT_FIELDS[attribute]), field.label, field.length
 				)
-
-	def set_ust_idnr(self) -> None:
-		"""The company's own USt-IdNr., or else its Tax ID when that is a German USt-IdNr."""
-		tax_id = frappe.db.get_value("Company", self.company, "tax_id") if self.company else None
-		with settings_errors():
-			self.ust_idnr = rules.own_vat_id(self.ust_idnr, tax_id)
 
 	def set_teilnehmernummer(self) -> None:
 		"""The Teilnehmernummer the BZSt assigned for the Zusammenfassende Meldung, as its Nutzdaten write it."""
@@ -239,11 +205,6 @@ class VATReturnSettings(Document):
 		"""The Voranmeldungszeitraum of a month."""
 		with settings_errors():
 			return rules.rhythm_for(self.get_period_rules(), year, month)
-
-	def has_dauerfrist(self, year: int) -> bool:
-		"""Whether the Dauerfristverlängerung moves the deadlines of the year by one month."""
-		with settings_errors():
-			return rules.has_dauerfrist(self.get_prepayments(), year)
 
 	def sondervorauszahlung(self, year: int) -> Decimal:
 		"""The Sondervorauszahlung of the year, deducted in Kz 39 of its last Voranmeldung."""
@@ -268,13 +229,24 @@ class VATReturnSettings(Document):
 
 	def get_prepayments(self) -> list[rules.Prepayment]:
 		return [
-			rules.Prepayment(
-				cint(row.year),
-				dauerfristverlaengerung=bool(cint(row.dauerfristverlaengerung)),
-				sondervorauszahlung=Decimal(str(flt(row.sondervorauszahlung))),
-			)
+			rules.Prepayment(cint(row.year), sondervorauszahlung=Decimal(str(flt(row.sondervorauszahlung))))
 			for row in self.prepayments
 		]
+
+
+def own_vat_id(company: str) -> str | None:
+	"""The company's own German USt-IdNr. as the confirmations and the Zusammenfassende Meldung write it: ERPNext's Tax
+	ID of the company where it is a German USt-IdNr. with a check digit that fits, by the check of erp_germany.tax_ids;
+	None otherwise, since the BZSt and ERiC refuse any other. It has no period, so the day is today's."""
+	value = company_identity.vat_id(company, getdate())
+	if not value or frappe.get_attr(f"{company_identity.TAX_IDS}.validate")("vat_id", value):
+		return None
+	return "".join(value.split()).upper()
+
+
+def steuerbote_own_vat_id(company: str) -> str | None:
+	"""own_vat_id for the print formats (jinja.methods): ERPNext's Tax ID, which every user of the company may read."""
+	return own_vat_id(company)
 
 
 def filed_periods(company: str) -> list[str]:

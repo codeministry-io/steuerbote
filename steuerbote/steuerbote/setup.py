@@ -45,9 +45,11 @@ from steuerbote.setup import chart as charts
 from steuerbote.setup import rhythm, steps
 from steuerbote.setup import start as first_year
 from steuerbote.setup.steps import Note, Outcome, Step, StepResult
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.bridge import statutory_tax_of
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
 from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
@@ -111,10 +113,10 @@ NEEDS_STEPS = "Not run: it needs {0}, which did not create or find its document.
 STEP_FAILED = "The step stopped: {0}"
 STEP_BROKE = "The step stopped with an error; the Error Log names it."
 SETTINGS_EXIST = "The VAT Return Settings of {0} exist already; the setup leaves them as they are."
-SETTINGS_MADE = "Made the VAT Return Settings of {0} with the chart {1}, Soll-Versteuerung, the Voranmeldungszeitraum by service date, a corrected return for bookings of a filed period and no Dauerfristverlängerung."
-VAT_ID_TAKEN = "USt-IdNr. {0} taken from the Tax ID of the company."
+SETTINGS_MADE = "Made the VAT Return Settings of {0} with the chart {1}, the Voranmeldungszeitraum by service date and a corrected return for bookings of a filed period."
+VAT_ID_TAKEN = "The filings name the company by its own USt-IdNr. {0}, the Tax ID of the company."
 DATENLIEFERANT_TAKEN = "Datenlieferant taken from the company and its address: {0}."
-STATE_AND_TAX_NUMBER = "Enter the Bundesland and the Steuernummer the Finanzamt issued in the VAT Return Settings: Steuerbote cannot take them from the company."
+TAX_NUMBER_AND_REGIME = "Enter the Steuernummer the Finanzamt issued and the tax regime of {0} on the tab Legal and Tax of the company: on {1} the company has no Steuernummer for VAT that you may read, or no tax regime."
 MAPPING_EXISTS = (
 	"The VAT Return Mapping of {0} exists already with the chart {1}; the setup leaves it as it is."
 )
@@ -163,7 +165,7 @@ MESSAGES = (
 	SETTINGS_MADE,
 	VAT_ID_TAKEN,
 	DATENLIEFERANT_TAKEN,
-	STATE_AND_TAX_NUMBER,
+	TAX_NUMBER_AND_REGIME,
 	MAPPING_EXISTS,
 	MAPPING_FILLED,
 	MAPPING_WITH_DEFAULTS,
@@ -406,31 +408,40 @@ def chart_template(company: str) -> str | None:
 
 
 def make_vat_return_settings(context: SetupContext) -> StepResult:
-	"""The VAT Return Settings, if the company has none: the chart of the company, Soll-Versteuerung and the
-	defaults of the DocType, among them the assignment by service date and the corrected return for bookings of a
-	filed period (steuerbote.ustva.assignment); saving fills the own USt-IdNr. from the Tax ID of the company and the Datenlieferant
-	from the company and its address. The Bundesland and the Steuernummer stay for the user, and so does the
-	Voranmeldungszeitraum unless the step filing_period proposes one."""
+	"""The VAT Return Settings, if the company has none: the chart of the company and the defaults of the DocType,
+	among them the assignment by service date and the corrected return for bookings of a filed period
+	(steuerbote.ustva.assignment); saving fills the Datenlieferant from the company and its address. The Steuernummer
+	and the tax regime are the company's on the tab Legal and Tax of ERP-Germany, which the step only reads, as the user
+	may read them; the Voranmeldungszeitraum stays for the user unless the step filing_period proposes one."""
 	company = context.company
 	if frappe.db.exists(SETTINGS, company):
 		settings = frappe.get_doc(SETTINGS, company)
 		notes = [Note(SETTINGS_EXIST, (company,))]
-		if not (settings.state and settings.tax_number):
-			notes.append(Note(STATE_AND_TAX_NUMBER, open=True))
+		if not _has_tax_number_and_regime(company, context.today):
+			notes.append(Note(TAX_NUMBER_AND_REGIME, (company, formatdate(context.today)), open=True))
 		return StepResult(Outcome.SKIPPED, tuple(notes), (SETTINGS, settings.name))
 	settings = frappe.new_doc(SETTINGS)
 	settings.company = company
 	settings.chart = context.chart.chart or OWN_CHART
 	settings.insert(ignore_mandatory=True)
 	notes = [Note(SETTINGS_MADE, (company, settings.chart))]
-	if settings.ust_idnr:
-		notes.append(Note(VAT_ID_TAKEN, (settings.ust_idnr,)))
+	if own := own_vat_id(company):
+		notes.append(Note(VAT_ID_TAKEN, (own,)))
 	if taken := [_(label) for field, label in DATENLIEFERANT_LABELS if settings.get(field)]:
 		notes.append(Note(DATENLIEFERANT_TAKEN, (", ".join(taken),)))
 	if lacking := [_(label) for field, label in REQUIRED_DATENLIEFERANT if not settings.get(field)]:
 		notes.append(Note(DATENLIEFERANT_MISSING, (", ".join(lacking),), open=True))
-	notes.append(Note(STATE_AND_TAX_NUMBER, open=True))
+	if not _has_tax_number_and_regime(company, context.today):
+		notes.append(Note(TAX_NUMBER_AND_REGIME, (company, formatdate(context.today)), open=True))
 	return StepResult(Outcome.CREATED, tuple(notes), (SETTINGS, settings.name))
+
+
+def _has_tax_number_and_regime(company: str, day: date) -> bool:
+	"""Whether the company has, on the day, a Steuernummer for VAT that the user may read and a tax regime."""
+	return bool(
+		company_identity.tax_number_for_display(company, day, company_identity.Scope.VAT)
+		and company_identity.regime(company, day)
+	)
 
 
 def make_vat_return_mapping(context: SetupContext) -> StepResult:

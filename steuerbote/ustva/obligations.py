@@ -13,6 +13,14 @@ a Dreiecksgeschäft (Kz 42, § 25b Abs. 2 UStG) or sonstige Leistungen whose tax
 state (Kz 21) files a Zusammenfassende Meldung for them (§ 18a Abs. 1 and 2 UStG). Steuerbote knows its deadlines from
 the rhythm the VAT Return Settings record; a return with such turnover in a month without that rhythm says so.
 
+**The tax regime of the period.** Whether the company is taxed by agreed or received consideration (§ 16 Abs. 1,
+§ 20 UStG) and whether the Dauerfristverlängerung moves its deadline (§ 46 UStDV) is the tax regime of the company on
+the first day of the period, which ERP-Germany holds by period. Steuerbote computes by agreed consideration only, so a
+period taxed by received consideration holds the return; a period whose regime nobody has entered holds it as well,
+since Steuerbote does not assume a regime. The Sondervorauszahlung of a year is deducted in the last Voranmeldung of
+the year (§ 48 Abs. 4 UStDV) only with the Dauerfristverlängerung; a Sondervorauszahlung in a year without it holds the
+return.
+
 **A corrected return that changes nothing.** A corrected return (Kz 10) replaces the return filed for the period
 (§ 153 Abs. 1 AO); one that files the same amounts changes nothing, and a hint says so before it goes out.
 
@@ -21,6 +29,7 @@ This module is pure Python and never imports Frappe.
 
 from collections.abc import Iterable, Sequence
 from collections.abc import Mapping as ReadOnlyMapping
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -35,6 +44,50 @@ ZM_KENNZAHLEN = ("41", "42", "21")
 def has_ended(period: Period, today: date) -> bool:
 	"""Whether the last day of the period has passed."""
 	return today > period.end
+
+
+MAINTAIN_REGIME = (
+	"Pflegen Sie sie am Unternehmen auf dem Reiter „Recht und Steuern“ in der Tabelle „Besteuerung“ und berechnen Sie die "
+	"Meldung erneut."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodRegime:
+	"""What the tax regime of the company says on the first day of a period."""
+
+	received_consideration: bool = False
+	permanent_extension: bool = False
+
+
+def regime_hints(
+	period: Period, regime: PeriodRegime | None, sondervorauszahlung: Decimal = ZERO
+) -> list[Hint]:
+	"""Errors for a period whose regime is unknown or taxed by received consideration, and for a Sondervorauszahlung of
+	the year in its last Voranmeldung without the Dauerfristverlängerung."""
+	start = day_label(period.start)
+	if regime is None:
+		text = (
+			f"Die Besteuerung des Unternehmens am {start} ist nicht erfasst: Steuerbote nimmt weder die Soll-Versteuerung "
+			f"noch die Dauerfristverlängerung an. {MAINTAIN_REGIME}"
+		)
+		return [Hint(Code.REGIME_UNKNOWN, text)]
+	hints = []
+	if regime.received_consideration:
+		text = (
+			f"Das Unternehmen versteuert am {start} nach vereinnahmten Entgelten (§ 20 UStG); Steuerbote berechnet die "
+			"Voranmeldung nur nach vereinbarten Entgelten (§ 16 Abs. 1 UStG). Geben Sie diese Voranmeldung außerhalb von "
+			"Steuerbote ab, oder pflegen Sie die Besteuerung, wenn sie nicht stimmt."
+		)
+		hints.append(Hint(Code.RECEIVED_CONSIDERATION, text))
+	if sondervorauszahlung and not regime.permanent_extension and period.next().year != period.year:
+		text = (
+			f"Für {period.year} ist eine Sondervorauszahlung erfasst, aber die Besteuerung am {start} nennt keine "
+			"Dauerfristverlängerung, ohne die keine Sondervorauszahlung angerechnet wird (§ 48 Abs. 4 UStDV). "
+			f"{MAINTAIN_REGIME}"
+		)
+		hints.append(Hint(Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, text))
+	return hints
 
 
 def period_hints(period: Period, today: date) -> list[Hint]:

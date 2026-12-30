@@ -46,7 +46,7 @@ from steuerbote import deadlines, holiday_list, zm_sources
 from steuerbote.deadlines import Deadline, Filing, Kind, Note, Status, annual
 from steuerbote.setup.steps import Note as StepNote
 from steuerbote.setup.steps import Outcome, StepResult
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.deadline_reminder.deadline_reminder import DOCTYPE as REMINDER
 from steuerbote.steuerbote.doctype.deadline_reminder.deadline_reminder import reminder_name
@@ -59,7 +59,6 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import DOCTYPE as VAT_R
 from steuerbote.steuerbote.doctype.vat_return_extension.vat_return_extension import (
 	DOCTYPE as VAT_RETURN_EXTENSION,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings import rules as vat_rules
 from steuerbote.ustva import Mapping
 from steuerbote.ustva.period import Period, Rhythm
 from steuerbote.zm.rhythm import Coverage
@@ -110,7 +109,7 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	if settings is not None:
 		vat_rules = {
 			"period_rules": settings.get_period_rules(),
-			"prepayments": settings.get_prepayments(),
+			"extensions": extensions(company),
 			"zm_rules": settings.get_zm_rules(),
 			"since": getdate(settings.creation),
 			"books_start": getdate(settings.books_start) if settings.get("books_start") else None,
@@ -125,6 +124,14 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 		reportable=reportable(company),
 		document_types=document_types(),
 		holidays_complete=holiday_list.has_list(company),
+	)
+
+
+def extensions(company: str) -> tuple[deadlines.Extension, ...]:
+	"""The rows of the tax regime of the company with whether each has the Dauerfristverlängerung."""
+	return tuple(
+		deadlines.Extension(period.first, period.last, period.regime.permanent_extension)
+		for period in company_identity.regimes(company)
 	)
 
 
@@ -369,8 +376,8 @@ def note_texts(language: str | None = None) -> dict[Note, str]:
 			"No size class for the fiscal year: eight months (§ 42a Abs. 2 GmbHG)", lang=language
 		),
 		Note.ON_WEEKEND: _("On a weekend; whether § 193 BGB moves the day is unverified", lang=language),
-		Note.DAUERFRIST_NOT_RECORDED: _(
-			"No Dauerfristverlängerung entered for the year, but one for an earlier year, which holds until it is given up or revoked (§ 46 UStDV): enter the year in the VAT Return Settings, with the extension or without it",
+		Note.REGIME_UNKNOWN: _(
+			"No tax regime entered for the day: the deadline without the Dauerfristverlängerung, and nothing assumed; enter it in the table Tax Regime on the tab Legal and Tax of the company",
 			lang=language,
 		),
 		Note.NATIONWIDE_HOLIDAYS: _(
@@ -417,7 +424,7 @@ RECIPIENTS_SET = (
 	"The reminder goes to {0} every day while a deadline is not filed, from {1} days before it is due."
 )
 NO_VAT_RETURN_STATED = "The Annual Filing Settings state that {0} owes no Umsatzsteuererklärung for {1}: {2}. This is the statement of the company, made with its Steuerberatung; Steuerbote does not judge the status for VAT."
-DAUERFRIST_CARRIED = "The VAT Return Settings have the Dauerfristverlängerung for {0} but no row for {1}. It holds until it is given up or revoked (§ 46 UStDV), and a monthly filer pays the Sondervorauszahlung of every year by 10 February (§ 48 Abs. 2 UStDV): enter {1}, with the extension or without it."
+REGIME_UNKNOWN = "The tax regime of {0} has no row for {1}, so its deadlines are those without the Dauerfristverlängerung and Steuerbote assumes neither the small-business status nor the extension. Enter the year in the table Tax Regime on the tab Legal and Tax of the company."
 SETUP_MESSAGES = (
 	HOLIDAY_LIST_SET,
 	HOLIDAY_LIST_MISSING,
@@ -425,7 +432,7 @@ SETUP_MESSAGES = (
 	INVALID_RECIPIENTS,
 	NO_OUTGOING_ACCOUNT,
 	RECIPIENTS_SET,
-	DAUERFRIST_CARRIED,
+	REGIME_UNKNOWN,
 	NO_VAT_RETURN_STATED,
 )
 
@@ -442,9 +449,9 @@ def check_setup(context: Any) -> StepResult:
 	else:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
-	carried = vat_rules.carried_dauerfrist(settings.get_prepayments(), year)
-	if carried:
-		notes.append(StepNote(DAUERFRIST_CARRIED, (carried, year), open=True))
+	regime = company_identity.regime(company, company_identity.year_day(year))
+	if regime is None:
+		notes.append(StepNote(REGIME_UNKNOWN, (company, year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
 	if invalid:
 		notes.append(StepNote(INVALID_RECIPIENTS, (", ".join(invalid),), open=True))

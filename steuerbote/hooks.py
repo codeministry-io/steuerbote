@@ -45,6 +45,8 @@ jinja = {
 		"steuerbote.steuerbote.about.steuerbote_pdf_generator",
 		"steuerbote.steuerbote.print_medium.steuerbote_print_medium",
 		"steuerbote.steuerbote.print_medium.steuerbote_browser_page",
+		"steuerbote.steuerbote.company_identity.steuerbote_tax_number",
+		"steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings.steuerbote_own_vat_id",
 	]
 }
 
@@ -114,6 +116,10 @@ doc_events = {
 		for doctype in ("Customer", "Supplier")
 	},
 	"Address": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_address_update"},
+	# ERiC checks a new or changed Steuernummer of the company's tax registrations in ERP-Germany when it is saved.
+	"Company": {
+		"validate": "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.check_company_tax_numbers"
+	},
 	"Sales Invoice": {"before_submit": "steuerbote.steuerbote.partner_vat_ids.check_invoice"},
 	"Journal Entry": {"on_trash": "steuerbote.steuerbote.recorded_vouchers.forget_proposed_entry"},
 	**{

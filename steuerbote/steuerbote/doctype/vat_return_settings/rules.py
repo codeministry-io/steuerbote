@@ -1,4 +1,4 @@
-"""Rules of the VAT Return Settings: Voranmeldungszeitraum per month, Dauerfristverlängerung per year.
+"""Rules of the VAT Return Settings: Voranmeldungszeitraum per month, Sondervorauszahlung per year.
 
 § 18 Absatz 2 UStG makes the Kalendervierteljahr or the Kalendermonat the Voranmeldungszeitraum, and lets
 the Finanzamt exempt a company from the Voranmeldungen altogether. A company records each change as a
@@ -7,18 +7,16 @@ one starts, across years. A change takes effect with a Kalendervierteljahr, in m
 quarter never starts in its middle. The Finanzamt sets the Voranmeldungszeitraum, so a month before the
 first rule has none, and asking for it is an error rather than a silent default.
 
-The Dauerfristverlängerung moves the deadlines by one month (§ 46 UStDV). A company that files monthly
-gets it only with a Sondervorauszahlung: „Die Fristverlängerung ist bei einem Unternehmer, der die
+The Dauerfristverlängerung moves the deadlines by one month (§ 46 UStDV). Whether a company has it on a day is
+part of its tax regime, which ERP-Germany holds by period (steuerbote/steuerbote/company_identity.py). A company that
+files monthly gets it only with a Sondervorauszahlung: „Die Fristverlängerung ist bei einem Unternehmer, der die
 Voranmeldungen monatlich zu übermitteln hat, unter der Auflage zu gewähren, dass dieser eine
-Sondervorauszahlung auf die Steuer eines jeden Kalenderjahres entrichtet“ (§ 47 Absatz 1 UStDV), so a
-Sondervorauszahlung without the Dauerfristverlängerung is refused. Each year has its own row; a year
-without one keeps the deadlines without the extension, which is the earlier of the two.
+Sondervorauszahlung auf die Steuer eines jeden Kalenderjahres entrichtet“ (§ 47 Absatz 1 UStDV). The amount is
+the filing's, so it stays here, one row per year.
 
 The Zusammenfassende Meldung has a rhythm of its own (§ 18a UStG), which the company records as rules of
 steuerbote.zm.rhythm: from a year and month on monthly, quarterly or yearly, until the next rule. zm_rule() and
-check_zm_rules() read them and report a broken rule with the template of the core. The confirmation of the
-USt-IdNrn. of its customers asks with the company's own German USt-IdNr. (§ 18e Nr. 1 UStG; UStAE 18e.1
-Abs. 1), which own_vat_id() takes from the settings or else from the Tax ID of the company.
+check_zm_rules() read them and report a broken rule with the template of the core.
 
 Messages are English templates with positional placeholders. SettingsError keeps the template and its
 values apart, so the Frappe layer can translate the template before formatting it. This module is pure
@@ -34,8 +32,6 @@ from enum import Enum
 
 from steuerbote.ustva.period import Period, Rhythm
 from steuerbote.ustva.rounding import CENT, ZERO, require_decimal
-from steuerbote.vatid.ustid import has_german_check_digit, is_german
-from steuerbote.vatid.ustid import normalize as normalize_vat_id
 from steuerbote.zm import rhythm as zm_rhythm
 from steuerbote.zm.errors import ZmError
 
@@ -49,13 +45,8 @@ NO_VORANMELDUNG_DUE = "No Voranmeldung is due for month {1} of {0}."
 NO_RULE_YET = (
 	"No filing period is set for month {1} of {0}: enter the Voranmeldungszeitraum the Finanzamt set."
 )
-DUPLICATE_PREPAYMENT = "The Dauerfristverlängerung of {0} is entered twice."
+DUPLICATE_PREPAYMENT = "The Sondervorauszahlung of {0} is entered twice."
 NOT_IN_CENTS = "The Sondervorauszahlung of {0} must be an amount in cents, not {1}."
-SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
-	"The Sondervorauszahlung of {0} requires the Dauerfristverlängerung of that year."
-)
-NOT_A_GERMAN_VAT_ID = "{0} is not a German USt-IdNr.: DE and nine digits."
-WRONG_VAT_ID_CHECK_DIGIT = "{0} is not a valid German USt-IdNr.: its check digit, the last digit, is wrong."
 MESSAGES = (
 	NOT_A_YEAR,
 	NOT_A_FILING_PERIOD,
@@ -65,9 +56,6 @@ MESSAGES = (
 	NO_RULE_YET,
 	DUPLICATE_PREPAYMENT,
 	NOT_IN_CENTS,
-	SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,
-	NOT_A_GERMAN_VAT_ID,
-	WRONG_VAT_ID_CHECK_DIGIT,
 )
 
 
@@ -113,23 +101,16 @@ class PeriodRule:
 
 @dataclass(frozen=True, slots=True)
 class Prepayment:
-	"""The Dauerfristverlängerung of a year and the Sondervorauszahlung that comes with it."""
+	"""The Sondervorauszahlung of a year."""
 
 	year: int
-	dauerfristverlaengerung: bool = False
 	sondervorauszahlung: Decimal = ZERO
 
 	def __post_init__(self) -> None:
 		_require_year(self.year)
-		if not isinstance(self.dauerfristverlaengerung, bool):
-			raise TypeError(
-				f"dauerfristverlaengerung must be a bool, not {type(self.dauerfristverlaengerung).__name__}"
-			)
 		amount = require_decimal(self.sondervorauszahlung)
 		if not amount.is_finite() or amount != amount.quantize(CENT):
 			raise SettingsError(NOT_IN_CENTS, self.year, amount)
-		if amount and not self.dauerfristverlaengerung:
-			raise SettingsError(SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, self.year)
 
 
 def rhythm_for(rules: Iterable[PeriodRule], year: int, month: int) -> Rhythm:
@@ -156,26 +137,6 @@ def periods_of(rules: Iterable[PeriodRule], year: int) -> list[Period]:
 			if period not in periods:
 				periods.append(period)
 	return periods
-
-
-def has_dauerfrist(prepayments: Iterable[Prepayment], year: int) -> bool:
-	return any(prepayment.year == year and prepayment.dauerfristverlaengerung for prepayment in prepayments)
-
-
-def carried_dauerfrist(prepayments: Iterable[Prepayment], year: int) -> int | None:
-	"""The year whose Dauerfristverlängerung may still hold in ``year``, which has no row: the latest earlier row, when
-	it has the extension. „Die Fristverlängerung gilt solange, bis Sie gegenüber dem Finanzamt erklären, dass Sie die
-	Fristverlängerung nicht mehr in Anspruch nehmen wollen oder das Finanzamt die Fristverlängerung widerruft“
-	(Anleitung USt 5 E, § 46 UStDV); a row without the extension ends it. None where the year has a row or nothing is
-	carried."""
-	prepayments = tuple(prepayments)
-	if any(prepayment.year == year for prepayment in prepayments):
-		return None
-	earlier = [prepayment for prepayment in prepayments if prepayment.year < year]
-	if not earlier:
-		return None
-	latest = max(earlier, key=lambda prepayment: prepayment.year)
-	return latest.year if latest.dauerfristverlaengerung else None
 
 
 def sondervorauszahlung(prepayments: Iterable[Prepayment], year: int) -> Decimal:
@@ -211,18 +172,6 @@ def check_zm_rules(rules: Iterable[zm_rhythm.Rule]) -> None:
 		zm_rhythm.check_rules(rules)
 	except ZmError as error:
 		raise SettingsError(error.template, *error.values) from None
-
-
-def own_vat_id(value: str | None, company_tax_id: str | None) -> str | None:
-	"""The company's own German USt-IdNr. as the confirmation writes it: the one entered or, without one, the
-	Tax ID of the company if that is a German USt-IdNr.; None when there is neither."""
-	if value:
-		if not is_german(value):
-			raise SettingsError(NOT_A_GERMAN_VAT_ID, value)
-		if not has_german_check_digit(value):
-			raise SettingsError(WRONG_VAT_ID_CHECK_DIGIT, normalize_vat_id(value))
-		return normalize_vat_id(value)
-	return normalize_vat_id(company_tax_id) if has_german_check_digit(company_tax_id) else None
 
 
 def _filing_rhythm(value: FilingRhythm | str) -> FilingRhythm:

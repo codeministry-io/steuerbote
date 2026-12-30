@@ -582,23 +582,24 @@ def datenlieferant_defaults(settings: Row, company: Row) -> dict[str, str]:
 	return defaults
 
 
-def filer(settings: Row) -> ustva_xml.Filer:
-	"""The company as ELSTER names it, from its VAT Return Settings.
+def filer(settings: Row, steuernummer: str, wid_nr: str | None = None) -> ustva_xml.Filer:
+	"""The company as ELSTER names it: the 13-digit Steuernummer and the W-IdNr. of its tax registrations, and the
+	Datenlieferant of its VAT Return Settings.
 
 	Without a name of its own, the Datenlieferant carries the name of the company.
 	"""
 	datenlieferant = {attribute: settings.get(field) for attribute, field in DATENLIEFERANT_FIELDS.items()}
 	return ustva_xml.Filer(
-		steuernummer=settings.get("elster_tax_number") or "",
+		steuernummer=steuernummer or "",
 		**{**datenlieferant, "name": datenlieferant["name"] or settings.get("company")},
-		wid_nr=settings.get("wid_nr"),
+		wid_nr=wid_nr,
 	)
 
 
-def check_wid_nr(settings: Row, year: int) -> None:
-	"""Refuse before Prüfen, Testsenden or Senden the W-IdNr. of the settings that the XML of the year would refuse:
+def check_wid_nr(wid_nr: str | None, year: int) -> None:
+	"""Refuse before Prüfen, Testsenden or Senden the W-IdNr. of the company that the XML of the year would refuse:
 	from 2027 one without its Unterscheidungsmerkmal (UStVA-2027.xsd)."""
-	ustva_xml.schema_for(year).wid_nr(ustva_xml.normalized_wid_nr(settings.get("wid_nr")))
+	ustva_xml.schema_for(year).wid_nr(ustva_xml.normalized_wid_nr(wid_nr))
 
 
 def voranmeldung(return_: Row, period: Period, reported_before: Iterable[str] = ()) -> ustva_xml.Voranmeldung:

@@ -21,6 +21,7 @@ from steuerbote.deadlines.annual import (
 	annual_obligations,
 )
 from steuerbote.deadlines.obligations import (
+	Extension,
 	Kind,
 	Obligation,
 	first_voranmeldungszeitraum,
@@ -48,6 +49,7 @@ __all__ = [
 	"AnnualYear",
 	"CompanyRules",
 	"Deadline",
+	"Extension",
 	"Filing",
 	"Kind",
 	"Note",

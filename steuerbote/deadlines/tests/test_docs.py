@@ -13,6 +13,7 @@ from unittest import TestCase
 from steuerbote.deadlines import (
 	AnnualRules,
 	AnnualYear,
+	Extension,
 	Kind,
 	Status,
 	annual,
@@ -23,7 +24,7 @@ from steuerbote.deadlines import (
 )
 from steuerbote.hgb.size import SizeClass
 from steuerbote.steuerbote.doctype.annual_filing_settings import rules as annual_settings
-from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule, Prepayment
+from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.zm import rhythm as zm_rhythm
 
@@ -34,7 +35,11 @@ MODULE = ROOT / "steuerbote" / "steuerbote"
 TRANSLATIONS = ROOT / "steuerbote" / "translations" / "de.csv"
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 MONTHLY = (PeriodRule(2026, "monthly"),)
-DAUERFRIST_2026 = (Prepayment(2026, dauerfristverlaengerung=True),)
+NONE = (Extension(date(2020, 1, 1), None, False),)
+DAUERFRIST_2026 = (
+	Extension(date(2020, 1, 1), date(2025, 12, 31), False),
+	Extension(date(2026, 1, 1), date(2026, 12, 31), True),
+)
 CHRISTMAS_2026 = frozenset({date(2026, 12, 25), date(2026, 12, 26)})
 UNTIL = date(2027, 12, 31)
 
@@ -46,9 +51,9 @@ def due(found, label: str) -> date:
 
 # The day each example of the docs falls due, as the core computes it.
 EXAMPLES = {
-	"Voranmeldung Oktober 2026": lambda: due(voranmeldungen(MONTHLY, (), UNTIL), "Oktober 2026"),
+	"Voranmeldung Oktober 2026": lambda: due(voranmeldungen(MONTHLY, NONE, UNTIL), "Oktober 2026"),
 	"Voranmeldung Dezember 2026, der 10. Januar ist ein Sonntag": lambda: due(
-		voranmeldungen(MONTHLY, (), UNTIL), "Dezember 2026"
+		voranmeldungen(MONTHLY, NONE, UNTIL), "Dezember 2026"
 	),
 	"Voranmeldung November 2026 mit Dauerfristverlängerung": lambda: due(
 		voranmeldungen(MONTHLY, DAUERFRIST_2026, UNTIL), "November 2026"
@@ -65,7 +70,10 @@ EXAMPLES = {
 		"November 2026",
 	),
 	"Sondervorauszahlung 2027": lambda: due(
-		sondervorauszahlungen((PeriodRule(2027, "monthly"),), (Prepayment(2027, True),), UNTIL), "2027"
+		sondervorauszahlungen(
+			(PeriodRule(2027, "monthly"),), (Extension(date(2027, 1, 1), date(2027, 12, 31), True),), UNTIL
+		),
+		"2027",
 	),
 	"Sondervorauszahlung 2026, die Voranmeldungen beginnen im April": lambda: due(
 		sondervorauszahlungen(

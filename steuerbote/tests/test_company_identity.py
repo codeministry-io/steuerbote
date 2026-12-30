@@ -1,0 +1,272 @@
+"""The identity of a company as the filings read it from ERP-Germany (steuerbote/steuerbote/company_identity.py): the
+Steuernummer in the 13 digits of ELSTER for every state, by the one conversion of the family (erp_germany.tax_ids),
+the scope and the Finanzamt a filing goes under, the tax regime in three states, the private data past permission
+level 1 only for what builds a filing, ERiC's check of a new Steuernummer when the company is saved, and the
+Voranmeldung that holds where the regime is unknown or by received consideration."""
+
+from datetime import date
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.company_identity import Scope
+from steuerbote.steuerbote.doctype.elster_transmission.transmission import filing_day, vat_return_tax_number
+from steuerbote.steuerbote.doctype.vat_return.vat_return import has_dauerfrist, period_regime
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
+from steuerbote.tests.helpers import (
+	make_account,
+	make_company,
+	make_mapping,
+	make_settings,
+	make_user,
+	post_journal_entry,
+	regime_rows,
+	set_identity,
+	tax_number_row,
+)
+from steuerbote.ustva import Period
+from steuerbote.ustva.obligations import PeriodRegime
+
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
+
+COMPANY = "Steuerbote Test Identität GmbH"
+STATES_COMPANY = "Steuerbote Test Bundesländer GmbH"
+ACCOUNTANT = "steuerbote-identitaet-buchhaltung@example.com"
+AFTER_2026 = "2027-01-04 09:00:00"
+ERIC_CHECK = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.steuernummer_valid"
+
+# One invented Steuernummer per state, as the Finanzamt prints it and in the 13 digits of ELSTER: the examples the
+# conversion of Steuerbote was tested with before ERP-Germany took it over, which it must convert alike.
+EXAMPLES = {
+	"Baden-Württemberg": ("12/345/67890", "2812034567890"),
+	"Bayern": ("123/456/78901", "9123045678901"),
+	"Berlin": ("21/345/67890", "1121034567890"),
+	"Brandenburg": ("048/123/45678", "3048012345678"),
+	"Bremen": ("71/345/67890", "2471034567890"),
+	"Hamburg": ("41/345/67890", "2241034567890"),
+	"Hessen": ("012/345/67890", "2612034567890"),
+	"Mecklenburg-Vorpommern": ("081/234/56789", "4081023456789"),
+	"Niedersachsen": ("51/345/67890", "2351034567890"),
+	"Nordrhein-Westfalen": ("123/4567/8901", "5123045678901"),
+	"Rheinland-Pfalz": ("61/345/67890", "2761034567890"),
+	"Saarland": ("012/345/67890", "1012034567890"),
+	"Sachsen": ("201/234/56789", "3201023456789"),
+	"Sachsen-Anhalt": ("101/234/56789", "3101023456789"),
+	"Schleswig-Holstein": ("81/345/67890", "2181034567890"),
+	"Thüringen": ("151/234/56789", "4151023456789"),
+}
+ACCOUNTS = {
+	"8400": ("Erlöse 19 % USt", "Income"),
+	"1776": ("Umsatzsteuer 19 %", "Liability"),
+	"1400": ("Forderungen aus Lieferungen und Leistungen", "Asset"),
+}
+
+
+class IntegrationTestCompanyIdentity(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_company(COMPANY, "STID")
+		cls.account = {
+			number: make_account(COMPANY, number, name, root_type)
+			for number, (name, root_type) in ACCOUNTS.items()
+		}
+		with patch(ERIC_CHECK, return_value=None):
+			make_settings(
+				COMPANY, [(2026, "monthly", 1)], street="Hauptstraße 1", postal_code="80331", city="München"
+			)
+		make_mapping(COMPANY)
+		make_company(STATES_COMPANY, "STBL")
+
+	def setUp(self):
+		super().setUp()
+		self.enterContext(patch(ERIC_CHECK, return_value=None))
+
+	def restore_identity(self) -> None:
+		self.addCleanup(
+			set_identity,
+			COMPANY,
+			tax_registrations=[tax_number_row()],
+			tax_regimes=regime_rows(),
+			tax_id=None,
+		)
+
+	def test_every_state_converts_its_steuernummer_as_before(self):
+		"""ERP-Germany fills the 13 digits when the company is saved, and the filings take them; for the example of each
+		state they are the digits the conversion of Steuerbote gave."""
+		for state, (notice, elster) in EXAMPLES.items():
+			with self.subTest(state=state):
+				set_identity(STATES_COMPANY, tax_registrations=[tax_number_row(notice, state)])
+				found = company_identity.tax_number(STATES_COMPANY, date(2026, 6, 30), Scope.VAT)
+				self.assertEqual((found.number, found.elster), (notice, elster))
+				self.assertEqual(company_identity.elster_tax_number(state, notice), elster)
+
+	def test_a_filing_takes_the_number_of_its_scope_else_the_one_for_all_taxes(self):
+		"""Two Steuernummern at different Finanzämter: the Voranmeldung goes under that for VAT, the
+		Körperschaftsteuererklärung under that for income and trade taxes, each to its Finanzamt."""
+		self.restore_identity()
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(scope="VAT", tax_office="Finanzamt Musterstadt"),
+				tax_number_row(
+					"181/815/08155", scope="Income and Trade Taxes", tax_office="Finanzamt Beispielstadt"
+				),
+			],
+		)
+		day = date(2026, 12, 31)
+		vat = company_identity.tax_number(COMPANY, day, Scope.VAT)
+		income = company_identity.tax_number(COMPANY, day, Scope.INCOME)
+		self.assertEqual(
+			(vat.elster, vat.tax_office, vat.tax_office_number),
+			("9123045678901", "Finanzamt Musterstadt", "9123"),
+		)
+		self.assertEqual(
+			(income.elster, income.tax_office, income.tax_office_number),
+			("9181081508155", "Finanzamt Beispielstadt", "9181"),
+		)
+		set_identity(COMPANY, tax_registrations=[tax_number_row()])
+		self.assertEqual(company_identity.tax_number(COMPANY, day, Scope.INCOME).elster, "9123045678901")
+
+	def test_a_number_counts_on_the_days_of_its_validity(self):
+		self.restore_identity()
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_from="2020-01-01", valid_to="2026-06-30"),
+				tax_number_row("181/815/08155", valid_from="2026-07-01"),
+			],
+		)
+		self.assertEqual(
+			company_identity.tax_number(COMPANY, date(2026, 6, 30), Scope.VAT).elster, "9123045678901"
+		)
+		self.assertEqual(
+			company_identity.tax_number(COMPANY, date(2026, 7, 1), Scope.VAT).elster, "9181081508155"
+		)
+		self.assertIsNone(company_identity.tax_number(COMPANY, date(2019, 12, 31), Scope.VAT))
+		with self.assertRaisesRegex(frappe.ValidationError, "has no Steuernummer for VAT"):
+			company_identity.required_tax_number(COMPANY, date(2019, 12, 31), Scope.VAT)
+
+	def test_the_transmission_goes_to_the_finanzamt_of_the_last_day_of_the_period(self):
+		self.restore_identity()
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-06-30"),
+				tax_number_row("181/815/08155", valid_from="2026-07-01"),
+			],
+		)
+		june = frappe._dict(company=COMPANY, to_date="2026-06-30", year=2026)
+		extension = frappe._dict(company=COMPANY, year=2027)
+		self.assertEqual(filing_day(june), date(2026, 6, 30))
+		self.assertEqual(filing_day(extension), date(2027, 1, 1))
+		self.assertEqual(vat_return_tax_number(COMPANY, filing_day(june)), "9123045678901")
+		self.assertEqual(vat_return_tax_number(COMPANY, filing_day(extension)), "9181081508155")
+
+	def test_a_filing_reads_the_steuernummer_for_a_user_who_may_not_see_it(self):
+		"""An Accounts User may make a Voranmeldung but not read permission level 1 of Company: what builds the filing
+		reads the number past it, what shows it to the user does not."""
+		make_user(ACCOUNTANT, "Accounts User")
+		day = date(2026, 6, 30)
+		with self.set_user(ACCOUNTANT):
+			self.assertEqual(company_identity.tax_number(COMPANY, day, Scope.VAT).elster, "9123045678901")
+			self.assertIsNone(company_identity.tax_number_for_display(COMPANY, day, Scope.VAT))
+		self.assertEqual(
+			company_identity.tax_number_for_display(COMPANY, day, Scope.VAT).number, "123/456/78901"
+		)
+
+	def test_the_regime_has_three_states(self):
+		self.restore_identity()
+		set_identity(
+			COMPANY, tax_regimes=regime_rows(extended=[2026], received=[2027], first=2026, last=2027)
+		)
+		self.assertEqual(
+			company_identity.regime(COMPANY, date(2026, 3, 1)),
+			company_identity.Regime(
+				small_business=False, received_consideration=False, permanent_extension=True
+			),
+		)
+		self.assertTrue(company_identity.regime(COMPANY, date(2027, 3, 1)).received_consideration)
+		self.assertIsNone(company_identity.regime(COMPANY, date(2025, 12, 31)))
+		self.assertEqual(period_regime(COMPANY, Period.month(2026, 3)), PeriodRegime(False, True))
+		self.assertIsNone(period_regime(COMPANY, Period.month(2028, 1)))
+		self.assertTrue(has_dauerfrist(COMPANY, Period.month(2026, 3)))
+		self.assertFalse(has_dauerfrist(COMPANY, Period.month(2027, 3)))
+		self.assertFalse(has_dauerfrist(COMPANY, Period.month(2028, 1)))
+		self.assertEqual(
+			[
+				(period.first, period.last, period.regime.permanent_extension)
+				for period in company_identity.regimes(COMPANY)
+			],
+			[(date(2026, 1, 1), date(2026, 12, 31), True), (date(2027, 1, 1), date(2027, 12, 31), False)],
+		)
+
+	def new_return(self, month: int):
+		doc = frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": COMPANY,
+				"year": 2026,
+				"rhythm": "monthly",
+				"period_index": month,
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "VAT Return", doc.name, force=True)
+		return doc
+
+	def calculated(self, month: int):
+		a = self.account
+		post_journal_entry(
+			COMPANY, f"2026-{month:02d}-10", [(a["1400"], 119, 0), (a["8400"], 0, 100), (a["1776"], 0, 19)]
+		)
+		doc = self.new_return(month)
+		doc.calculate()
+		doc.reload()
+		return doc
+
+	def test_a_voranmeldung_whose_regime_is_unknown_holds_and_keeps_the_earlier_deadline(self):
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=regime_rows(first=2027, last=2027))
+		doc = self.calculated(5)
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		self.assertIn("BESTEUERUNG-UNBEKANNT", [row.code for row in doc.hints])
+		self.assertEqual(str(doc.deadline), "2026-06-10")
+
+	def test_a_voranmeldung_by_received_consideration_holds(self):
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=regime_rows(received=[2026]))
+		doc = self.calculated(6)
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		self.assertIn("IST-VERSTEUERUNG", [row.code for row in doc.hints])
+
+	def test_the_dauerfristverlaengerung_of_the_regime_moves_the_deadline(self):
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2026]))
+		self.assertEqual(str(self.new_return(7).deadline), "2026-09-10")
+
+	def test_eric_checks_a_new_or_changed_steuernummer_when_the_company_is_saved(self):
+		self.restore_identity()
+		with patch(ERIC_CHECK, return_value=False) as checked:
+			with self.assertRaisesRegex(
+				frappe.ValidationError, "ERiC refuses the Steuernummer 181/815/08155"
+			):
+				set_identity(COMPANY, tax_registrations=[tax_number_row("181/815/08155")])
+			checked.assert_called_once_with("9181081508155")
+		with patch(ERIC_CHECK, return_value=False) as checked:
+			set_identity(COMPANY, business_purpose="Beratung")
+			checked.assert_not_called()
+
+	def test_the_own_vat_id_is_the_tax_id_of_the_company_with_a_check_digit_that_fits(self):
+		self.restore_identity()
+		set_identity(COMPANY, tax_id="de 987 654 328")
+		self.assertEqual(own_vat_id(COMPANY), "DE987654328")
+		set_identity(COMPANY, tax_id="DE987654321")
+		self.assertIsNone(own_vat_id(COMPANY))
+		set_identity(COMPANY, tax_id="ATU12345678")
+		self.assertIsNone(own_vat_id(COMPANY))
+		set_identity(COMPANY, tax_id=None)
+		self.assertIsNone(own_vat_id(COMPANY))
