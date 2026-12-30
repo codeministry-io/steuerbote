@@ -119,6 +119,7 @@ MOVE_SAVEPOINT = "steuerbote_identity_move"
 MANAGER = "System Manager"
 ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
+DESCRIBE = "erp_germany.identity.describe"
 MINIMUM = (
 	"ERP-Germany with the legal and tax identity of a company (main at 094ac787f73c58843fc70c638847e14f70ec7acd or a "
 	"release that contains it)"
@@ -282,6 +283,7 @@ def move(company: str) -> Moved:
 		tables={table: [row.as_dict() for row in doc.get(table) or []] for table in TABLES},
 		register_courts=courts,
 		vat_id_registration=identity_move.VAT_ID in _kinds(),
+		derived_marker_tables=derived_marker_tables(),
 	)
 	found = identity_move.plan(old, target)
 	if found.empty:
@@ -470,3 +472,14 @@ def _children(doctype: str, parenttype: str, company: str, fields: tuple[str, ..
 
 def _period_rule_years(company: str) -> list[int]:
 	return [row["year"] for row in _children("VAT Return Period Rule", VAT_SETTINGS, company, ("year",))]
+
+
+def derived_marker_tables() -> frozenset[str]:
+	"""The tables on which ERP-Germany offers its mark of a derived first day, by describe()["row_fields"]; none where
+	the installed version does not describe it."""
+	try:
+		described = frappe.get_attr(DESCRIBE)()
+	except Exception:
+		return frozenset()
+	fields = (described.get("row_fields") or {}) if isinstance(described, dict) else {}
+	return frozenset(fields.get(identity_move.FIRST_DAY_DERIVED) or ())

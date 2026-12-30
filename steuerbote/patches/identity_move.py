@@ -152,6 +152,9 @@ class Target:
 	"""The options of register_court where it is a select, None where it is text."""
 	vat_id_registration: bool = False
 	"""Whether the tax registrations of ERP-Germany offer the kind VAT ID, the own USt-IdNr. ahead of tax_id."""
+	derived_marker_tables: frozenset[str] = frozenset()
+	"""The tables whose rows ERP-Germany marks as having a derived first day (FIRST_DAY_DERIVED), as describe() lists
+	them under row_fields."""
 
 
 @dataclass
@@ -191,7 +194,21 @@ def plan(old: Old, target: Target) -> Plan:
 	_registrations(old, target, result)
 	_regimes(old, target, result)
 	_people(old, target, result)
+	_mark_derived(target, result)
 	return result
+
+
+# ERP-Germany's mark on a row whose first day a move derived, until a person confirms it.
+FIRST_DAY_DERIVED = "first_day_derived"
+
+
+def _mark_derived(target: Target, result: Plan) -> None:
+	"""The registrations the move writes start on the derived first day (first_day), so they carry ERP-Germany's mark
+	where its tax registrations offer it. The other tables carry what 0.16 held: officers, shareholders and
+	Betriebsstätten their own first days, the tax regime the calendar years it stated."""
+	if "tax_registrations" in target.derived_marker_tables:
+		for row in result.rows.get("tax_registrations", ()):
+			row[FIRST_DAY_DERIVED] = 1
 
 
 def _text(value: object) -> str:
