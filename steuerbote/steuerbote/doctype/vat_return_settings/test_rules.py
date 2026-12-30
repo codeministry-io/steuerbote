@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError
+from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
@@ -50,6 +51,19 @@ class PeriodRuleTest(TestCase):
 				self.assertRaisesRegex(SettingsError, "can only change in month 1, 4, 7 or 10"),
 			):
 				PeriodRule(2026, "quarterly", month)  # type: ignore[arg-type]
+
+	def test_the_first_rule_of_a_company_starts_in_the_month_its_duty_begins(self):
+		"""§ 18 Abs. 2 Satz 4 UStG and Abschnitt 18.7 Abs. 1 UStAE: the Voranmeldungen begin with the activity, so the
+		first rule of a company may start in any month; every later change starts with a Kalendervierteljahr."""
+		for month in range(1, 13):
+			self.assertEqual(PeriodRule(2026, "monthly", month, first=True).start, (2026, month))
+		for month in (0, 13, True, "5", None):
+			with self.subTest(month=month), self.assertRaisesRegex(SettingsError, "is not a month"):
+				PeriodRule(2026, "monthly", month, first=True)  # type: ignore[arg-type]
+		rules = [PeriodRule(2026, "monthly", 5, first=True)]
+		self.assertEqual(
+			[period.start for period in periods_of(rules, 2026)][:2], [date(2026, 5, 1), date(2026, 6, 1)]
+		)
 
 	def test_the_year_has_four_digits(self):
 		for year in (0, 26, 999, 10000, True, 2026.0, "2026", None):
@@ -159,6 +173,19 @@ class PrepaymentTest(TestCase):
 		"""Whether the extension holds is the tax regime of the company in ERP-Germany, not a value of this row."""
 		with self.assertRaises(TypeError):
 			Prepayment(2026, dauerfristverlaengerung=True)  # type: ignore[call-arg]
+
+	def test_the_first_rule_of_a_company_starts_in_the_month_its_duty_begins(self):
+		"""§ 18 Abs. 2 Satz 4 UStG and Abschnitt 18.7 Abs. 1 UStAE: the Voranmeldungen begin with the activity, so the
+		first rule of a company may start in any month; every later change starts with a Kalendervierteljahr."""
+		for month in range(1, 13):
+			self.assertEqual(PeriodRule(2026, "monthly", month, first=True).start, (2026, month))
+		for month in (0, 13, True, "5", None):
+			with self.subTest(month=month), self.assertRaisesRegex(SettingsError, "is not a month"):
+				PeriodRule(2026, "monthly", month, first=True)  # type: ignore[arg-type]
+		rules = [PeriodRule(2026, "monthly", 5, first=True)]
+		self.assertEqual(
+			[period.start for period in periods_of(rules, 2026)][:2], [date(2026, 5, 1), date(2026, 6, 1)]
+		)
 
 	def test_the_year_has_four_digits(self):
 		with self.assertRaisesRegex(SettingsError, "is not a four-digit year"):

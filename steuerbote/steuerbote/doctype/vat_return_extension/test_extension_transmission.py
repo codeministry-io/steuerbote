@@ -15,9 +15,11 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import getdate
 
 from steuerbote.dauerfrist import form as dauerfrist_form
+from steuerbote.deadlines.obligations import Kind
 from steuerbote.eric import secrets
 from steuerbote.eric.datenart import ustva
 from steuerbote.eric.result import ERROR, HINT, UNKNOWN_MESSAGE, Message, Operation, Outcome
+from steuerbote.steuerbote import deadlines
 from steuerbote.steuerbote.doctype.vat_return_extension.test_vat_return_extension import (
 	money,
 	prepayments,
@@ -25,7 +27,7 @@ from steuerbote.steuerbote.doctype.vat_return_extension.test_vat_return_extensio
 )
 from steuerbote.steuerbote.doctype.vat_return_extension.vat_return_extension import VATReturnExtension
 from steuerbote.steuerbote.print_format.umsatzsteuer_voranmeldung.test_umsatzsteuer_voranmeldung import cells
-from steuerbote.tests.helpers import make_company, make_settings, make_user
+from steuerbote.tests.helpers import make_company, make_settings, make_user, set_identity, tax_number_row
 from steuerbote.tests.transmitting import (
 	CERTIFICATE,
 	IS_JOB_ENQUEUED,
@@ -50,6 +52,12 @@ COMPANY = "Steuerbote Test DFV-Übermittlung GmbH"
 BASE_BY_HAND = {"base_override": 44000, "base_override_reason": "Voranmeldungen 2025 im Altsystem"}
 # Files quarterly from 2026 and applies for the Dauerfristverlängerung from January 2026.
 QUARTERLY_COMPANY = "Steuerbote Test DFV-Antrag GmbH"
+# Founded on 12 May 2026, files monthly from May with its Steuernummer and tax regime from the day it began.
+FOUNDED_COMPANY = "Steuerbote Test DFV-Gründung GmbH"
+FOUNDED_ON = date(2026, 5, 12)
+# Founded on 12 May 2026, files monthly from May with its Steuernummer and tax regime from the day it began.
+FOUNDED_COMPANY = "Steuerbote Test DFV-Gründung GmbH"
+FOUNDED_ON = date(2026, 5, 12)
 ADDRESS = {"street": "Hauptstraße 1", "postal_code": "80331", "city": "München"}
 ACCOUNTS_USER = "steuerbote-dfv-uebermittlung@example.com"
 # The form of TransferTicketSType in headerbasis_datentypen.xsd, invented.
@@ -72,6 +80,22 @@ class TestExtensionTransmission(Transmitting, IntegrationTestCase):
 		make_company(QUARTERLY_COMPANY, "SDUA")
 		make_settings(QUARTERLY_COMPANY, [(2026, "quarterly", 1)], filer_name=QUARTERLY_COMPANY, **ADDRESS)
 		make_user(ACCOUNTS_USER, "Accounts User")
+		make_company(FOUNDED_COMPANY, "SDUG")
+		frappe.db.set_value("Company", FOUNDED_COMPANY, "date_of_establishment", FOUNDED_ON)
+		make_settings(FOUNDED_COMPANY, [(2026, "monthly", 5)], filer_name=FOUNDED_COMPANY, **ADDRESS)
+		set_identity(
+			FOUNDED_COMPANY,
+			tax_registrations=[tax_number_row(valid_from=str(FOUNDED_ON))],
+			tax_regimes=[
+				{
+					"from_date": str(FOUNDED_ON),
+					"to_date": "2026-12-31",
+					"small_business": 0,
+					"vat_taxation": "Agreed Consideration",
+					"permanent_extension": 0,
+				}
+			],
+		)
 
 	def form(self, company: str = COMPANY, year: int = 2026, **fields):
 		doc = frappe.get_doc({"doctype": DOCTYPE, "company": company, "year": year, **fields}).insert()
@@ -219,6 +243,30 @@ class TestExtensionTransmission(Transmitting, IntegrationTestCase):
 		printed = cells(frappe.get_print(DOCTYPE, doc.name, print_format=PRINT_FORMAT, no_letterhead=1))
 		self.assertIn("Abgegeben über | ERiC |", printed)
 		self.assertIn(f"Transferticket | {TICKET} |", printed)
+
+	def test_a_company_founded_on_12_may_sends_its_antrag_and_records_the_extension_from_that_day(self):
+		"""The first rule of a company starts in the month it began (§ 18 Abs. 2 Satz 4 UStG): founded on 12 May, the
+		company files monthly from May, its form asks about 12 May, ELSTER accepts it, the extension is recorded from
+		12 May to 31 December, and no Voranmeldung is owed before May."""
+		self.use_runtime()
+		# The test companies have no chart of accounts, which saving a Company otherwise completes.
+		self.addCleanup(setattr, frappe.local.flags, "ignore_chart_of_accounts", False)
+		frappe.local.flags.ignore_chart_of_accounts = True
+		doc = self.calculated(FOUNDED_COMPANY, antrag=1, first_month=5, **BASE_BY_HAND)
+		self.assertEqual(doc.status, "Bereit")
+		transmission, _, _ = self.transmitted(doc, "send", FakeEric(), self.stash(doc))
+		self.assertEqual((doc.docstatus, doc.status, transmission.outcome), (1, "Abgegeben", "accepted"))
+		self.assertEqual(transmission.steuernummer, "9123045678901")
+		regime = frappe.get_attr("erp_germany.identity.tax_regime")
+		self.assertTrue(regime(FOUNDED_COMPANY, FOUNDED_ON)["permanent_extension"])
+		self.assertTrue(regime(FOUNDED_COMPANY, date(2026, 12, 31))["permanent_extension"])
+		owed = [
+			deadline.period.start
+			for deadline in deadlines.company_deadlines(FOUNDED_COMPANY, date(2026, 6, 1), 400)
+			if deadline.kind is Kind.VORANMELDUNG
+		]
+		self.assertTrue(owed)
+		self.assertGreaterEqual(min(owed), date(2026, 5, 1))
 
 	def test_senden_needs_the_permission_to_submit(self):
 		self.use_runtime()

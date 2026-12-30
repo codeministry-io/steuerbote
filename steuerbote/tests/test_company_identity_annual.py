@@ -11,7 +11,7 @@ from frappe.tests import IntegrationTestCase
 from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.company_identity import Scope
 from steuerbote.steuerbote.doctype.annual_filing_settings.rules import LegalForm, ShareholderKind
-from steuerbote.steuerbote.doctype.annual_vat_return.annual_vat_return import regime_findings
+from steuerbote.steuerbote.doctype.annual_vat_return.annual_vat_return import regime_findings, switch_day_of
 from steuerbote.tests.helpers import (
 	ELSTER_TAX_NUMBER,
 	change_identity,
@@ -289,3 +289,21 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 		)
 		self.assertEqual(unknown.template, company_identity.REGIME_UNKNOWN)
 		self.assertIn("Legal and Tax of the company {0}", unknown.template)
+
+	def test_kz136_takes_the_day_of_the_switch_and_refuses_another(self):
+		"""In a year partly of a Kleinunternehmer Kz 136 takes the day of the switch the regime knows; an empty or
+		another day is an error, so that the return never contradicts the regime."""
+		partly = company_identity.YearRegime(company_identity.YearStatus.PARTLY, switch_day=date(2026, 8, 5))
+		self.assertEqual(switch_day_of(partly, None), date(2026, 8, 5))
+		self.assertEqual(switch_day_of(partly, date(2026, 9, 1)), date(2026, 9, 1))
+		regular = company_identity.YearRegime(company_identity.YearStatus.REGULAR)
+		self.assertIsNone(switch_day_of(regular, None))
+		for kz136, codes in (
+			(date(2026, 8, 5), ["SB-KLEINUNTERNEHMER-TEILJAHR"]),
+			(date(2026, 9, 1), ["SB-KLEINUNTERNEHMER-TEILJAHR", "SB-KZ136-BESTEUERUNG"]),
+			(None, ["SB-KLEINUNTERNEHMER-TEILJAHR", "SB-KZ136-BESTEUERUNG"]),
+		):
+			with self.subTest(kz136=kz136):
+				found = regime_findings(COMPANY, 2026, partly, kz136)
+				self.assertEqual([finding.code for finding in found], codes)
+				self.assertTrue(all(finding.severity.name == "ERROR" for finding in found[1:]))

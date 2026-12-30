@@ -362,8 +362,11 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 	def test_a_year_is_small_business_only_where_every_day_of_it_is(self):
 		"""Since 2025 the status ends with the turnover that exceeds 100,000 euros (§ 19 Abs. 1 Satz 1 UStG): a regime
 		small business until July and regular from 5 August makes the year partly of a Kleinunternehmer, with the day of
-		the switch; a founding year counts from the first row of the company, and a gap is unknown."""
+		the switch; a founding year counts from the Date of Establishment, and a gap is unknown."""
 		self.restore_identity()
+		kept = frappe.db.get_value("Company", COMPANY, "date_of_establishment")
+		self.addCleanup(frappe.db.set_value, "Company", COMPANY, "date_of_establishment", kept)
+		frappe.db.set_value("Company", COMPANY, "date_of_establishment", "2025-05-01")
 		small = {"vat_taxation": "Agreed Consideration", "permanent_extension": 0}
 		set_identity(
 			COMPANY,
@@ -391,16 +394,14 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 			company_identity.year_regime(COMPANY, 2024).status, company_identity.YearStatus.UNKNOWN
 		)
 
-	def test_the_dauerfristverlaengerung_of_a_founding_year_asks_its_first_voranmeldungszeitraum(self):
-		"""A company founded on 1 July with its Steuernummer and regime from then on: the form of the year asks about 1 July,
-		not 1 January, as 0.16.3 filed it."""
+	def test_days_before_the_first_row_of_the_regime_are_unknown_unless_the_company_had_not_begun(self):
+		"""A company that exists since 2019 and enters its regime from 1 July on has an unknown first half; without a
+		Date of Establishment every day before the first row is unknown, the founding year among them."""
 		self.restore_identity()
-		founded = make_company("Steuerbote Test Gründung GmbH", "STGR")
-		self.addCleanup(frappe.delete_doc_if_exists, "VAT Return Settings", founded)
-		make_settings(founded, [(2026, "monthly", 7)])
+		kept = frappe.db.get_value("Company", COMPANY, "date_of_establishment")
+		self.addCleanup(frappe.db.set_value, "Company", COMPANY, "date_of_establishment", kept)
 		set_identity(
-			founded,
-			tax_registrations=[tax_number_row(valid_from="2026-07-01")],
+			COMPANY,
 			tax_regimes=[
 				{
 					"from_date": "2026-07-01",
@@ -410,10 +411,52 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				}
 			],
 		)
-		self.assertEqual(company_identity.extension_day(founded, 2026), date(2026, 7, 1))
-		self.assertEqual(company_identity.extension_day(founded, 2027), date(2027, 1, 1))
-		extension = frappe._dict(company=founded, year=2026, identity_day=lambda: date(2026, 7, 1))
+		for began in ("2019-03-01", None):
+			with self.subTest(began=began):
+				frappe.db.set_value("Company", COMPANY, "date_of_establishment", began)
+				found = company_identity.year_regime(COMPANY, 2026)
+				self.assertEqual(
+					(found.status, found.unknown_day), (company_identity.YearStatus.UNKNOWN, date(2026, 1, 1))
+				)
+		frappe.db.set_value("Company", COMPANY, "date_of_establishment", "2026-07-01")
+		self.assertEqual(
+			company_identity.year_regime(COMPANY, 2026).status, company_identity.YearStatus.REGULAR
+		)
+
+	def test_the_dauerfristverlaengerung_of_a_founding_year_asks_the_day_the_company_began(self):
+		"""A company founded on 12 May with its Steuernummer and regime from then on: its first rule starts in May, the
+		form of the year asks about 12 May, not 1 January, and records the extension from that day on, monthly or with
+		a quarter from April alike."""
+		self.restore_identity()
+		founded = make_company("Steuerbote Test Gründung GmbH", "STGR")
+		frappe.db.set_value("Company", founded, "date_of_establishment", "2026-05-12")
+		self.addCleanup(frappe.db.set_value, "Company", founded, "date_of_establishment", None)
+		self.addCleanup(frappe.delete_doc_if_exists, "VAT Return Settings", founded)
+		set_identity(
+			founded,
+			tax_registrations=[tax_number_row(valid_from="2026-05-12")],
+			tax_regimes=[
+				{
+					"from_date": "2026-05-12",
+					"small_business": 0,
+					"vat_taxation": "Agreed Consideration",
+					"permanent_extension": 0,
+				}
+			],
+		)
+		for rhythm, month in (("monthly", 5), ("quarterly", 4)):
+			with self.subTest(rhythm=rhythm):
+				frappe.delete_doc_if_exists("VAT Return Settings", founded)
+				make_settings(founded, [(2026, rhythm, month)])
+				self.assertEqual(company_identity.extension_day(founded, 2026), date(2026, 5, 12))
+				self.assertEqual(company_identity.extension_day(founded, 2027), date(2027, 1, 1))
+		extension = frappe._dict(company=founded, year=2026, identity_day=lambda: date(2026, 5, 12))
 		self.assertEqual(vat_return_tax_number(founded, filing_day(extension)), "9123045678901")
+		import erp_germany.identity
+
+		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME) as record:
+			company_identity.record_extension(founded, 2026, "DFV-2026-00001")
+		self.assertEqual(record.call_args.args[1:], (date(2026, 5, 12), date(2026, 12, 31)))
 
 	def test_a_filing_sent_after_a_change_of_office_goes_to_the_new_office(self):
 		"""§ 26 Satz 1 AO: the new Finanzamt is competent from the change on, for earlier periods as well. A return for

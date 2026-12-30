@@ -47,7 +47,7 @@ from steuerbote.tests.ebilanz import (
 	set_for_the_test,
 	taxonomy_root,
 )
-from steuerbote.tests.helpers import change_identity, make_user, set_identity
+from steuerbote.tests.helpers import change_identity, make_user, set_identity, tax_number_row
 from steuerbote.tests.transmitting import Transmitting
 from steuerbote.xbrl.tests import real
 
@@ -566,6 +566,25 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 				self.assertIn(text, nutzdaten)
 		(hint,) = (row for row in transmission.messages if row.code == "SIM-001")
 		self.assertIn("mit der HGB-Taxonomie 6.9", hint.text)
+
+	def test_an_e_bilanz_sent_after_a_change_of_office_names_the_new_steuernummer_throughout(self):
+		"""§ 26 Satz 1 AO: sent after the move to another Finanzamt, the E-Bilanz carries the new Steuernummer in the
+		envelope, the header and the GCD of the XBRL alike, never the one of the Bilanzstichtag."""
+		change_identity(
+			self,
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2027-01-31"),
+				tax_number_row("181/815/08155", valid_from="2027-02-01"),
+			],
+		)
+		with self.freeze_time("2027-03-01 09:00:00"):
+			doc = self.calculated()
+			transmission, _, run = self.transmitted(doc, "validate")
+		_, nutzdaten, *_ = run.call_args.args
+		self.assertIn("9181081508155", nutzdaten)
+		self.assertNotIn("9123045678901", nutzdaten)
+		self.assertEqual(transmission.status, "Erfolgreich")
 
 	def test_xbrl_exportieren_attaches_the_instance_privately(self):
 		doc = self.calculated()

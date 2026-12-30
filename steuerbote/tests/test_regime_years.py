@@ -1,11 +1,17 @@
 """The step Fristen und Erinnerung of Steuerbote einrichten names every year of filings whose tax regime is unknown,
 as a company moved from Steuerbote 0.16.3 has them where the old settings held no Kleinunternehmer status."""
 
+from datetime import date
 from unittest.mock import patch
 
 from frappe.tests import IntegrationTestCase
 
-from steuerbote.steuerbote.deadlines import years_without_regime
+from steuerbote.steuerbote.deadlines import (
+	EMAIL_LANGUAGE,
+	regime_gap_texts,
+	regime_gaps,
+	years_without_regime,
+)
 from steuerbote.tests.helpers import make_company, make_settings, regime_rows, set_identity
 
 COMPANY = "Steuerbote Test Besteuerung Jahre GmbH"
@@ -30,3 +36,15 @@ class IntegrationTestRegimeYears(IntegrationTestCase):
 		self.addCleanup(set_identity, COMPANY, tax_regimes=regime_rows())
 		set_identity(COMPANY, tax_regimes=[])
 		self.assertEqual(years_without_regime(COMPANY, 2025), [2025])
+
+	def test_names_the_next_year_from_1_november_with_the_day_from_which_nothing_is_recorded(self):
+		"""Rows end with 2026, as the move writes them: the gap of 2027 shows from 1 November 2026 on, with 1 January
+		2027 as the day to enter a row from, and the reminder says the same; no status is assumed."""
+		self.addCleanup(set_identity, COMPANY, tax_regimes=regime_rows())
+		set_identity(COMPANY, tax_regimes=regime_rows(last=2026))
+		self.assertEqual(regime_gaps(COMPANY, date(2026, 10, 31)), [])
+		self.assertEqual(regime_gaps(COMPANY, date(2026, 11, 1)), [(2027, date(2027, 1, 1))])
+		self.assertEqual(regime_gaps(COMPANY, date(2027, 1, 2)), [(2027, date(2027, 1, 1))])
+		(text,) = regime_gap_texts(COMPANY, date(2026, 12, 1), EMAIL_LANGUAGE)
+		self.assertIn("2027", text)
+		self.assertIn("01.01.2027", text)

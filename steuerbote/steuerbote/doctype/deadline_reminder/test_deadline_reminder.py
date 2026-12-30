@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import formatdate
 
 from steuerbote.steuerbote import deadlines, guards
 from steuerbote.steuerbote.doctype.deadline_reminder.deadline_reminder import reminder_name
@@ -283,7 +284,8 @@ class TestDeadlineReminder(IntegrationTestCase):
 		result = deadlines.check_setup(SimpleNamespace(company=COMPANY, today=date(2026, 11, 20)))
 		templates = {note.template: note for note in result.notes}
 		self.assertTrue(templates[deadlines.HOLIDAY_LIST_MISSING].open)
-		self.assertEqual(templates[deadlines.REGIME_UNKNOWN].values, (COMPANY, 2026))
+		regime_notes = [note.values for note in result.notes if note.template == deadlines.REGIME_UNKNOWN]
+		self.assertIn((COMPANY, 2026, formatdate("2026-01-01")), regime_notes)
 		self.assertTrue(templates[deadlines.REGIME_UNKNOWN].open)
 		self.assertIn(deadlines.RECIPIENTS_SET, templates)
 		self.assertEqual(deadlines.NO_OUTGOING_ACCOUNT in templates, not deadlines.outgoing_account())
