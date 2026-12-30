@@ -242,10 +242,11 @@ def move(company: str) -> identity_move.Plan:
 		doc.save(ignore_permissions=True)
 	except frappe.ValidationError as error:
 		frappe.local.message_log = []
-		sentences = refusals(company, found) or [
+		generic = (
 			f"{company}: ERP-Germany or ERPNext refuses the identity Steuerbote held ({type(error).__name__}); enter it "
 			"on the tab Legal and Tax of the company by hand."
-		]
+		)
+		sentences = refusals(company, found) or [generic]
 		_stop("\n".join([*sentences, REFUSED]))
 	finally:
 		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
