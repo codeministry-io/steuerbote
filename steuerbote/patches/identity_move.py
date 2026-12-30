@@ -32,6 +32,7 @@ Row = Mapping[str, object]
 
 TAX_NUMBER = "Tax Number"
 ECONOMIC_ID = "Economic ID"
+VAT_ID = "VAT ID"
 ALL_TAXES = "All Taxes"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
@@ -59,6 +60,7 @@ ANNUAL_FIELDS = {
 }
 
 CONFLICT = "conflict"
+VAT_ID_KEPT = "vat id kept"
 TO_RECORD = "to record"
 DERIVED = "derived"
 NOT_AN_OPTION = "not an option"
@@ -86,6 +88,13 @@ class Note:
 			)
 		if self.kind == DERIVED:
 			return f"{company}: {self.target}{year} derived, not copied: {self.detail}."
+		if self.kind == VAT_ID_KEPT:
+			return (
+				f"{company}: the own USt-IdNr. Steuerbote held differs from the field tax_id of the company. Until "
+				"ERP-Germany has a VAT-ID registration of its own, the Zusammenfassende Meldung and the confirmations of "
+				"USt-IdNrn. use only tax_id; the number Steuerbote held stays in the database column ust_idnr of the VAT "
+				"Return Settings."
+			)
 		return f"{company}: {self.target} does not offer the value Steuerbote held; enter it on the company by hand."
 
 
@@ -101,6 +110,12 @@ class Old:
 	shareholders: Sequence[Row] = ()
 	establishments: Sequence[Row] = ()
 	first_day: date = date(2000, 1, 1)
+	filing_years: Sequence[int] = ()
+	"""The years of the company's Voranmeldungen, Zusammenfassende Meldungen, Dauerfristverlängerungen and rules of
+	the Voranmeldungszeitraum: years whose regime the filings need."""
+	income_state: str | None = None
+	"""The Bundesland of the Steuernummer for KSt and GewSt where the VAT Return Settings name none, derived from its
+	13-digit form."""
 
 
 @dataclass(frozen=True)
@@ -111,6 +126,8 @@ class Target:
 	tables: Mapping[str, Sequence[Row]] = field(default_factory=dict)
 	register_courts: tuple[str, ...] | None = None
 	"""The options of register_court where it is a select, None where it is text."""
+	vat_id_registration: bool = False
+	"""Whether the tax registrations of ERP-Germany offer the kind VAT ID, the own USt-IdNr. ahead of tax_id."""
 
 
 @dataclass
@@ -190,7 +207,17 @@ def _fields(old: Old, target: Target, result: Plan) -> None:
 		if vat_id and not present:
 			result.fields["tax_id"] = vat_id
 		elif vat_id and present != vat_id:
-			result.notes.append(Note(CONFLICT, "tax_id"))
+			if not target.vat_id_registration:
+				result.notes.append(Note(VAT_ID_KEPT, "tax_id"))
+				return
+			rows = target.tables.get("tax_registrations") or ()
+			held = {_compact(row.get("number")) for row in rows if row.get("kind") == VAT_ID}
+			if not held:
+				result.rows.setdefault("tax_registrations", []).append(
+					{"kind": VAT_ID, "number": vat_id, "valid_from": old.first_day}
+				)
+			elif vat_id not in held:
+				result.notes.append(Note(CONFLICT, "tax_registrations"))
 
 
 def _registration(scope: str, state: object, number: object, office: object, day: date) -> dict[str, object]:
@@ -209,7 +236,16 @@ def _registrations(old: Old, target: Target, result: Plan) -> None:
 	wanted: list[dict[str, object]] = []
 	state, elster = vat.get("state"), _compact(vat.get("elster_tax_number"))
 	income = _compact(annual.get("elster_income_tax_number"))
-	if _text(vat.get("tax_number")):
+	if not _text(vat.get("tax_number")) and income and _text(annual.get("income_tax_number")):
+		income_state = _text(state) or _text(old.income_state)
+		wanted.append(
+			_registration(
+				INCOME_AND_TRADE_TAXES, income_state, annual.get("income_tax_number"), "", old.first_day
+			)
+		)
+		if not _text(state):
+			result.notes.append(Note(DERIVED, "tax_registrations", detail=STATE_FROM_ELSTER))
+	elif _text(vat.get("tax_number")):
 		if income and income != elster:
 			wanted.append(
 				_registration(VAT, state, vat.get("tax_number"), vat.get("tax_office"), old.first_day)
@@ -258,6 +294,7 @@ def _registration_elster(row: Row, vat: Row, annual: Row) -> str:
 
 
 VALID_FROM = "valid from 1 January of the first year Steuerbote holds anything of the company"
+STATE_FROM_ELSTER = "the Bundesland of the Steuernummer for KSt and GewSt from its 13-digit form"
 EXTENSION_FROM_NO_ROW = "no Dauerfristverlängerung, since Steuerbote held no row of it for the year"
 TAXATION_WITHOUT_SETTINGS = (
 	"taxation by agreed consideration, the only one Steuerbote knew, without VAT Return Settings"
@@ -274,7 +311,7 @@ def _regimes(old: Old, target: Target, result: Plan) -> None:
 		if row.get("year")
 	}
 	wanted: dict[int, dict[str, object]] = {}
-	for year in sorted(set(small) | set(extended)):
+	for year in sorted(set(small) | set(extended) | {int(found) for found in old.filing_years if found}):
 		if year not in small:
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, SMALL_BUSINESS_ROW))
 			continue
@@ -398,3 +435,36 @@ def _table(
 		result.rows[table] = wanted
 	elif {_key(row, names) for row in wanted} != {_key(row, names) for row in present}:
 		result.notes.append(Note(CONFLICT, table))
+
+
+def ordered(notes: Iterable[Note]) -> list[Note]:
+	"""The notes with the years to be recorded first, which the operator must act on before the filings of those years
+	go out."""
+	notes = list(notes)
+	return [note for note in notes if note.kind == TO_RECORD] + [
+		note for note in notes if note.kind != TO_RECORD
+	]
+
+
+# What a blocking finding of erp_germany.tax_ids.validate means, without the number, for the output of the move.
+REFUSALS = {
+	"tax_number.needs_state": "a Steuernummer in the form of the notice without its Bundesland",
+	"tax_number.not_of_state": "a Steuernummer that does not fit its Bundesland",
+	"tax_number.form": "a value that is no Steuernummer",
+	"tax_number.without_tax_office": "a Bavarian Steuernummer without the number of its tax office",
+	"tax_number.district": "a Steuernummer with a district that is not allowed",
+	"tax_number.personal_number": "a Steuernummer with a personal number that is not allowed",
+	"tax_id_number.form": "a value that is no steuerliche Identifikationsnummer",
+	"economic_id.form": "a value that is no Wirtschafts-Identifikationsnummer",
+	"foreign_vat_id.country": "a foreign VAT ID without its country",
+	"foreign_vat_id.form": "a foreign VAT ID that does not fit its country",
+	"municipality_key.form": "an Amtlicher Gemeindeschlüssel without eight digits",
+	"vat_id.form": "an own USt-IdNr. that is not DE and nine digits",
+}
+
+
+def refusal(company: str, table: str, row: int | None, code: str) -> str:
+	"""A sentence for a value ERP-Germany refuses, naming the company, the table and the row, never the value."""
+	where = f"row {row} of {table}" if row is not None else table
+	what = REFUSALS.get(code, f"a value it refuses ({code})")
+	return f"{company}: ERP-Germany refuses {what} in {where}; enter it on the tab Legal and Tax of the company by hand."
