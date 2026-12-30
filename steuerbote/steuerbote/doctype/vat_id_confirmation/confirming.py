@@ -164,7 +164,7 @@ def requester(company: str) -> str:
 	if not ust_idnr:
 		frappe.throw(
 			_(
-				"Enter the own USt-IdNr. of {0} in the field VAT ID of the company, DE and nine digits with a check digit that fits, before confirming USt-IdNrn."
+				"Enter the own USt-IdNr. of {0} as a tax registration of the kind VAT ID on the tab Legal and Tax of the company, DE and nine digits with a check digit that fits, before confirming USt-IdNrn."
 			).format(company)
 		)
 	return ust_idnr

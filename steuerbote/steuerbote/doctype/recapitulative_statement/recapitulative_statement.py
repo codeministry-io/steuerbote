@@ -626,7 +626,7 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 		if not ust_idnr:
 			frappe.throw(
 				_(
-					"Enter the own USt-IdNr. of {0} in the field VAT ID of the company, DE and nine digits with a check digit that fits: the Zusammenfassende Meldung names the company by it."
+					"Enter the own USt-IdNr. of {0} as a tax registration of the kind VAT ID on the tab Legal and Tax of the company, DE and nine digits with a check digit that fits: the Zusammenfassende Meldung names the company by it."
 				).format(self.company)
 			)
 		country = frappe.db.get_value(

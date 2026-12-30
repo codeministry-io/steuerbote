@@ -25,8 +25,8 @@ SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
 VAT_ID_IN_DOUBT = (
 	"The own USt-IdNr. that Steuerbote 0.16 held for {0} differs from the Tax ID of the company, so Steuerbote cannot "
 	"tell which one the company files under; the Zusammenfassende Meldung and the confirmations of USt-IdNrn. wait. "
-	"Enter the right one in the field VAT ID of the company, or confirm the Tax ID with „Keep the Tax ID“ under "
-	"Automatic VAT ID Check in Steuerbote einrichten."
+	"Enter the right one as a tax registration of the kind VAT ID on the tab Legal and Tax of the company, or confirm "
+	"the Tax ID with „Keep the Tax ID“ under Automatic VAT ID Check in Steuerbote einrichten."
 )
 MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, VAT_ID_IN_DOUBT)
 
