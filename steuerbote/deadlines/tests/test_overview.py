@@ -60,6 +60,7 @@ ANNUAL = AnnualRules(
 	size_history=(
 		annual_settings.SizeRecord(date(2026, 12, 31), annual_settings.SizeClass.KLEIN, "Jahresabschluss"),
 	),
+	small_business={2026: False, 2027: False},
 	since=date(2027, 1, 1),
 )
 ANNUAL_RULES = CompanyRules(COMPANY, annual=ANNUAL)

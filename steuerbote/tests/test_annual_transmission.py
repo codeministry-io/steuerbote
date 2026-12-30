@@ -17,10 +17,10 @@ from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import TESTMERKER, Outcome
 from steuerbote.tests import annual_document
 from steuerbote.tests.annual_document import COMPANY, DOCTYPE, LINE_DOCTYPE, LINES, source
+from steuerbote.tests.helpers import ELSTER_TAX_NUMBER, change_identity, tax_number_row
 from steuerbote.tests.transmitting import TICKET, TRANSMISSION, FakeEric, Transmitting
 
 COPYRIGHT = "Steuerbote Test GmbH, München"
-SETTINGS = "Annual Filing Settings"
 REASON = "Gutschrift vom 30. Dezember 2026, gebucht im Januar"
 
 
@@ -30,7 +30,7 @@ class AnnualTransmissionTestCase(Transmitting, IntegrationTestCase):
 		super().setUpClass()
 		annual_document.install()
 		annual_document.make_company_with_settings()
-		cls.elster_tax_number = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		cls.elster_tax_number = ELSTER_TAX_NUMBER
 
 	def setUp(self):
 		super().setUp()
@@ -113,18 +113,19 @@ class TestErklaerung(AnnualTransmissionTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Enter the Copyright Notice"):
 			self.transmit(doc, "validate")
 
-	def test_takes_the_steuernummer_of_the_annual_filing_settings_where_they_have_one(self):
-		self.addCleanup(
-			frappe.db.set_value,
-			SETTINGS,
+	def test_takes_the_steuernummer_for_the_income_taxes_where_the_company_has_one_at_another_finanzamt(self):
+		"""Two Steuernummern of the company at two Finanzämter (ERP-Germany's tax registrations): the
+		Körperschaftsteuererklärung goes under the one for the income taxes, to its Finanzamt."""
+		change_identity(
+			self,
 			COMPANY,
-			{"income_tax_number": None, "elster_income_tax_number": None},
+			tax_registrations=[
+				tax_number_row(scope="VAT"),
+				tax_number_row("124/456/78902", scope="Income and Trade Taxes"),
+			],
 		)
-		settings = frappe.get_doc(SETTINGS, COMPANY)
-		settings.income_tax_number = "123/456/78902"
-		settings.save()
-		own = frappe.db.get_value(SETTINGS, COMPANY, "elster_income_tax_number")
-		self.assertNotEqual(own, self.elster_tax_number)
+		own = "9124045678902"
+		self.assertNotEqual(own[:4], self.elster_tax_number[:4])
 		doc = self.calculated()
 		self.assertEqual(doc.elster_tax_number(), own)
 		_, _, run = self.transmitted(doc, "validate")
@@ -213,8 +214,7 @@ class TestEBilanz(AnnualTransmissionTestCase):
 		self.assertEqual((transmission.status, transmission.protocol_pdf), ("Erfolgreich", None))
 
 	def test_a_semicolon_would_break_the_ten_parts_of_the_datenlieferant(self):
-		self.addCleanup(frappe.db.set_value, SETTINGS, COMPANY, "address_supplement", "Hinterhaus")
-		frappe.db.set_value(SETTINGS, COMPANY, "address_supplement", "Hof; links")
+		change_identity(self, COMPANY, filing_address_supplement="Hof; links")
 		doc = self.calculated(kind="Bilanz")
 		with self.assertRaisesRegex(frappe.ValidationError, "takes no semicolon"):
 			doc.nutzdaten_datenlieferant()

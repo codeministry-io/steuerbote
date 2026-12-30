@@ -13,8 +13,8 @@ Solidaritätszuschlag off half a euro, which lines 11 and 82 of Anlage GK would 
 posted. With Umsatzerlöse of 200,000 euros, a Bilanzsumme of 104,490 and no employees it is a
 Kleinstkapitalgesellschaft at both closing dates (§ 267a Abs. 1 HGB).
 
-The Annual Filing Settings name the shareholder, the Geschäftsführerin who signs, the register, the one Betriebsstätte
-with its Hebesatz and the Vorauszahlungen; the Income Tax Mapping, the Balance Sheet Mapping and the VAT Return Mapping
+The company's identity in ERP-Germany names the shareholder, the Geschäftsführerin who signs, the register and the one
+Betriebsstätte, the Annual Filing Settings its Hebesatz and the Vorauszahlungen; the Income Tax Mapping, the Balance Sheet Mapping and the VAT Return Mapping
 take the defaults of SKR04 („Vorgaben laden“), the Balance Sheet Mapping with the HGB-Taxonomie 6.9 installed as
 „Taxonomie einrichten“ installs it. For a Handelsbilanz with Überleitungsrechnung, a Rückstellung für drohende Verluste
 of 2,000 euros counts in the Handelsbilanz alone, since § 5 Abs. 4a EStG keeps it out of the Steuerbilanz, which the
@@ -45,6 +45,7 @@ from steuerbote.tests.helpers import (
 	make_mapping,
 	make_settings,
 	post_ledger,
+	set_identity,
 )
 from steuerbote.tests.income_tax import make_accounts
 
@@ -114,20 +115,19 @@ AGS = "09999998"
 DIRECTOR = "Erika Beispiel"
 SEAT = "Musterstadt"
 REVIEWED_ON = "2026-11-02"
-ANNUAL_FILING_SETTINGS = {
+IDENTITY = {
 	"legal_form": "GmbH",
 	"business_purpose": "Softwareentwicklung",
-	"management_seat": SEAT,
-	"registered_seat": SEAT,
+	"place_of_management": SEAT,
+	"registered_office": SEAT,
 	"register_court": "Amtsgericht Musterstadt",
 	"register_type": "HRB",
 	"register_number": "99907",
-	"street": "Musterweg",
-	"house_number": "7",
-	"postal_code": "12345",
-	"city": SEAT,
-	"country": "Germany",
-	"income_tax_review_on": REVIEWED_ON,
+	"filing_street": "Musterweg",
+	"filing_house_number": "7",
+	"filing_postal_code": "12345",
+	"filing_town": SEAT,
+	"filing_country": "Germany",
 	"shareholders": [
 		{
 			"shareholder_name": "Max Mustermann",
@@ -136,13 +136,26 @@ ANNUAL_FILING_SETTINGS = {
 			"nominal_amount": 25000,
 			"from_date": "2025-01-02",
 			"street": "Musterweg 8",
-			"postal_code_and_town": "12345 Musterstadt",
+			"postal_code": "12345",
+			"town": "Musterstadt",
 		}
 	],
-	"directors": [
-		{"director_name": DIRECTOR, "role": "Geschäftsführerin", "from_date": "2025-01-02", "signs": 1}
+	"officers": [
+		{
+			"officer_name": DIRECTOR,
+			"role": "Managing Director",
+			"from_date": "2025-01-02",
+			"signs_annual_accounts": 1,
+		}
 	],
-	"establishments": [{"municipality": SEAT, "postal_code": "12345", "ags": AGS, "from_date": "2025-01-02"}],
+	"establishments": [
+		{"municipality": SEAT, "postal_code": "12345", "municipality_key": AGS, "from_date": "2025-01-02"}
+	],
+}
+"""The identity of the company in the fields of ERP-Germany: legal form, seat, register, address for tax returns,
+the shareholder, the Geschäftsführerin who signs and the one Betriebsstätte."""
+ANNUAL_FILING_SETTINGS = {
+	"income_tax_review_on": REVIEWED_ON,
 	"trade_tax_rates": [
 		{
 			"ags": AGS,
@@ -201,6 +214,7 @@ def make_company_with_books() -> dict[str, str]:
 		)
 	if not frappe.db.exists("VAT Return Settings", COMPANY):
 		make_settings(COMPANY, [(YEAR, "monthly", 1)], **DATENLIEFERANT)
+		set_identity(COMPANY, **deepcopy(IDENTITY))
 	if not frappe.db.exists(SETTINGS, COMPANY):
 		frappe.get_doc(
 			{

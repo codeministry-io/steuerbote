@@ -170,6 +170,9 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 	def change_settings(self, change):
 		income_tax.change_for_the_test(self, SETTINGS, COMPANY, change)
 
+	def change_identity(self, change):
+		income_tax.change_for_the_test(self, "Company", COMPANY, change)
+
 	def change_mapping(self, change):
 		income_tax.change_for_the_test(self, MAPPING, COMPANY, change)
 
@@ -362,8 +365,8 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertEqual((doc.status, doc.ready), ("Berechnet", 0))
 
 	def test_kst_1_needs_the_seats_of_the_company(self):
-		self.change_settings(
-			lambda settings: settings.update({"management_seat": None, "registered_seat": None})
+		self.change_identity(
+			lambda company: company.update({"place_of_management": None, "registered_office": None})
 		)
 		doc = self.calculated()
 		self.assertIn("KST-ANGABEN-FEHLEN", blocking_codes(doc))
@@ -371,7 +374,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertIn("Place of Management, Registered Seat", finding.text)
 
 	def test_the_shares_add_up_to_99_to_100_percent_on_each_day_of_the_wirtschaftsjahr(self):
-		self.change_settings(lambda settings: settings.shareholders[0].update({"to_date": "2026-06-30"}))
+		self.change_identity(lambda company: company.shareholders[0].update({"to_date": "2026-06-30"}))
 		doc = self.calculated()
 		self.assertIn("KST-ANTEILSEIGNER", blocking_codes(doc))
 		(finding,) = (row for row in doc.findings if row.code == "KST-ANTEILSEIGNER")
@@ -461,7 +464,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 
 	def test_the_rules_of_the_jahresdokumentation_check_the_return_as_filed(self):
 		"""Rule 8912151: KSt 1 of a Kapitalgesellschaft names its Anteilseigner."""
-		self.change_settings(lambda settings: settings.set("shareholders", []))
+		self.change_identity(lambda company: company.set("shareholders", []))
 		doc = self.calculated()
 		self.assertIn("8912151", blocking_codes(doc))
 

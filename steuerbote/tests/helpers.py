@@ -202,6 +202,20 @@ def set_identity(company: str, **values) -> Document:
 	return doc
 
 
+def change_identity(test, company: str, **values) -> None:
+	"""Change the identity of the company in ERP-Germany for one test, as set_identity takes it; the cleanup of the test
+	sets the fields and tables back."""
+	doc = frappe.get_doc("Company", company)
+	kept = {
+		fieldname: [row.as_dict(no_default_fields=True) for row in value]
+		if isinstance(value, list)
+		else value
+		for fieldname, value in ((fieldname, doc.get(fieldname)) for fieldname in values)
+	}
+	test.addCleanup(set_identity, company, **kept)
+	set_identity(company, **values)
+
+
 def make_settings(
 	company: str,
 	period_rules: Iterable[tuple[int, str, int]],

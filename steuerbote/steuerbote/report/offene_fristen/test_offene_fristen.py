@@ -27,6 +27,8 @@ from steuerbote.tests.helpers import (
 	make_settings,
 	make_user,
 	post_journal_entry,
+	regime_rows,
+	set_identity,
 )
 
 # Files the Voranmeldung and the Zusammenfassende Meldung monthly from 2026, keeps its filings in Steuerbote since
@@ -387,13 +389,14 @@ class TestOffeneFristenAnnual(IntegrationTestCase):
 		self.assertEqual(self.state(OFFENLEGUNG), ("Abgegeben", link(ACCOUNTS_DOCTYPE, uploaded), "Ersetzt"))
 		self.assertEqual(self.state(FESTSTELLUNG), ("Offen", link(ACCOUNTS_DOCTYPE, amendment), "Berechnet"))
 
-	def test_the_annual_filing_settings_set_the_days(self):
+	def test_the_annual_filing_settings_and_the_tax_regime_set_the_days(self):
+		self.addCleanup(set_identity, ANNUAL_COMPANY, tax_regimes=regime_rows())
+		set_identity(ANNUAL_COMPANY, tax_regimes=regime_rows(small_business=[2026]))
 		self.change_settings(
 			years=[
 				{
 					"year": 2026,
 					"advisor_prepares": 1,
-					"kleinunternehmer": 1,
 					"exempt_264_3": 1,
 					"exempt_264_3_reason": "Konzernabschluss der Muttergesellschaft",
 				}

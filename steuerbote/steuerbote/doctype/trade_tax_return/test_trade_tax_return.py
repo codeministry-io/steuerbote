@@ -119,6 +119,9 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 	def change_settings(self, change):
 		income_tax.change_for_the_test(self, SETTINGS, COMPANY, change)
 
+	def change_identity(self, change):
+		income_tax.change_for_the_test(self, "Company", COMPANY, change)
+
 	def final_forms(self):
 		"""While it lasts, the forms of the year are final for both Erklärungen."""
 		self.enterContext(patch.object(corporate_bridge, "provisional", **FINAL))
@@ -339,13 +342,13 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 	# What holds the return back.
 
 	def test_files_for_one_betriebsstaette_in_one_gemeinde(self):
-		self.change_settings(
-			lambda settings: settings.append(
+		self.change_identity(
+			lambda company: company.append(
 				"establishments",
 				{
 					"municipality": "Beispielhausen",
 					"postal_code": "54321",
-					"ags": "09888888",
+					"municipality_key": "09888888",
 					"from_date": "2026-07-01",
 				},
 			)
@@ -383,7 +386,7 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertEqual((doc.status, doc.ready), ("Berechnet", 0))
 
 	def test_gewst_1_a_needs_the_gegenstand_of_the_unternehmen(self):
-		self.change_settings(lambda settings: settings.update({"business_purpose": None}))
+		self.change_identity(lambda company: company.update({"business_purpose": None}))
 		doc = self.calculated()
 		self.assertIn("GEWST-ANGABEN-FEHLEN", blocking_codes(doc))
 

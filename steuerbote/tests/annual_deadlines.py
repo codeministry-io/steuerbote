@@ -22,8 +22,7 @@ from steuerbote.deadlines.annual import AnnualDocType
 from steuerbote.deadlines.obligations import Kind
 from steuerbote.jahresmeldung.lifecycle import FILING, standard_fields
 from steuerbote.tests import annual_document
-from steuerbote.tests.annual_document import ADDRESS
-from steuerbote.tests.helpers import insert_record, make_company
+from steuerbote.tests.helpers import insert_record, make_company, regime_rows, set_identity
 
 BALANCE_SHEET = "Steuerbote Test Electronic Balance Sheet"
 FILING_DOCTYPE = annual_document.DOCTYPE
@@ -93,13 +92,15 @@ def use_test_doctypes() -> Iterator[None]:
 
 
 def make_annual_company(company: str, abbr: str, since: str, **fields: Any) -> str:
-	"""A company with Annual Filing Settings made on the day ``since``; ``fields`` go to the settings. Its Holiday
-	List has no holidays, so that its deadlines fall on the days of the rules alone."""
+	"""A company with Annual Filing Settings made on the day ``since``; ``fields`` go to the settings. Its tax regime
+	in ERP-Germany knows every year from 2020 through 2030, as one of no Kleinunternehmer, and its Holiday List has no
+	holidays, so that its deadlines fall on the days of the rules alone."""
 	make_company(company, abbr)
 	frappe.db.set_value("Company", company, "default_holiday_list", holiday_list_without_holidays())
-	frappe.get_doc(
-		{"doctype": "Annual Filing Settings", "company": company, "legal_form": "GmbH", **ADDRESS, **fields}
-	).insert(ignore_permissions=True)
+	set_identity(company, legal_form="GmbH", tax_regimes=regime_rows())
+	frappe.get_doc({"doctype": "Annual Filing Settings", "company": company, **fields}).insert(
+		ignore_permissions=True
+	)
 	frappe.db.set_value("Annual Filing Settings", company, "creation", since, update_modified=False)
 	return company
 

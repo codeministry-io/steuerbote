@@ -46,7 +46,7 @@ from steuerbote.jahresmeldung.lifecycle import ACCOUNTS, FILING, Lifecycle, stan
 from steuerbote.steuerbote.annual_filing import AnnualFiling, Calculation
 from steuerbote.steuerbote.doctype.elster_transmission import elster_transmission, transmission
 from steuerbote.steuerbote.doctype.elster_transmission.transmission import TRANSMISSION, Transmittable
-from steuerbote.tests.helpers import ensure_fiscal_year, make_company, make_settings
+from steuerbote.tests.helpers import ensure_fiscal_year, make_company, make_settings, set_identity
 
 DOCTYPE = "Steuerbote Test Annual Filing"
 ACCOUNTS_DOCTYPE = "Steuerbote Test Annual Accounts"
@@ -67,15 +67,17 @@ DATENLIEFERANT = {
 	"phone": "089 1234567",
 	"email": "buchhaltung@example.org",
 }
-ADDRESS = {
-	"street": "Musterweg",
-	"house_number": "12",
-	"house_number_suffix": "a",
-	"address_supplement": "Hinterhaus",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+IDENTITY = {
+	"legal_form": "GmbH",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_house_number_suffix": "a",
+	"filing_address_supplement": "Hinterhaus",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
+"""The legal form and the address for tax returns of the company in the fields of ERP-Germany."""
 
 
 def _field(fieldname: str, fieldtype: str, label: str, options: str | None = None, **flags: Any) -> dict:
@@ -184,16 +186,18 @@ def install() -> None:
 
 
 def make_company_with_settings() -> None:
-	"""The company of the tests with its VAT Return Settings, Annual Filing Settings and Fiscal Years 2026 and 2027."""
+	"""The company of the tests with its VAT Return Settings, its identity in ERP-Germany, Annual Filing Settings and
+	Fiscal Years 2026 and 2027."""
 	make_company(COMPANY, ABBR)
 	if not frappe.db.exists("VAT Return Settings", COMPANY):
 		make_settings(COMPANY, [(2026, "monthly", 1)], **DATENLIEFERANT)
+		set_identity(COMPANY, **IDENTITY)
 	for year in (2026, 2027):
 		ensure_fiscal_year(COMPANY, date(year, 6, 30))
 	if not frappe.db.exists("Annual Filing Settings", COMPANY):
-		frappe.get_doc(
-			{"doctype": "Annual Filing Settings", "company": COMPANY, "legal_form": "GmbH", **ADDRESS}
-		).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": COMPANY}).insert(
+			ignore_permissions=True
+		)
 
 
 @contextmanager

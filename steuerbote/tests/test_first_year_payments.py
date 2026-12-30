@@ -22,6 +22,7 @@ from steuerbote.tests.helpers import (
 	make_mapping,
 	make_settings,
 	post_journal_entry,
+	set_identity,
 )
 
 COMPANY = "Steuerbote Test Zahlungen vor Steuerbote GmbH"
@@ -37,13 +38,15 @@ ACCOUNTS = {
 	"0800": ("Gezeichnetes Kapital", "Equity"),
 	"8400": ("Erlöse 19 % USt", "Income"),
 }
-ADDRESS = {
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+IDENTITY = {
+	"legal_form": "GmbH",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
+"""The legal form and the address for tax returns of a company in the fields of ERP-Germany."""
 ANNUAL = "Annual VAT Return"
 
 
@@ -90,9 +93,10 @@ class FirstYearPaymentsTest(IntegrationTestCase):
 			COMPANY, [(2026, "monthly", 1)], [(2026, True, "2681.00")], books_start=date(2026, 1, 1)
 		)
 		make_mapping(COMPANY)
-		frappe.get_doc(
-			{"doctype": "Annual Filing Settings", "company": COMPANY, "legal_form": "GmbH", **ADDRESS}
-		).insert(ignore_permissions=True)
+		set_identity(COMPANY, **IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": COMPANY}).insert(
+			ignore_permissions=True
+		)
 		post_journal_entry(
 			COMPANY,
 			"2026-01-01",

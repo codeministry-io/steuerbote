@@ -8,7 +8,6 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.rules import (
 	AGS_ONLY_FOR_GEWERBESTEUER,
 	MESSAGES,
 	NO_VAT_RETURN_REASONS,
-	ROW_TEXT_LENGTHS,
 	TEXT_LENGTHS,
 	Address,
 	CarryForward,
@@ -24,7 +23,6 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.rules import (
 	ShareholderKind,
 	SizeClass,
 	SizeRecord,
-	StreetSplit,
 	Tax,
 	TradeTaxRate,
 	YearSettings,
@@ -36,11 +34,11 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.rules import (
 	check_prepayments,
 	check_shareholders,
 	check_size_history,
+	check_small_business,
 	check_trade_tax_rates,
 	check_years,
 	directors_on,
 	early_request_window,
-	elster_tax_number,
 	elster_text,
 	establishments_in,
 	german_postal_code,
@@ -51,14 +49,11 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.rules import (
 	legal_status,
 	minimum_hebesatz,
 	normalized_ags,
-	normalized_idnr,
-	normalized_wid_nr,
 	prepayments_of,
 	rechtsform,
 	share_total,
 	shareholders_on,
 	size_class_on,
-	split_street,
 	year_settings,
 )
 
@@ -146,19 +141,10 @@ class ElsterTextTest(TestCase):
 		)
 
 	def test_the_lengths_are_those_of_the_forms(self):
-		"""GewSt 1 A line 4; KSt 1 lines 6 and 7; USt 2 A line 9; AbsStr and AbsOrt of the Vorsatz; the Mitwirkung
-		of USt 2 A and KSt 1 lines 100 to 102."""
+		"""The Mitwirkung of USt 2 A and KSt 1 lines 100 to 102."""
 		self.assertEqual(
 			dict(TEXT_LENGTHS),
 			{
-				"business_purpose": 25,
-				"management_seat": 24,
-				"registered_seat": 24,
-				"street": 30,
-				"house_number_suffix": 6,
-				"address_supplement": 25,
-				"postal_code": 12,
-				"city": 29,
 				"advisor_name": 55,
 				"advisor_first_name": 55,
 				"advisor_street": 55,
@@ -169,46 +155,6 @@ class ElsterTextTest(TestCase):
 				"advisor_clerk": 55,
 			},
 		)
-		self.assertEqual(
-			{table: dict(lengths) for table, lengths in ROW_TEXT_LENGTHS.items()},
-			{
-				"shareholders": {
-					"shareholder_name": 999,
-					"street": 999,
-					"postal_code_and_town": 999,
-					"foreign_id": 999,
-				},
-				"establishments": {"municipality": 999, "hebenummer": 28},
-			},
-		)
-
-
-class SplitStreetTest(TestCase):
-	def test_splits_the_house_number_and_its_suffix_off_the_street(self):
-		for text, expected in (
-			("Hauptstraße 1", StreetSplit("Hauptstraße", "1")),
-			("Musterweg 12a", StreetSplit("Musterweg", "12", "a")),
-			("Musterweg 12 a", StreetSplit("Musterweg", "12", "a")),
-			("Musterstr. 12-14", StreetSplit("Musterstr.", "12", "-14")),
-			("Am Brunnen 1000", StreetSplit("Am Brunnen", "1000")),
-			("  Lange   Gasse 7  ", StreetSplit("Lange Gasse", "7")),
-		):
-			with self.subTest(text=text):
-				self.assertEqual(split_street(text), expected)
-
-	def test_splits_at_the_last_digits_after_a_blank(self):
-		self.assertEqual(split_street("Straße des 17. Juni 112"), StreetSplit("Straße des 17. Juni", "112"))
-		self.assertEqual(split_street("Q 7, 17"), StreetSplit("Q 7", "17"))
-
-	def test_a_street_without_a_house_number_stays_whole(self):
-		for text in ("Am Markt", "Musterstraße 12345", "Musterstraße12"):
-			with self.subTest(text=text):
-				self.assertEqual(split_street(text), StreetSplit(text))
-
-	def test_an_empty_street_gives_none(self):
-		for text in (None, "", "  "):
-			with self.subTest(text=text):
-				self.assertIsNone(split_street(text))
 
 
 class AddressTest(TestCase):
@@ -330,14 +276,17 @@ class YearSettingsTest(TestCase):
 		)
 
 	def test_a_kleinunternehmer_files_no_umsatzsteuererklaerung_to_ask_for(self):
-		"""§ 19 Abs. 1 Satz 2 UStG: § 18 Absatz 1 bis 4 UStG do not apply."""
-		YearSettings(2026, kleinunternehmer=True, advisor_prepares=True, early_request_kst=date(2027, 8, 31))
+		"""§ 19 Abs. 1 Satz 2 UStG: § 18 Absatz 1 bis 4 UStG do not apply. The tax regime of the company says whether it
+		is one; an unknown regime refuses nothing."""
+		kst = YearSettings(2026, advisor_prepares=True, early_request_kst=date(2027, 8, 31))
+		ust = YearSettings(2026, advisor_prepares=True, early_request_ust=date(2027, 8, 31))
+		check_small_business(kst, True)
+		check_small_business(ust, False)
+		check_small_business(ust, None)
 		with self.assertRaisesRegex(
 			SettingsError, "A Kleinunternehmer files no Umsatzsteuererklärung for 2026"
 		):
-			YearSettings(
-				2026, kleinunternehmer=True, advisor_prepares=True, early_request_ust=date(2027, 8, 31)
-			)
+			check_small_business(ust, True)
 
 	def test_a_year_without_umsatzsteuererklaerung_states_why(self):
 		"""The company states that it owes no Umsatzsteuererklärung for the year, for example as a holding that is no
@@ -467,60 +416,6 @@ class ShareholderTest(TestCase):
 			str(raised.exception),
 			"Row 2 of the shareholders ends on 28. Februar 2026, before its start on 1. März 2026.",
 		)
-
-
-class IdentifierTest(TestCase):
-	def test_an_identifikationsnummer_has_eleven_digits(self):
-		self.assertEqual(normalized_idnr("12 345 678 903", 1), IDNR)
-		for value in (None, "", "  "):
-			with self.subTest(value=value):
-				self.assertIsNone(normalized_idnr(value, 1))
-		for value in ("1234567890", "123456789012", "1234567890a"):
-			with self.subTest(value=value), self.assertRaises(SettingsError) as raised:
-				normalized_idnr(value, 4)
-			self.assertEqual(
-				str(raised.exception),
-				"Row 4 of the shareholders: an Identifikationsnummer has eleven digits.",
-			)
-			self.assertNotIn(value, str(raised.exception))
-
-	def test_a_wirtschafts_identifikationsnummer_is_de_and_nine_digits_with_or_without_its_suffix(self):
-		"""The E-Bilanz takes the W-IdNr. of a shareholder with its five-digit Unterscheidungsmerkmal, the KSt 1 without."""
-		self.assertEqual(normalized_wid_nr(" de 123 456 789 ", 1), WID_NR)
-		self.assertEqual(normalized_wid_nr("de123456789 - 00001", 1), "DE123456789-00001")
-		self.assertIsNone(normalized_wid_nr(None, 1))
-		for value in ("DE12345678", "AT123456789", "DE123456789-0001", "DE123456789-000010"):
-			with self.subTest(value=value), self.assertRaises(SettingsError) as raised:
-				normalized_wid_nr(value, 2)
-			self.assertNotIn(value, str(raised.exception))
-		self.assertEqual(
-			str(raised.exception),
-			"Row 2 of the shareholders: a Wirtschafts-Identifikationsnummer is DE and nine digits, for the E-Bilanz "
-			"with a hyphen and its five-digit Unterscheidungsmerkmal.",
-		)
-
-	def test_the_steuernummer_of_a_shareholder_in_the_13_digit_form_for_elster(self):
-		self.assertEqual(elster_tax_number("123/456/78901", "Bayern", 1), "9123045678901")
-		self.assertEqual(elster_tax_number("9123 0456 78901", None, 1), "9123045678901")
-		for value in (None, "", " "):
-			with self.subTest(value=value):
-				self.assertIsNone(elster_tax_number(value, "Bayern", 1))
-
-	def test_refuses_a_steuernummer_without_naming_it(self):
-		with self.assertRaises(SettingsError) as raised:
-			elster_tax_number("12/345/67890", "Bayern", 2)
-		self.assertEqual(
-			str(raised.exception),
-			"Row 2 of the shareholders: the Steuernummer does not have the format FFF/BBB/UUUUP of Bayern.",
-		)
-		with self.assertRaises(SettingsError) as raised:
-			elster_tax_number("123/456/78901", None, 3)
-		self.assertEqual(
-			str(raised.exception),
-			"Row 3 of the shareholders: without its Bundesland the Steuernummer is the 13-digit form for ELSTER.",
-		)
-		with self.assertRaisesRegex(SettingsError, "Bavaria is not a Bundesland."):
-			elster_tax_number("123/456/78901", "Bavaria", 1)
 
 
 class CheckShareholdersTest(TestCase):

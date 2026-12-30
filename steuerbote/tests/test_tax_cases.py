@@ -1,6 +1,6 @@
 """The tax cases of the tax templates on a site: the fields that follow from a case, the reader of the templates, the
-small-business status of a company by year, the step of Steuerbote einrichten with its presets, and the classification
-under § 13b UStG the case gives a purchase template. Companies, accounts and templates are invented."""
+step of Steuerbote einrichten with its presets, and the classification under § 13b UStG the case gives a purchase
+template. Companies, accounts and templates are invented."""
 
 from datetime import date
 from decimal import Decimal
@@ -54,17 +54,6 @@ ACCOUNTS = {
 AUSTRIA = "Donau Montage GmbH"
 USA = "Harbor Analytics Inc."
 SECTION_D = ("46", "47", "84", "85", "67", "83")
-
-
-def without_the_function(get_attr):
-	"""frappe.get_attr of an ERP-Germany that lacks is_small_business; every other path resolves as before."""
-
-	def lookup(path, *args, **kwargs):
-		if path == tax_cases.ERP_GERMANY_SMALL_BUSINESS:
-			raise AttributeError(path)
-		return get_attr(path, *args, **kwargs)
-
-	return lookup
 
 
 class IntegrationTestTaxCases(IntegrationTestCase):
@@ -184,31 +173,6 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 			],
 		)
 		self.assertEqual(classified_templates(OTHER_COMPANY), [])
-
-	def test_the_small_business_status_follows_the_year_of_the_day(self):
-		insert_record(
-			"Annual Filing Year",
-			parent=COMPANY,
-			parenttype="Annual Filing Settings",
-			parentfield="years",
-			year=2027,
-			kleinunternehmer=1,
-		)
-		insert_record(
-			"Annual Filing Year",
-			parent=COMPANY,
-			parenttype="Annual Filing Settings",
-			parentfield="years",
-			year=2028,
-			kleinunternehmer=0,
-		)
-		self.assertIs(tax_cases.is_small_business(COMPANY, date(2027, 3, 1)), True)
-		self.assertIs(tax_cases.is_small_business(COMPANY, "2027-12-31"), True)
-		self.assertIs(tax_cases.is_small_business(COMPANY, date(2028, 1, 1)), False)
-
-	def test_a_year_without_its_row_leaves_the_status_unknown(self):
-		self.assertIsNone(tax_cases.is_small_business(COMPANY, date(2026, 12, 31)))
-		self.assertIsNone(tax_cases.is_small_business(OTHER_COMPANY, date(2027, 3, 1)))
 
 	def test_the_step_offers_the_presets_and_passes_once_they_are_applied(self):
 		self.template(SALES, "Lieferung oder sonstige Leistung im Inland", rows=[("1776", 0), ("1771", 0)])
@@ -375,44 +339,6 @@ class IntegrationTestTaxCases(IntegrationTestCase):
 		doc.reload()
 		self.assertIn("STEUERVORLAGE-SALDO-OHNE-KENNZAHL", [row.code for row in doc.hints])
 		self.assertFalse(doc.ready)
-
-	def test_the_small_business_status_comes_from_erp_germany_where_it_is_installed(self):
-		asked = []
-		with (
-			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
-			patch.object(
-				frappe, "get_attr", return_value=lambda company, on: asked.append((company, on)) or True
-			),
-		):
-			self.assertTrue(tax_cases.is_small_business(COMPANY, date(2026, 3, 1)))
-		self.assertEqual(asked, [(COMPANY, date(2026, 3, 1))])
-
-	def test_an_unknown_status_of_erp_germany_stays_unknown(self):
-		with (
-			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
-			patch.object(frappe, "get_attr", return_value=lambda company, on: None),
-		):
-			self.assertIsNone(tax_cases.is_small_business(COMPANY, date(2026, 3, 1)))
-
-	def test_an_erp_germany_without_the_function_leaves_the_year_table_to_answer(self):
-		insert_record(
-			"Annual Filing Year",
-			parent=COMPANY,
-			parenttype="Annual Filing Settings",
-			parentfield="years",
-			year=2029,
-			kleinunternehmer=1,
-		)
-		with (
-			patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext", "erp_germany"]),
-			patch.object(frappe, "get_attr", side_effect=without_the_function(frappe.get_attr)),
-		):
-			self.assertIs(tax_cases.is_small_business(COMPANY, date(2029, 3, 1)), True)
-
-	def test_a_missing_day_of_the_small_business_status_is_refused(self):
-		for day in (None, ""):
-			with self.subTest(day=day), self.assertRaises(frappe.ValidationError):
-				tax_cases.is_small_business(COMPANY, day)
 
 	def test_an_exempt_purchase_template_carries_its_reason(self):
 		template = self.template(PURCHASE, "Arztleistungen", TaxCase.EXEMPT)

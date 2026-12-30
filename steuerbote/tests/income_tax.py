@@ -39,6 +39,7 @@ from steuerbote.tests.helpers import (
 	make_company,
 	make_settings,
 	post_ledger,
+	set_identity,
 )
 
 COMPANY = "Steuerbote Test Muster IT GmbH"
@@ -198,22 +199,31 @@ SHAREHOLDER = {
 	"nominal_amount": 25000,
 	"from_date": "2020-01-01",
 	"street": "Musterweg 2",
-	"postal_code_and_town": "12345 Musterstadt",
+	"postal_code": "12345",
+	"town": "Musterstadt",
 }
-ESTABLISHMENT = {"municipality": "Musterstadt", "postal_code": "12345", "ags": AGS, "from_date": "2020-01-01"}
-ANNUAL_FILING_SETTINGS = {
+ESTABLISHMENT = {
+	"municipality": "Musterstadt",
+	"postal_code": "12345",
+	"municipality_key": AGS,
+	"from_date": "2020-01-01",
+}
+IDENTITY = {
 	"legal_form": "GmbH",
 	"business_purpose": "Softwareentwicklung",
-	"management_seat": "Musterstadt",
-	"registered_seat": "Musterstadt",
-	"street": "Musterweg",
-	"house_number": "1",
-	"postal_code": "12345",
-	"city": "Musterstadt",
-	"country": "Germany",
-	"income_tax_review_on": REVIEWED_ON,
+	"place_of_management": "Musterstadt",
+	"registered_office": "Musterstadt",
+	"filing_street": "Musterweg",
+	"filing_house_number": "1",
+	"filing_postal_code": "12345",
+	"filing_town": "Musterstadt",
+	"filing_country": "Germany",
 	"shareholders": [SHAREHOLDER],
 	"establishments": [ESTABLISHMENT],
+}
+"""The identity of the company in the fields of ERP-Germany."""
+ANNUAL_FILING_SETTINGS = {
+	"income_tax_review_on": REVIEWED_ON,
 	"trade_tax_rates": [{"ags": AGS, "year": YEAR, "hebesatz": 400, "source": HEBESATZ_SOURCE}],
 	"holdings": [
 		{
@@ -283,13 +293,14 @@ def money(value: object) -> Decimal:
 
 
 def make_muster_it_gmbh() -> dict[str, str]:
-	"""The company with its accounts, Fiscal Year, VAT Return Settings, Annual Filing Settings, Income Tax Mapping and
-	ledger, each made unless the site has it; returns the accounts by number."""
+	"""The company with its accounts, Fiscal Year, VAT Return Settings, identity in ERP-Germany, Annual Filing
+	Settings, Income Tax Mapping and ledger, each made unless the site has it; returns the accounts by number."""
 	make_company(COMPANY, ABBR)
 	accounts = make_accounts(COMPANY, ACCOUNTS)
 	ensure_fiscal_year(COMPANY, date(YEAR, 6, 30))
 	if not frappe.db.exists("VAT Return Settings", COMPANY):
 		make_settings(COMPANY, [(YEAR, "monthly", 1)], **DATENLIEFERANT)
+		set_identity(COMPANY, **deepcopy(IDENTITY))
 	if not frappe.db.exists(SETTINGS, COMPANY):
 		frappe.get_doc({"doctype": SETTINGS, "company": COMPANY, **deepcopy(ANNUAL_FILING_SETTINGS)}).insert(
 			ignore_permissions=True

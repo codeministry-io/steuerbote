@@ -18,12 +18,14 @@ from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.tests import income_tax
 from steuerbote.tests.helpers import (
 	cancel_voucher,
+	change_identity,
 	ensure_fiscal_year,
 	insert_record,
 	make_account,
 	make_company,
 	make_settings,
 	post_ledger,
+	tax_number_row,
 )
 from steuerbote.ustva.calculation import LedgerLine
 
@@ -194,22 +196,29 @@ class TestIncomeTaxSources(IntegrationTestCase):
 		self.assertIsNone(income_tax_sources.settings(COMPANY, 2026))
 		self.assertIsNone(income_tax_sources.commercial_finance_book(COMPANY))
 		if not frappe.db.exists("VAT Return Settings", COMPANY):
-			make_settings(COMPANY, [(2026, "monthly", 1)], wid_nr=WID_NR)
+			make_settings(COMPANY, [(2026, "monthly", 1)])
+		identity = {
+			"legal_form": "UG (haftungsbeschränkt)",
+			"business_purpose": "Beratung",
+			"place_of_management": "Musterstadt",
+			"registered_office": "Beispielhausen",
+			"tax_registrations": [
+				tax_number_row(),
+				{"kind": "Economic ID", "number": WID_NR, "valid_from": "2000-01-01"},
+			],
+			"shareholders": [{**income_tax.SHAREHOLDER}],
+		}
+		change_identity(self, COMPANY, **identity)
 		frappe.db.set_value("Company", COMPANY, "date_of_establishment", "2020-03-01")
 		frappe.get_doc(
 			{
 				"doctype": "Annual Filing Settings",
 				"company": COMPANY,
-				"legal_form": "UG",
-				"business_purpose": "Beratung",
-				"management_seat": "Musterstadt",
-				"registered_seat": "Beispielhausen",
 				"commercial_finance_book": COMMERCIAL_BOOK,
 				"income_tax_review_on": "2026-11-02",
 				"advisor_name": "Steuerkanzlei Beispiel",
 				"advisor_client_number": "4711",
 				"years": [{"year": 2026, "advisor_prepares": 1}],
-				"shareholders": [{**income_tax.SHAREHOLDER}],
 				"holdings": [{"holding_name": "Beta GmbH", "year": 2026, "percent_on_1_january": 12}],
 			}
 		).insert(ignore_permissions=True)
