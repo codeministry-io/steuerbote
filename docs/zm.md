@@ -104,6 +104,7 @@ Jeder Befund ist ein Satz mit Beleg und Kunde, wo es sie gibt (`findings.py`). F
 | `ZM-KORREKTUR-UEBERHOLT` | Fehler | Die Korrektur einer Zeile wurde gegen einen anderen Betrag laut Hauptbuch eingetragen, als die Zeile jetzt hat, etwa nach einer späten Rechnung desselben Kunden; der Satz nennt beide Beträge. Ebenso eine Korrektur aus der Zeit vor 0.15.0, deren Grundlage Steuerbote nicht kennt („Grundlage unbekannt“, `override_basis_unknown`), bis Betrag oder Begründung geändert sind. Weder die Korrektur selbst noch eine Freigabe hebt ihn auf. | § 18a Absatz 10 UStG [Q1]; [Q10, IV.12.2] |
 | `ZM-USTID-FREIGEGEBEN` | Hinweis | Die Sperre einer nicht bestätigten oder ungültigen Nummer ist mit Begründung aufgehoben; der Satz nennt sie. | Entscheidung des Maintainers [Q16] |
 | `ZM-USTID-VERALTET` | Hinweis | Die letzte Bestätigung einer bestätigten Nummer liegt mehr Tage vor dem Ende der Monate der Meldung, als die Einstellungen zulassen (`max_confirmation_age`, wie an der Voranmeldung). | UStAE 6a.8 Abs. 6, siehe [Prüfung ausländischer USt-IdNrn.](ust-idnr-pruefung.md) |
+| `ZM-EIGENE-USTID-UNKLAR` | Fehler | Die eigene USt-IdNr., die Steuerbote 0.16 hielt, weicht von der USt-IdNr. des Unternehmens ab; welche gilt, entscheidet der Benutzer (siehe [Architektur](architektur.md), Übernahme aus 0.16.3). Bis dahin geht keine Meldung und keine Bestätigung hinaus. | Feld `knri` der Nutzdaten (siehe unten) |
 
 Die Sätze zu `ZM-OHNE-USTID`, `ZM-USTID-FORMAT` und `ZM-USTID-UNGUELTIG` sagen, was eine fehlende oder ungültige Nummer kostet, mit denselben Worten wie die Voranmeldung zum selben Beleg (`steuerbote/vatid/exemption.py`): Ohne gültige USt-IdNr. des Abnehmers ist eine innergemeinschaftliche Lieferung nicht steuerfrei (§ 6a Absatz 1 Satz 1 Nummer 4 UStG), und ohne richtige Zeile in der ZM entfällt die Steuerfreiheit ebenso (§ 4 Nummer 1 Buchstabe b UStG). Steuerbote kann die Rechnung nicht selbst neu besteuern; der Satz sagt, was zu tun ist: die Rechnung berichtigen oder die Zeile mit der Korrektur 0 und einer Begründung herausnehmen. Die Voranmeldung hält denselben Beleg als Fehler an, bis ihre Bemerkungen begründen, warum sie trotzdem so abgegeben wird. Der Satz zu `ZM-USTID-UNBESTAETIGT` erinnert daran, dass die Bestätigung spätestens zum Umsatz vorliegen soll; eine spätere genügt der Sorgfalt nicht (UStAE 6a.8 Abs. 6).
 
@@ -235,7 +236,7 @@ Den `Unternehmer` bildet der Beleg aus den Einstellungen Umsatzsteuer-Voranmeldu
 
 | Element | Feld der Einstellungen | Anmerkung |
 |---|---|---|
-| `knri` | USt-IdNr. (`ust_idnr`) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
+| `knri` | eigene USt-IdNr. (`own_vat_id`, siehe Einstellungen) | Pflicht; ohne sie lehnt die Übermittlung ab und nennt das Feld |
 | `zulnr2` | Teilnehmernummer beim BZSt (`teilnehmernummer`) | leer: `1111111`, siehe oben; das Speichern prüft sieben oder acht Ziffern ab 0300000 (170015024) |
 | `name` | Name des Datenlieferanten (`filer_name`) | leer: der Name des Unternehmens |
 | `strasse` | Straße und Hausnummer (`street`) | ein Feld für beides; `hausnr` bleibt leer, die Regeln verlangen nur die Straße (170025002) |
@@ -288,7 +289,7 @@ In den Einstellungen Umsatzsteuer-Voranmeldung des Unternehmens stehen dazu:
 
 | Feld | Inhalt |
 |---|---|
-| USt-IdNr. | die eigene deutsche USt-IdNr., DE und neun Ziffern; mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Bleibt das Feld leer, übernimmt Steuerbote beim Speichern das Feld „Steuernummer“ (`tax_id`) des Unternehmens, wenn es eine deutsche USt-IdNr. enthält. |
+| USt-IdNr. | kein Feld der Einstellungen: Die eigene USt-IdNr. ist die, die ERP-Germany am Tag nennt (`erp_germany.identity.vat_id`): die Registrierung der Art „VAT ID“ auf dem Reiter „Recht und Steuern“, ohne eine solche das Feld `tax_id` des Unternehmens von ERPNext („Steuernummer“, nach dem Schritt „Beschriftung der USt-IdNr.“ „USt-IdNr.“), wenn sie eine deutsche USt-IdNr. mit passender Prüfziffer ist (`own_vat_id` in `vat_return_settings/vat_return_settings.py`, geprüft mit `erp_germany.tax_ids`); mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Ohne sie lehnen Senden und Prüfen die ZM mit einer Meldung ab, die das Feld nennt. |
 | Teilnehmernummer beim BZSt | nur für die ZM über ERiC und nur, wenn das BZSt dem Unternehmen einmal eine vergeben hat: sieben oder acht Ziffern ab 0300000. Leer schreibt die ZM `1111111`, siehe [Was die Nutzdaten enthalten](#was-die-nutzdaten-enthalten). |
 | Abgaberhythmus der Zusammenfassenden Meldung | Tabelle „Regel zur Zusammenfassenden Meldung“ mit Jahr, Gültig ab Monat, Abgaberhythmus (monatlich, vierteljährlich oder jährlich), Sonstige Leistungen monatlich und Grund. Jede Regel gilt bis zur nächsten, wie unter [Abgaberhythmus](#abgaberhythmus) beschrieben; der Kern prüft die Regeln beim Speichern. |
 

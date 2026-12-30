@@ -10,13 +10,16 @@ from lxml import etree
 
 from steuerbote.elster.tests import eric_schema
 from steuerbote.patches import mark_the_bases_of_earlier_overrides_unknown as unknown_bases
+from steuerbote.steuerbote import company_identity
 from steuerbote.tests.helpers import (
+	change_identity,
 	make_account,
 	make_company,
 	make_mapping,
 	make_settings,
 	post_journal_entry,
 	submitted_without_record,
+	tax_number_row,
 )
 
 # The companies, their accounts and the vouchers are made by the tests themselves.
@@ -705,6 +708,50 @@ class TestVATReturn(IntegrationTestCase):
 		"""Rule 11085153: the year of the date in Kz 70 is the year of the Voranmeldungszeitraum."""
 		with self.assertRaisesRegex(frappe.ValidationError, "has to lie in 2026, not in 2025"):
 			self.new_return(2, regelbesteuerung_from="2025-12-01")
+
+	def test_a_return_filed_with_the_file_keeps_the_steuernummer_of_the_day_it_was_handed_in(self):
+		"""A return handed in through the file for Mein ELSTER has no Senden; its filing outside Steuerbote keeps the
+		Steuernummer of that day, so that its print shows it after a later change of office."""
+		self.roll_back_afterwards()
+		change_identity(
+			self,
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-05-31"),
+				tax_number_row("181/815/08155", valid_from="2026-06-01"),
+			],
+		)
+		doc = self.calculated(3)
+		with self.freeze_time("2026-04-10 09:00:00"):
+			name = doc.mark_filed_outside(filed_via="mein_elster")
+		self.assertEqual(frappe.db.get_value("ELSTER Transmission", name, "steuernummer"), "9123045678901")
+		with self.freeze_time("2026-07-01 09:00:00"):
+			shown = company_identity.filing_tax_number(doc, company_identity.Scope.VAT)
+		self.assertEqual(shown.elster, "9123045678901")
+
+	def test_a_return_filed_with_the_file_keeps_the_steuernummer_the_file_was_built_with(self):
+		"""Built in May and handed in after the move on 1 June, the file carries the old Steuernummer; the filing
+		outside Steuerbote keeps that one, not the one of the day it was handed in."""
+		self.roll_back_afterwards()
+		change_identity(
+			self,
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-05-31"),
+				tax_number_row("181/815/08155", valid_from="2026-06-01"),
+			],
+		)
+		doc = self.calculated(3)
+		with (
+			self.freeze_time("2026-05-20 09:00:00"),
+			patch.object(type(doc), "_attach", return_value="/files/x.xml"),
+		):
+			doc.make_import_file()
+		doc.reload()
+		self.assertEqual(doc.export_steuernummer, "9123045678901")
+		with self.freeze_time("2026-06-15 09:00:00"):
+			name = doc.mark_filed_outside(filed_via="mein_elster")
+		self.assertEqual(frappe.db.get_value("ELSTER Transmission", name, "steuernummer"), "9123045678901")
 
 	def test_a_return_sent_through_steuerbote_makes_no_file_for_mein_elster(self):
 		"""ELSTER accepted its Senden, or the outcome is unknown: the Finanzamt has the return or may have it, and

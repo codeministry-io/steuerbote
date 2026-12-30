@@ -122,7 +122,7 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		make_settings(
 			QUARTERLY_COMPANY,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "quarterly"}],
 		)
 		make_mapping(QUARTERLY_COMPANY)
@@ -145,7 +145,7 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		make_settings(
 			company,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 		)
 		make_mapping(company)
@@ -318,7 +318,7 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		make_settings(
 			company,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly"}],
 		)
 		make_mapping(company)
@@ -645,7 +645,7 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		make_settings(
 			company,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 		)
 		make_mapping(company)
@@ -1032,7 +1032,7 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		settings = make_settings(
 			company,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "quarterly"}],
 		)
 		make_mapping(company)
@@ -1365,14 +1365,14 @@ class TestRecapitulativeStatement(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "no rhythm of the Zusammenfassende Meldung yet"):
 			self.statement(3, company=company)
 		doc = self.calculated(3)
-		frappe.db.set_value("VAT Return Settings", COMPANY, "ust_idnr", None)
+		frappe.db.set_value("Company", COMPANY, "tax_id", None)
 		with (
 			patch("frappe.enqueue") as enqueue,
-			self.assertRaisesRegex(frappe.ValidationError, "Enter the USt-IdNr."),
+			self.assertRaisesRegex(frappe.ValidationError, "Enter the own USt-IdNr."),
 		):
 			doc.confirm_vat_ids()
 		enqueue.assert_not_called()
-		frappe.db.set_value("VAT Return Settings", COMPANY, "ust_idnr", OWN_VAT_ID)
+		frappe.db.set_value("Company", COMPANY, "tax_id", OWN_VAT_ID)
 
 	def test_berechnen_reads_nothing_for_a_user_who_may_not_change_the_statement(self):
 		doc = self.statement(3)

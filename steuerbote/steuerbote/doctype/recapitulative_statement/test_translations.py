@@ -23,7 +23,7 @@ DOCTYPES = (
 	"vat_id_confirmation",
 	"zm_rule",
 )
-SETTINGS_FIELDS = ("ust_idnr", "teilnehmernummer", "zm_rules")
+SETTINGS_FIELDS = ("teilnehmernummer", "zm_rules")
 SOURCES = (
 	MODULE / "doctype/recapitulative_statement/recapitulative_statement.py",
 	MODULE / "doctype/recapitulative_statement/recapitulative_statement.js",

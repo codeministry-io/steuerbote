@@ -6,14 +6,14 @@ Der Beleg lebt auf der Grundlage der Jahresmeldungen mit dem Lebenslauf `ACCOUNT
 
 ## Umfang
 
-- **Unternehmen:** eine GmbH oder UG (haftungsbeschränkt) mit den Einstellungen Jahresmeldungen und einer Bilanzzuordnung. Für eine Kleinstkapitalgesellschaft (§ 267a HGB) und eine kleine Gesellschaft (§ 267 Abs. 1 HGB) bereitet Steuerbote alles vor, was die Offenlegung braucht; für eine mittelgroße oder große Gesellschaft berechnet und druckt der Beleg Bilanz und Gewinn- und Verlustrechnung, Anhang und Offenlegung übernimmt die Steuerberatung oder der Abschlussprüfer.
+- **Unternehmen:** eine GmbH oder UG (haftungsbeschränkt) mit Rechtsform, Sitz, Register und Geschäftsführung in ERP-Germany, den Einstellungen Jahresmeldungen und einer Bilanzzuordnung. Für eine Kleinstkapitalgesellschaft (§ 267a HGB) und eine kleine Gesellschaft (§ 267 Abs. 1 HGB) bereitet Steuerbote alles vor, was die Offenlegung braucht; für eine mittelgroße oder große Gesellschaft berechnet und druckt der Beleg Bilanz und Gewinn- und Verlustrechnung, Anhang und Offenlegung übernimmt die Steuerberatung oder der Abschlussprüfer.
 - **Geschäftsjahre:** das Geschäftsjahr von ERPNext, das im Jahr des Belegs endet, für die Offenlegung eines der HGB-Taxonomie 6.9, siehe [Umfang der Offenlegung](offenlegung.md#umfang). Steuerbote kennt Schwellen der Größenklassen und Gliederungen heute für 2026 (`schemes.years()`); einen Jahresabschluss für ein anderes Jahr lehnt schon das Anlegen ab, mit der Meldung „Steuerbote hat noch keinen Jahresabschluss für …“.
 - **Gliederung:** die Bilanz nach § 266 HGB in der Kontoform der Größenklasse und die Gewinn- und Verlustrechnung nach dem Gesamtkostenverfahren (§ 275 Abs. 2 HGB), denn das Hauptbuch kennt die Art eines Aufwands, nicht seine Funktion (`steuerbote/hgb/schemes.py`).
 - **Nicht darin:** Lagebericht, Konzernabschluss, Umsatzkostenverfahren, Tabellen der Haftungsverhältnisse und der Vorschüsse und Kredite an Organmitglieder (sie stehen im Text und Betrag ihrer Angabe), die Steuerbilanz und die Übermittlung selbst, siehe [Grenzen](#grenzen).
 
 ## Ablauf
 
-1. **Einrichten:** die Einstellungen Jahresmeldungen mit Rechtsform, Sitz, Registergericht und Registernummer, Geschäftsführern, Abschlusskonto und Größenmerkmalen, die Bilanzzuordnung („Steuerbote einrichten“ legt sie an, siehe [Einrichtung](einrichtung.md#die-schritte)) und die HGB-Taxonomie 6.9 („Taxonomie einrichten“ in den ERiC-Einstellungen).
+1. **Einrichten:** am Unternehmen in ERP-Germany (Reiter „Recht und Steuern“) Rechtsform, Sitz, Registerart, Registernummer und Registergericht und die Geschäftsführer (Funktion „Managing Director“) mit „Unterschreibt den Jahresabschluss“; die Einstellungen Jahresmeldungen mit Abschlusskonto und Größenmerkmalen, die Bilanzzuordnung („Steuerbote einrichten“ legt sie an, siehe [Einrichtung](einrichtung.md#die-schritte)) und die HGB-Taxonomie 6.9 („Taxonomie einrichten“ in den ERiC-Einstellungen).
 2. **Anlegen und Berechnen:** ein Beleg je Unternehmen und Jahr, benannt nach dem Jahr (`JA-2026-00001`); „Berechnen“ liest die Bücher und füllt Größenklasse, Posten, Angaben und Unterzeichner.
 3. **Prüfen und ergänzen:** die Angaben beantworten, Posten mit Begründung korrigieren, wo die Bücher kein Vorjahr haben das Vorjahr von Hand eintragen, wo nötig Größenklasse oder Arbeitnehmer von Hand mit Begründung; jede Änderung verlangt ein neues „Berechnen“.
 4. **Feststellen:** den Tag der Feststellung und die Daten der Unterschriften eintragen, „Berechnen“, dann „Buchen“: Das ist die Feststellung, siehe [Feststellung](#feststellung).
@@ -41,7 +41,7 @@ Der Beleg lebt auf der Grundlage der Jahresmeldungen mit dem Lebenslauf `ACCOUNT
 | `statement_data` | Grundlagen des Abschlusses | verborgen: die Salden mit den Korrekturen, das Vorjahr und der Teil der Taxonomie, aus denen die Bilanz entsteht, damit die XBRL-Datei eines festgestellten Abschlusses dessen Beträge trägt, was die Bücher später auch sagen |
 | `lines` | Posten von Bilanz und GuV | Tabelle „Posten des Jahresabschlusses“, siehe [Posten](#posten) |
 | `prior_entries`, `prior_net_income`, `prior_source` | Vorjahr von Hand, Jahresergebnis des Vorjahres, Quelle des Vorjahres von Hand | nur wo die Bücher kein Vorjahr haben: die Beträge des letzten festgestellten Jahresabschlusses auf ihren Posten, sein Jahresergebnis und woher sie stammen, siehe [Vorjahr](#vorjahr) |
-| `firma`, `sitz`, `register_court`, `register_number`, `legal_form` | Firma, Sitz, Registergericht, Registernummer, Rechtsform | setzt „Berechnen“ aus dem Unternehmen und den Einstellungen Jahresmeldungen: die Angaben nach § 264 Abs. 1a Satz 1 HGB, die Registernummer mit ihrer Registerart, etwa „HRB 12345“ |
+| `firma`, `sitz`, `register_court`, `register_number`, `legal_form` | Firma, Sitz, Registergericht, Registernummer, Rechtsform | setzt „Berechnen“ aus der Identität des Unternehmens in ERP-Germany; die Rechtsform als GmbH oder UG: die Angaben nach § 264 Abs. 1a Satz 1 HGB, die Registernummer mit ihrer Registerart, etwa „HRB 12345“ |
 | `in_liquidation` | In Liquidation | befindet sich die Gesellschaft in Liquidation oder Abwicklung, sagt der Jahresabschluss es (§ 264 Abs. 1a Satz 2 HGB) |
 | `notes` | Angaben | Tabelle „Angabe des Jahresabschlusses“, siehe [Angaben](#angaben) |
 | `adopted_on`, `resolution_file` | Festgestellt am, Gesellschafterbeschluss | der Tag, an dem die Gesellschafter den Jahresabschluss festgestellt haben, und der Beschluss als Datei; ein neuer Beleg, auch ein geänderter, beginnt ohne beide |
@@ -90,7 +90,7 @@ Ein Speichern nimmt aus der Tabelle nur die Antworten, Texte und Beträge; „Be
 
 | Feld | Bezeichnung | Inhalt |
 |---|---|---|
-| `signatory_name`, `function` | Name, Funktion | wer unterzeichnet, etwa „Geschäftsführerin“ |
+| `signatory_name`, `function` | Name, Funktion | wer unterzeichnet; „Berechnen“ schlägt jeden Geschäftsführer, der unterzeichnet und am Tag der Feststellung im Amt ist, mit dem Titel seiner Zeile bei ERP-Germany (`officer_title`) als Funktion vor, etwa „Geschäftsführerin“, ohne Titel mit „Geschäftsführer“; die Funktion lässt sich am Beleg ändern |
 | `place`, `signed_on` | Ort, Datum der Unterschrift | wo und wann; das Druckformat schreibt jede Unterschrift als „Musterstadt, 12. Mai 2027: gez. Erika Beispiel, Geschäftsführerin“ |
 
 ### Vorjahr
@@ -151,6 +151,7 @@ Neben den Befunden der Bilanzzuordnung (`BILANZ-…`) schreibt „Berechnen“ d
 | `JA-ANGABE-UNBEKANNT` | Fehler | eine Antwort gehört zu keiner Angabe des Katalogs |
 | `JA-ANGABE-DOPPELT` | Fehler | eine Angabe ist mehrfach beantwortet |
 | `JA-REGISTERANGABEN` | Fehler | Firma, Sitz, Registergericht oder Registernummer fehlen (§ 264 Abs. 1a HGB) |
+| `JA-RECHTSFORM-FEHLT` | Fehler | das Unternehmen nennt keine Rechtsform; der Jahresabschluss nimmt keine GmbH an, weil die Rücklage einer UG davon abhängt (§ 5a Abs. 3 GmbHG) |
 | `JA-NICHT-FESTGESTELLT` | Fehler | der Tag der Feststellung fehlt |
 | `JA-FESTSTELLUNG-DATUM` | Fehler | der Tag der Feststellung liegt im Geschäftsjahr |
 | `JA-UNTERSCHRIFT-FEHLT` | Fehler | ein Geschäftsführer, der am Tag der Feststellung im Amt ist, hat nicht unterzeichnet |

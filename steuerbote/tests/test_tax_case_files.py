@@ -93,7 +93,12 @@ class InterfaceFieldsTest(TestCase):
 		for _doctype, fieldname in self.INTERFACE:
 			with self.subTest(field=fieldname):
 				self.assertIn(f"`{fieldname}`", docs)
-		self.assertIn("`steuerbote.steuerbote.tax_cases.is_small_business(company, day)`", docs)
+
+	def test_the_small_business_status_is_left_to_erp_germany(self):
+		"""The tax regime of the company in ERP-Germany holds it; Steuerbote offers no function of its own for it."""
+		source = (APP / "steuerbote" / "tax_cases.py").read_text(encoding="utf-8")
+		self.assertNotIn("def is_small_business", source)
+		self.assertNotIn("Annual Filing Year", source)
 
 	def test_the_reason_of_an_exempt_purchase_is_a_field_the_user_writes(self):
 		field = custom_fields()[("Purchase Taxes and Charges Template", "steuerbote_tax_exemption_reason")]

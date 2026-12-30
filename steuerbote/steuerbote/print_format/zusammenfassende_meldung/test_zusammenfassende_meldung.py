@@ -48,7 +48,7 @@ class TestZusammenfassendeMeldung(IntegrationTestCase):
 		make_settings(
 			COMPANY,
 			[(2026, "monthly", 1)],
-			ust_idnr="DE123456788",
+			vat_id="DE123456788",
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 		)
 		make_mapping(COMPANY)

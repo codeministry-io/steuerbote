@@ -1292,9 +1292,7 @@ class TestAnnualFilings(IntegrationTestCase):
 		and none while their table is missing, as before the migration that brings it."""
 		frappe.db.delete(ANNUAL_FILING_SETTINGS)
 		self.assertFalse(eric_settings.has_annual_filings())
-		frappe.get_doc(
-			{"doctype": ANNUAL_FILING_SETTINGS, "company": ANNUAL_FILINGS_COMPANY, "legal_form": "GmbH"}
-		).insert()
+		frappe.get_doc({"doctype": ANNUAL_FILING_SETTINGS, "company": ANNUAL_FILINGS_COMPANY}).insert()
 		self.assertTrue(eric_settings.has_annual_filings())
 		with patch.object(frappe.db, "table_exists", return_value=False):
 			self.assertFalse(eric_settings.has_annual_filings())
@@ -1319,9 +1317,7 @@ class TestCopyrightNotice(IntegrationTestCase):
 		frappe.db.delete(ANNUAL_FILING_SETTINGS)
 		settings = frappe.get_single(SETTINGS)
 		self.assertNotIn("copyright", {check["name"] for check in settings.check_runtime()})
-		frappe.get_doc(
-			{"doctype": ANNUAL_FILING_SETTINGS, "company": ANNUAL_FILINGS_COMPANY, "legal_form": "GmbH"}
-		).insert()
+		frappe.get_doc({"doctype": ANNUAL_FILING_SETTINGS, "company": ANNUAL_FILINGS_COMPANY}).insert()
 		checks = {check["name"]: check for check in settings.check_runtime()}
 		self.assertFalse(checks["copyright"]["ok"])
 		frappe.db.set_single_value(SETTINGS, "copyright", "(c) 2026 Beispiel GmbH, München")

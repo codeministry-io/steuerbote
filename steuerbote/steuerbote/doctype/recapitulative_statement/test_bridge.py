@@ -711,12 +711,12 @@ class FiledLinesTest(TestCase):
 
 
 class UnternehmerTest(TestCase):
-	"""The element unternehmer of the Nutzdaten from the VAT Return Settings of the company."""
+	"""The element unternehmer of the Nutzdaten from the own USt-IdNr. and the VAT Return Settings of the company."""
 
+	OWN_VAT_ID = "DE123456788"
 	SETTINGS = MappingProxyType(
 		{
 			"company": "Beispiel GmbH",
-			"ust_idnr": "DE123456788",
 			"filer_name": None,
 			"street": "Hauptstraße 1",
 			"postal_code": "80331",
@@ -729,7 +729,7 @@ class UnternehmerTest(TestCase):
 
 	def test_names_the_company_with_its_ust_idnr_and_the_address_of_the_datenlieferant(self):
 		self.assertEqual(
-			bridge.unternehmer(self.SETTINGS, "de"),
+			bridge.unternehmer(self.SETTINGS, self.OWN_VAT_ID, "de"),
 			zm_xml.Unternehmer(
 				ust_idnr="DE123456788",
 				name="Beispiel GmbH",
@@ -743,20 +743,22 @@ class UnternehmerTest(TestCase):
 
 	def test_the_name_and_the_teilnehmernummer_of_the_settings_come_first(self):
 		filer = bridge.unternehmer(
-			{**self.SETTINGS, "filer_name": "Beispiel Handel", "teilnehmernummer": "0300000"}, "DE"
+			{**self.SETTINGS, "filer_name": "Beispiel Handel", "teilnehmernummer": "0300000"},
+			self.OWN_VAT_ID,
+			"DE",
 		)
 		self.assertEqual((filer.name, filer.teilnehmernummer), ("Beispiel Handel", "0300000"))
 
 	def test_empty_fields_are_left_out_and_the_required_ones_refused(self):
-		filer = bridge.unternehmer({**self.SETTINGS, "phone": "", "postal_code": ""}, "AT")
+		filer = bridge.unternehmer({**self.SETTINGS, "phone": "", "postal_code": ""}, self.OWN_VAT_ID, "AT")
 		self.assertEqual((filer.phone, filer.postal_code, filer.country), (None, None, "AT"))
 		with self.assertRaises(XmlError) as raised:
-			bridge.unternehmer({**self.SETTINGS, "street": None}, "DE")
+			bridge.unternehmer({**self.SETTINGS, "street": None}, self.OWN_VAT_ID, "DE")
 		self.assertEqual(
 			(raised.exception.template, raised.exception.label), (TEXT_MISSING, zm_xml.STREET_LABEL)
 		)
 		with self.assertRaises(XmlError) as raised:
-			bridge.unternehmer({**self.SETTINGS, "ust_idnr": None}, "DE")
+			bridge.unternehmer(self.SETTINGS, None, "DE")
 		self.assertEqual(raised.exception.template, zm_xml.NOT_A_GERMAN_VAT_ID)
 
 

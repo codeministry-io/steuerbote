@@ -55,7 +55,7 @@ from steuerbote.jahresmeldung.findings import Finding, Severity
 from steuerbote.jahresmeldung.lifecycle import ACCOUNTS, Event, Status
 from steuerbote.jahresmeldung.overrides import to_amount
 from steuerbote.ledger import account_names
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.annual_filing import FINDINGS_TABLE, RECALCULATE, AnnualFiling, Calculation
 from steuerbote.steuerbote.deadlines import annual_deadline, annual_rules
 from steuerbote.steuerbote.doctype.annual_accounts import bridge, layout, xbrl_export
@@ -73,7 +73,6 @@ PRIOR_ENTRIES = "prior_entries"
 JOURNAL_ENTRY = "Journal Entry"
 ELECTRONIC_BALANCE_SHEET = "Electronic Balance Sheet"
 FINDING_DOCTYPE = "Annual Filing Finding"
-SETTINGS = "Annual Filing Settings"
 UG = "UG"
 PREPARED = (SizeClass.KLEINST, SizeClass.KLEIN)
 CHANNELS = ("XBRL-Upload", "Webformular", "Steuerberatung")
@@ -170,10 +169,11 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 		not_counted = settings.employment_types_not_counted()
 		counted = headcount.count(self.company, to_date, not_counted)
 		history = settings.get_size_history()
-		directors = settings.get_directors()
+		directors = company_identity.directors(self.company)
+		legal_form = company_identity.legal_form(self.company)
 		founded = annual_accounts_sources.founded_in(self.company, from_date, to_date)
 		register = bridge.register_values(
-			annual_accounts_sources.company_name(self.company), settings.as_dict()
+			annual_accounts_sources.company_name(self.company), company_identity.register(self.company)
 		)
 		adopted_on = bridge.day_of(self.adopted_on)
 		with bridge_errors():
@@ -238,7 +238,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 				values["carried_forward"],
 				to_amount(self.appropriation_reserve),
 				to_amount(self.appropriation_dividend),
-				settings.legal_form == UG,
+				legal_form == UG,
 			)
 			entries = bridge.catalogue_of(applied, equity_zero=equity == 0)
 			notes = bridge.note_rows(entries, self._rows(NOTES))
@@ -254,6 +254,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 				*bridge.employment_type_finding(not_counted, counted.typed),
 				*bridge.size_findings(decision, applied, record_of(history, to_date)),
 				*bridge.prior_finding(prior is not None, founded),
+				*bridge.legal_form_finding(legal_form),
 				*bridge.annual_findings(
 					register_problems(
 						bridge.register_of(register, in_liquidation=bool(cint(self.in_liquidation)))
@@ -296,7 +297,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 			"prior_to_date": prior_dates[1] if prior is not None else None,
 			"statement_data": statement_data,
 			**register,
-			"legal_form": settings.legal_form,
+			"legal_form": legal_form.value if legal_form else "",
 			"ug_reserve_minimum": appropriation.minimum_reserve,
 			"disclosure_mode": bridge.stored_mode(mode),
 		}
@@ -623,7 +624,7 @@ class AnnualAccounts(ProposedJournalEntries, AnnualFiling, Document):
 		the year (§ 5a Abs. 3 Satz 1 GmbHG), so it presents its result after part of the appropriation."""
 		if self.presentation:
 			return
-		ug = frappe.db.get_value(SETTINGS, self.company, "legal_form") == UG
+		ug = bool(self.company) and company_identity.legal_form(self.company) == UG
 		chosen = (
 			ProfitPresentation.AFTER_PARTIAL_APPROPRIATION if ug else ProfitPresentation.BEFORE_APPROPRIATION
 		)

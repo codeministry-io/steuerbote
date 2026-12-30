@@ -31,7 +31,6 @@ from steuerbote.tests.ebilanz import (
 	MAPPING,
 	PERIOD_CLOSING_VOUCHER,
 	PERIOD_CLOSING_VOUCHER_DOCTYPE,
-	SETTINGS,
 	TAX_BOOK,
 	YEAR,
 	blocking_codes,
@@ -48,7 +47,7 @@ from steuerbote.tests.ebilanz import (
 	set_for_the_test,
 	taxonomy_root,
 )
-from steuerbote.tests.helpers import make_user
+from steuerbote.tests.helpers import change_identity, make_user, set_identity, tax_number_row
 from steuerbote.tests.transmitting import Transmitting
 from steuerbote.xbrl.tests import real
 
@@ -421,7 +420,7 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 
 	def test_the_gcd_takes_the_address_of_the_settings(self):
 		"""Leitfaden B.14.3.1.16; rule 170205051 of the Jahresdokumentation 6.9."""
-		set_for_the_test(self, SETTINGS, COMPANY, city=None)
+		change_identity(self, COMPANY, filing_town=None)
 		doc = self.calculated()
 		self.assertEqual(doc.ready, 0)
 		self.assertIn("170205051", blocking_codes(doc))
@@ -429,12 +428,14 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 	def test_the_gcd_names_the_shareholders_on_the_bilanzstichtag(self):
 		"""The Gesellschafter of the GCD, with the Rechtsform des Gesellschafters and the Beteiligungsschlüssel
 		(steuerbote/ebilanz/gcd.py); one who left before the Bilanzstichtag is not named."""
-		settings = frappe.get_doc(SETTINGS, COMPANY)
+		company = frappe.get_doc("Company", COMPANY)
+		kept = [row.as_dict(no_default_fields=True) for row in company.shareholders]
+		self.addCleanup(set_identity, COMPANY, shareholders=kept)
 		for name, kind, to_date in (
 			("Muster Beteiligungs GmbH", "Corporation", None),
 			("Frühere Gesellschafterin GmbH", "Corporation", "2025-01-01"),
 		):
-			settings.append(
+			company.append(
 				"shareholders",
 				{
 					"shareholder_name": name,
@@ -444,13 +445,11 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 					"from_date": "2025-01-02" if to_date is None else "2024-01-01",
 					"to_date": to_date,
 					"street": "Musterweg 1",
-					"postal_code_and_town": "12345 Musterstadt",
+					"postal_code": "12345",
+					"town": "Musterstadt",
 				},
 			)
-		settings.save(ignore_permissions=True)
-		self.addCleanup(
-			frappe.db.delete, "Annual Filing Shareholder", {"parent": COMPANY, "parenttype": SETTINGS}
-		)
+		company.save(ignore_permissions=True)
 		doc = self.calculated()
 		_, _, run = self.transmitted(doc, "validate")
 		_, nutzdaten, *_ = run.call_args.args
@@ -567,6 +566,25 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 				self.assertIn(text, nutzdaten)
 		(hint,) = (row for row in transmission.messages if row.code == "SIM-001")
 		self.assertIn("mit der HGB-Taxonomie 6.9", hint.text)
+
+	def test_an_e_bilanz_sent_after_a_change_of_office_names_the_new_steuernummer_throughout(self):
+		"""§ 26 Satz 1 AO: sent after the move to another Finanzamt, the E-Bilanz carries the new Steuernummer in the
+		envelope, the header and the GCD of the XBRL alike, never the one of the Bilanzstichtag."""
+		change_identity(
+			self,
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2027-01-31"),
+				tax_number_row("181/815/08155", valid_from="2027-02-01"),
+			],
+		)
+		with self.freeze_time("2027-03-01 09:00:00"):
+			doc = self.calculated()
+			transmission, _, run = self.transmitted(doc, "validate")
+		_, nutzdaten, *_ = run.call_args.args
+		self.assertIn("9181081508155", nutzdaten)
+		self.assertNotIn("9123045678901", nutzdaten)
+		self.assertEqual(transmission.status, "Erfolgreich")
 
 	def test_xbrl_exportieren_attaches_the_instance_privately(self):
 		doc = self.calculated()

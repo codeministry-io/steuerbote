@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
-from steuerbote.elster import STATES
 from steuerbote.steuerbote.doctype.annual_filing_settings.rules import MESSAGES
 from steuerbote.steuerbote.doctype.annual_filing_settings.test_settings_files import OF_THE_ANNUAL_DOCUMENTS
 
@@ -58,24 +57,19 @@ UNTRANSLATED = frozenset(
 		"Veröffentlichung",
 		"Vorauszahlungen",
 	}
-	| set(STATES.values())
 )
 # Labels Frappe and ERPNext translate themselves; a row of the app would change them on every page of the site.
 FRAMEWORK_LABELS = frozenset(
 	{
-		"Address",
 		"Amount",
 		"Confirmed",
 		"Country",
 		"Due Date",
 		"First Name",
-		"From Date",
-		"Function",
 		"Kind",
 		"Reason",
 		"Source",
 		"Tax",
-		"To Date",
 	}
 )
 SCRIPT_LITERAL = re.compile(r"\b__\(\s*\"((?:[^\"\\]|\\.)*)\"")
@@ -125,8 +119,6 @@ class TranslationsTest(TestCase):
 	def test_every_text_of_the_settings_is_translated(self):
 		translated = {source for source, *_ in rows()}
 		texts = texts_of_the_settings()
-		self.assertIn("Take Address", texts)
-		self.assertIn("{0} in row {1} of {2}", texts)
 		self.assertEqual(sorted(texts - UNTRANSLATED - FRAMEWORK_LABELS - translated), [])
 
 	def test_the_app_keeps_out_of_the_translations_of_the_framework(self):
@@ -137,9 +129,6 @@ class TranslationsTest(TestCase):
 	def test_the_settings_read_as_the_annual_filings_name_them(self):
 		german = dict(rows())
 		self.assertEqual(
-			[
-				german[text]
-				for text in ("Annual Filing Settings", "Shareholders", "Managing Directors", "Take Address")
-			],
-			["Einstellungen Jahresmeldungen", "Anteilseigner", "Geschäftsführer", "Anschrift übernehmen"],
+			[german[text] for text in ("Annual Filing Settings", "Carry-Forwards")],
+			["Einstellungen Jahresmeldungen", "Festgestellte Vorträge"],
 		)

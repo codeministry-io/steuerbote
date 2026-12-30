@@ -93,7 +93,7 @@ class TestPartnerVatIdCompanies(IntegrationTestCase):
 		for company, abbr, own in ((FIRST, "STPE", OWN_FIRST), (SECOND, "STPW", OWN_SECOND)):
 			make_company(company, abbr)
 			if not frappe.db.exists(SETTINGS, company):
-				make_settings(company, [(2026, "monthly", 1)], ust_idnr=own, vat_id_check_german=0)
+				make_settings(company, [(2026, "monthly", 1)], vat_id=own, vat_id_check_german=0)
 		insert_once("Customer", SHARED, customer_name=SHARED, tax_id=SHARED_VAT_ID)
 		insert_once("Customer", ONLY_SECOND, customer_name=ONLY_SECOND, tax_id=ONLY_SECOND_VAT_ID)
 		insert_once("Sales Invoice", "SINV-STPE-GETEILT", company=FIRST, customer=SHARED, docstatus=1)

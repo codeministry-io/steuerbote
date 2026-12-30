@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError
+from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
@@ -11,12 +12,9 @@ from steuerbote.steuerbote.doctype.vat_return_settings.rules import (
 	PeriodRule,
 	Prepayment,
 	SettingsError,
-	carried_dauerfrist,
 	check_period_rules,
 	check_prepayments,
 	check_zm_rules,
-	has_dauerfrist,
-	own_vat_id,
 	periods_of,
 	rhythm_for,
 	sondervorauszahlung,
@@ -53,6 +51,19 @@ class PeriodRuleTest(TestCase):
 				self.assertRaisesRegex(SettingsError, "can only change in month 1, 4, 7 or 10"),
 			):
 				PeriodRule(2026, "quarterly", month)  # type: ignore[arg-type]
+
+	def test_the_first_rule_of_a_company_starts_in_the_month_its_duty_begins(self):
+		"""§ 18 Abs. 2 Satz 4 UStG and Abschnitt 18.7 Abs. 1 UStAE: the Voranmeldungen begin with the activity, so the
+		first rule of a company may start in any month; every later change starts with a Kalendervierteljahr."""
+		for month in range(1, 13):
+			self.assertEqual(PeriodRule(2026, "monthly", month, first=True).start, (2026, month))
+		for month in (0, 13, True, "5", None):
+			with self.subTest(month=month), self.assertRaisesRegex(SettingsError, "is not a month"):
+				PeriodRule(2026, "monthly", month, first=True)  # type: ignore[arg-type]
+		rules = [PeriodRule(2026, "monthly", 5, first=True)]
+		self.assertEqual(
+			[period.start for period in periods_of(rules, 2026)][:2], [date(2026, 5, 1), date(2026, 6, 1)]
+		)
 
 	def test_the_year_has_four_digits(self):
 		for year in (0, 26, 999, 10000, True, 2026.0, "2026", None):
@@ -139,34 +150,8 @@ class PeriodsOfTest(TestCase):
 		self.assertEqual(periods_of(rules, 2025), [])
 
 
-class CarriedDauerfristTest(TestCase):
-	def test_names_the_year_whose_extension_a_year_without_a_row_carries(self):
-		"""§ 46 UStDV: the extension holds until the company gives it up or the Finanzamt revokes it."""
-		prepayments = (Prepayment(2025, True), Prepayment(2026, True))
-		self.assertEqual(
-			[carried_dauerfrist(prepayments, year) for year in (2024, 2025, 2026, 2027, 2028)],
-			[None, None, None, 2026, 2026],
-		)
-
-	def test_a_row_without_the_extension_ends_it(self):
-		prepayments = (Prepayment(2025, True), Prepayment(2026))
-		self.assertEqual([carried_dauerfrist(prepayments, year) for year in (2026, 2027)], [None, None])
-		self.assertIsNone(carried_dauerfrist((), 2027))
-
-
 class PrepaymentTest(TestCase):
-	PREPAYMENTS = (
-		Prepayment(2026, dauerfristverlaengerung=True, sondervorauszahlung=Decimal("1234.56")),
-		Prepayment(2027, dauerfristverlaengerung=True),
-		Prepayment(2028),
-	)
-
-	def test_the_dauerfristverlaengerung_counts_for_its_year_only(self):
-		self.assertTrue(has_dauerfrist(self.PREPAYMENTS, 2026))
-		self.assertTrue(has_dauerfrist(self.PREPAYMENTS, 2027))
-		self.assertFalse(has_dauerfrist(self.PREPAYMENTS, 2028))
-		self.assertFalse(has_dauerfrist(self.PREPAYMENTS, 2029))
-		self.assertFalse(has_dauerfrist([], 2026))
+	PREPAYMENTS = (Prepayment(2026, sondervorauszahlung=Decimal("1234.56")), Prepayment(2027))
 
 	def test_the_sondervorauszahlung_of_a_year(self):
 		self.assertEqual(sondervorauszahlung(self.PREPAYMENTS, 2026), Decimal("1234.56"))
@@ -174,27 +159,33 @@ class PrepaymentTest(TestCase):
 		self.assertEqual(sondervorauszahlung(self.PREPAYMENTS, 2029), Decimal("0"))
 		self.assertIsInstance(sondervorauszahlung([], 2026), Decimal)
 
-	def test_a_sondervorauszahlung_needs_the_dauerfristverlaengerung(self):
-		with self.assertRaisesRegex(
-			SettingsError,
-			r"^The Sondervorauszahlung of 2026 requires the Dauerfristverlängerung of that year\.$",
-		):
-			Prepayment(2026, dauerfristverlaengerung=False, sondervorauszahlung=Decimal("100.00"))
-
 	def test_the_sondervorauszahlung_is_an_amount_in_cents(self):
 		for amount in (Decimal("0.001"), Decimal("NaN"), Decimal("Infinity")):
 			with (
 				self.subTest(amount=amount),
 				self.assertRaisesRegex(SettingsError, "must be an amount in cents"),
 			):
-				Prepayment(2026, dauerfristverlaengerung=True, sondervorauszahlung=amount)
+				Prepayment(2026, sondervorauszahlung=amount)
 		with self.assertRaises(TypeError):
-			Prepayment(2026, dauerfristverlaengerung=True, sondervorauszahlung=100.0)  # type: ignore[arg-type]
+			Prepayment(2026, sondervorauszahlung=100.0)  # type: ignore[arg-type]
 
-	def test_the_dauerfristverlaengerung_is_yes_or_no(self):
-		for flag in (1, "1", None):
-			with self.subTest(flag=flag), self.assertRaises(TypeError):
-				Prepayment(2026, dauerfristverlaengerung=flag)  # type: ignore[arg-type]
+	def test_the_dauerfristverlaengerung_is_not_a_value_of_the_row(self):
+		"""Whether the extension holds is the tax regime of the company in ERP-Germany, not a value of this row."""
+		with self.assertRaises(TypeError):
+			Prepayment(2026, dauerfristverlaengerung=True)  # type: ignore[call-arg]
+
+	def test_the_first_rule_of_a_company_starts_in_the_month_its_duty_begins(self):
+		"""§ 18 Abs. 2 Satz 4 UStG and Abschnitt 18.7 Abs. 1 UStAE: the Voranmeldungen begin with the activity, so the
+		first rule of a company may start in any month; every later change starts with a Kalendervierteljahr."""
+		for month in range(1, 13):
+			self.assertEqual(PeriodRule(2026, "monthly", month, first=True).start, (2026, month))
+		for month in (0, 13, True, "5", None):
+			with self.subTest(month=month), self.assertRaisesRegex(SettingsError, "is not a month"):
+				PeriodRule(2026, "monthly", month, first=True)  # type: ignore[arg-type]
+		rules = [PeriodRule(2026, "monthly", 5, first=True)]
+		self.assertEqual(
+			[period.start for period in periods_of(rules, 2026)][:2], [date(2026, 5, 1), date(2026, 6, 1)]
+		)
 
 	def test_the_year_has_four_digits(self):
 		with self.assertRaisesRegex(SettingsError, "is not a four-digit year"):
@@ -213,47 +204,10 @@ class CheckTest(TestCase):
 				[PeriodRule(2026, "quarterly", 7), PeriodRule(2026, "monthly"), PeriodRule(2026, "none", 7)]
 			)
 
-	def test_a_year_has_one_row_for_its_dauerfristverlaengerung(self):
-		check_prepayments([Prepayment(2026, dauerfristverlaengerung=True), Prepayment(2027)])
-		with self.assertRaisesRegex(
-			SettingsError, r"^The Dauerfristverlängerung of 2026 is entered twice\.$"
-		):
-			check_prepayments(
-				[Prepayment(2026, dauerfristverlaengerung=True), Prepayment(2027), Prepayment(2026)]
-			)
-
-
-class OwnVatIdTest(TestCase):
-	"""The company asks with its own German USt-IdNr. to confirm the USt-IdNrn. of its customers."""
-
-	def test_keeps_the_number_entered_as_the_confirmation_writes_it(self):
-		self.assertEqual(own_vat_id("de 123 456 788", None), "DE123456788")
-		self.assertEqual(own_vat_id("DE123456788", "DE987654328"), "DE123456788")
-
-	def test_takes_the_tax_id_of_the_company_when_it_is_a_german_ust_idnr(self):
-		self.assertEqual(own_vat_id(None, "DE 987654328"), "DE987654328")
-		self.assertEqual(own_vat_id("", "de987654328"), "DE987654328")
-
-	def test_leaves_it_empty_when_the_tax_id_is_none(self):
-		for tax_id in (None, "", "123/456/78901", "ATU12345678", "DE12345678", "DE987654321"):
-			with self.subTest(tax_id=tax_id):
-				self.assertIsNone(own_vat_id(None, tax_id))
-
-	def test_refuses_a_number_that_is_not_german(self):
-		for value in ("ATU12345678", "DE12345678", "DE1234567890", "123456789"):
-			with (
-				self.subTest(value=value),
-				self.assertRaisesRegex(SettingsError, r"is not a German USt-IdNr\.: DE and nine digits\.$"),
-			):
-				own_vat_id(value, "DE987654328")
-
-	def test_refuses_a_number_with_a_wrong_check_digit(self):
-		"""ERiC refuses the ZM of a company whose own USt-IdNr. has a wrong check digit (ungueltigeUStIDNr, validation
-		with ERiC 44.3.6.0); the settings say so when they are saved, not the transmission."""
-		with self.assertRaisesRegex(
-			SettingsError, r"DE123456789 is not a valid German USt-IdNr\.: its check digit"
-		):
-			own_vat_id("DE123456789", None)
+	def test_a_year_has_one_row_for_its_sondervorauszahlung(self):
+		check_prepayments([Prepayment(2026), Prepayment(2027)])
+		with self.assertRaisesRegex(SettingsError, r"^The Sondervorauszahlung of 2026 is entered twice\.$"):
+			check_prepayments([Prepayment(2026), Prepayment(2027), Prepayment(2026)])
 
 
 class ZmRuleTest(TestCase):
@@ -308,3 +262,12 @@ class SettingsErrorTest(TestCase):
 			if name.isupper() and isinstance(value, str) and "{0}" in value
 		]
 		self.assertCountEqual(MESSAGES, templates)
+
+
+class BeginsItsActivityTest(TestCase):
+	def test_the_founding_year_or_no_filing_before_lets_the_first_rule_start_in_any_month(self):
+		self.assertTrue(rules_module.begins_its_activity(2026, 2026, True))
+		self.assertTrue(rules_module.begins_its_activity(2026, None, False))
+		self.assertTrue(rules_module.begins_its_activity(2026, 2019, False))
+		self.assertFalse(rules_module.begins_its_activity(2026, 2019, True))
+		self.assertFalse(rules_module.begins_its_activity(2026, None, True))

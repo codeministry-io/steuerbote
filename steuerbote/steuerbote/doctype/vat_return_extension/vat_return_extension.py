@@ -41,7 +41,7 @@ from steuerbote import dauerfrist, dauerfrist_sources, holiday_list
 from steuerbote.dauerfrist import Context, FormError, layout_for
 from steuerbote.elster import ust1h_xml, ustva_xml
 from steuerbote.eric import datenart as eric_datenart
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	EXTERN,
 	FILED_VIA,
@@ -51,7 +51,7 @@ from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission impor
 )
 from steuerbote.steuerbote.doctype.elster_transmission.transmission import Transmittable, filings
 from steuerbote.steuerbote.doctype.vat_return import bridge as vat_return_bridge
-from steuerbote.steuerbote.doctype.vat_return.vat_return import TRANSFERTICKET, settings_for
+from steuerbote.steuerbote.doctype.vat_return.vat_return import TRANSFERTICKET, filer_of, settings_for
 from steuerbote.steuerbote.doctype.vat_return_extension import bridge
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import settings_errors, xml_errors
@@ -83,6 +83,33 @@ CALCULATED_VALUES = {
 FILING_FIELDS = ("filed_via", "filed_on", "transferticket", "filing_note")
 # How the form went to the Finanzamt when ELSTER accepted its Senden.
 FILED_THROUGH_ERIC = "eric"
+EXTENSION_NOT_IN_REGIME = (
+	"The Antrag auf Dauerfristverlängerung for {0} is filed, but the tax regime of {1} does not show the extension for "
+	"that year yet; the deadlines of its Voranmeldungen follow the regime."
+)
+EXTENSION_RECORDED = "The Dauerfristverlängerung for {0} is recorded in the tax regime of {1}."
+REGIME_FIRST = (
+	"ERP-Germany did not record the extension, because the tax regime of {0} has no row for these days. Record the "
+	"regime of the company from {1} on, with the Dauerfristverlängerung, in the table Tax Regime on the tab Legal and "
+	"Tax of the company."
+)
+COMPANY_TO_CORRECT = (
+	"ERP-Germany did not record the extension, because the company {0} cannot be saved as it is. Correct the company, "
+	"then record the Dauerfristverlängerung from {1} on in the table Tax Regime on the tab Legal and Tax."
+)
+EXTENSION_REFUSED = (
+	"ERP-Germany did not record the extension ({0}). Record the Dauerfristverlängerung from {1} on in the table Tax "
+	"Regime on the tab Legal and Tax of the company {2}."
+)
+EXTENSION_REASON = "{0}, filed on {1}"
+MESSAGES = (
+	EXTENSION_NOT_IN_REGIME,
+	EXTENSION_RECORDED,
+	REGIME_FIRST,
+	COMPANY_TO_CORRECT,
+	EXTENSION_REFUSED,
+	EXTENSION_REASON,
+)
 
 
 class VATReturnExtension(Filing, Transmittable, Document):
@@ -299,7 +326,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 	def nutzdaten(self, hersteller_id: str) -> str:
 		"""The Nutzdaten for ERiC: form USt 1 H as the form holds it, with the Hersteller-ID in Kz 09."""
 		with xml_errors(_("ELSTER Transmission")), self._form_errors():
-			filer = vat_return_bridge.filer(settings_for(self.company))
+			filer = filer_of(self.company, self._day(), settings_for(self.company))
 			return ust1h_xml.to_nutzdaten(filer, bridge.form(self), getdate(), hersteller_id)
 
 	def check_transmittable(self) -> None:
@@ -312,7 +339,9 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		with xml_errors(_("ELSTER Transmission")), self._form_errors():
 			layout_for(cint(self.year))
 			ustva_xml.schema_for(cint(self.year))
-			vat_return_bridge.check_wid_nr(settings_for(self.company), cint(self.year))
+			vat_return_bridge.check_wid_nr(
+				company_identity.sending_economic_id(self.company, self._day()), cint(self.year)
+			)
 
 	def check_can_be_sent(self) -> None:
 		"""Senden files the form, once: it needs the form fit for filing and no earlier filing of the year."""
@@ -565,18 +594,54 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		self.status = CALCULATED if findings else READY
 
 	def _write_prepayment(self) -> None:
-		"""The row of the year in the VAT Return Settings: the Dauerfristverlängerung holds, and the last
-		Voranmeldung of the year deducts the Sondervorauszahlung filed in Kz 39, as
-		vat_return.bridge.sondervorauszahlung_values does."""
-		settings = settings_for(self.company)
+		"""The Sondervorauszahlung filed in Kz 38 goes to the row of the year in the VAT Return Settings, which the last
+		Voranmeldung of the year deducts in Kz 39, as vat_return.bridge.sondervorauszahlung_values does. Where the tax
+		regime of the year does not show the Dauerfristverlängerung yet, filing the Antrag records it there through
+		ERP-Germany's write function for sister apps (company_identity.record_extension); while the pinned ERP-Germany
+		lacks that function, a message says where to enter it."""
 		year = cint(self.year)
-		row = next((row for row in settings.prepayments if cint(row.year) == year), None)
-		if row is None:
-			row = settings.append("prepayments", {"year": year})
-		row.dauerfristverlaengerung = 1
+		self._record_extension(year)
 		if self._with_sondervorauszahlung():
+			settings = settings_for(self.company)
+			row = next((row for row in settings.prepayments if cint(row.year) == year), None)
+			if row is None:
+				row = settings.append("prepayments", {"year": year})
 			row.sondervorauszahlung = vat_return_bridge.to_amount(self.sondervorauszahlung)
-		settings.save()
+			settings.save()
+
+	def _record_extension(self, year: int) -> None:
+		"""The filed Antrag records the Dauerfristverlängerung for its calendar year, unless the regime shows it already. A refusal of ERP-Germany never stops or undoes the filing: the person learns what to do, and the step
+		„Fristen und Erinnerung“ of Steuerbote einrichten lists the year until the regime shows the extension."""
+		regime = company_identity.regime(self.company, self._day())
+		if regime is not None and regime.permanent_extension:
+			return
+		company = escape_html(self.company)
+		day = formatdate(self._day())
+		reason = _(EXTENSION_REASON).format(self.name, formatdate(self.filed_on or getdate()))
+		outcome = company_identity.record_extension(self.company, year, reason)
+		if outcome == company_identity.RECORDED:
+			frappe.msgprint(_(EXTENSION_RECORDED).format(year, company), title=_("Dauerfristverlängerung"))
+			return
+		if outcome == company_identity.UNAVAILABLE:
+			message = (
+				_(EXTENSION_NOT_IN_REGIME).format(year, company) + " " + company_identity.maintain(company)
+			)
+		elif outcome == company_identity.UNKNOWN_DAYS:
+			message = _(REGIME_FIRST).format(company, day)
+		elif outcome == company_identity.COMPANY_NOT_SAVED:
+			message = _(COMPANY_TO_CORRECT).format(company, day)
+		else:
+			message = _(EXTENSION_REFUSED).format(escape_html(outcome), day, company)
+		frappe.msgprint(message, title=_("Dauerfristverlängerung"), indicator="orange")
+
+	def _day(self) -> date:
+		"""The day the form asks the company's registrations and regime about: the first day of the first
+		Voranmeldungszeitraum of its year (company_identity.extension_day), by whose deadline it is filed."""
+		return company_identity.extension_day(self.company, cint(self.year))
+
+	def identity_day(self) -> date:
+		"""The day of the period the form reports, for company_identity.filing_day."""
+		return self._day()
 
 	def _with_sondervorauszahlung(self) -> bool:
 		return self.context == Context.UMSATZSTEUERSONDERVORAUSZAHLUNG.value

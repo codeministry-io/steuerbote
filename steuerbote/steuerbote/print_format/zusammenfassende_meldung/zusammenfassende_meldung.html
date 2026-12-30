@@ -4,7 +4,7 @@
 	cancelled line with 0. Every amount is the amount filed of a line of the statement; the sums only add them.
 	Text fields print as Frappe formats them, since Frappe sanitises their markup when a document is saved.
 -#}
-{%- set settings = frappe.db.get_value("VAT Return Settings", doc.company, ["ust_idnr"], as_dict=True) or {} -%}
+{%- set own_vat_id = steuerbote_own_vat_id(doc.company) -%}
 {%- set correction = doc.meldeart == "Berichtigung" -%}
 {%- set filed = (doc.lines or []) | selectattr("in_file") | list -%}
 {%- set overrides = (doc.lines or []) | selectattr("override_reason") | list -%}
@@ -34,7 +34,7 @@
 {% include "steuerbote/templates/includes/print/style.html" %}
 {%- set running_title = "Zusammenfassende Meldung" -%}
 {%- set running_number_label = "USt-IdNr." -%}
-{%- set running_number = settings.ust_idnr -%}
+{%- set running_number = own_vat_id -%}
 {%- set running_period = "Meldezeitraum " ~ (doc.period_label or "") -%}
 {% include "steuerbote/templates/includes/print/running.html" %}
 <div class="sb-print">
@@ -45,7 +45,7 @@
 
 	<table class="sb-head">
 		<tr><td class="sb-label">Unternehmen</td><td class="sb-value">{{ doc.company | e }}</td></tr>
-		<tr><td class="sb-label">USt-IdNr.</td><td class="sb-value">{{ (settings.ust_idnr or "") | e }}</td></tr>
+		<tr><td class="sb-label">USt-IdNr.</td><td class="sb-value">{{ (own_vat_id or "") | e }}</td></tr>
 		<tr><td class="sb-label">Meldezeitraum</td><td class="sb-value">{{ (doc.period_label or "") | e }}</td></tr>
 		<tr><td class="sb-label">Fällig am</td><td class="sb-value">{{ day(doc.deadline) }}</td></tr>
 		<tr><td class="sb-label">Meldeart</td><td class="sb-value">{{ doc.meldeart | e }}</td></tr>

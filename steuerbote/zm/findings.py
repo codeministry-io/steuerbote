@@ -32,6 +32,7 @@ class Code(StrEnum):
 	OVERRIDE_STALE = "ZM-KORREKTUR-UEBERHOLT"
 	VAT_ID_ACCEPTED = "ZM-USTID-FREIGEGEBEN"
 	CONFIRMATION_STALE = "ZM-USTID-VERALTET"
+	OWN_VAT_ID_IN_DOUBT = "ZM-EIGENE-USTID-UNKLAR"
 
 
 # The rounding of a ZM may part from the filed Voranmeldungen by some euros, a quieter period explains a change,

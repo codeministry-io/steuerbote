@@ -23,6 +23,7 @@ from steuerbote.setup.steps import (
 	changed,
 	missing_needs,
 	plan,
+	urgent_first,
 )
 
 RUN = "steuerbote.steuerbote.setup.make_vat_return_settings"
@@ -237,3 +238,17 @@ class ResultTest(TestCase):
 			with self.subTest(message=message):
 				self.assertTrue(message.endswith("."))
 				self.assertIn("{0}", message)
+
+
+class UrgentFirstTest(TestCase):
+	"""A result marked urgent, such as identity data that waits to be moved, comes first on the page; the others keep
+	their order."""
+
+	def test_puts_the_urgent_results_first_and_keeps_the_order_of_the_rest(self):
+		done = [
+			(step("a"), StepResult(Outcome.SKIPPED)),
+			(step("b"), StepResult(Outcome.UNDECIDED, urgent=True)),
+			(step("c"), StepResult(Outcome.CREATED)),
+		]
+		self.assertEqual([found.key for found, _result in urgent_first(done)], ["b", "a", "c"])
+		self.assertFalse(StepResult(Outcome.SKIPPED).urgent)

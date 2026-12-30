@@ -626,6 +626,14 @@ class FindingsTest(TestCase):
 		(prior,) = bridge.annual_findings((placed,), prior_year=True)
 		self.assertTrue(prior.text.startswith("Vorjahr: Konto 1590"))
 
+	def test_an_empty_legal_form_is_an_error(self):
+		"""After the move from 0.16 and before ERP-Germany holds the identity, the legal form is empty: the Jahresabschluss
+		refuses rather than taking a GmbH."""
+		(error,) = bridge.legal_form_finding(None)
+		self.assertEqual((error.code, error.severity), ("JA-RECHTSFORM-FEHLT", AnnualSeverity.ERROR))
+		self.assertIn("§ 5a Abs. 3 GmbHG", error.text)
+		self.assertEqual(bridge.legal_form_finding(settings_rules.LegalForm.GMBH), ())
+
 	def test_the_vorjahr_is_missing_only_where_the_company_existed_before(self):
 		self.assertEqual(bridge.prior_finding(True, False), ())
 		self.assertEqual(bridge.prior_finding(False, True), ())

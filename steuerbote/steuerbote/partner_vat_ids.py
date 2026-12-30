@@ -28,6 +28,7 @@ from frappe.utils.background_jobs import is_job_enqueued
 
 from steuerbote import vatid
 from steuerbote.steuerbote.doctype.vat_id_confirmation import vat_id_confirmation
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
 from steuerbote.vatid import partners
 from steuerbote.vatid.exemption import consequence
 from steuerbote.vatid.partners import (
@@ -343,7 +344,6 @@ def company_policy(company: str) -> CompanyPolicy | None:
 		SETTINGS,
 		company,
 		[
-			"ust_idnr",
 			"max_confirmation_age",
 			"vat_id_check_on_change",
 			"vat_id_renewal",
@@ -356,12 +356,13 @@ def company_policy(company: str) -> CompanyPolicy | None:
 		],
 		as_dict=True,
 	)
-	if not settings or not vatid.is_german(settings.ust_idnr):
+	ust_idnr = own_vat_id(company) if settings else None
+	if not ust_idnr:
 		return None
 	max_age = _days(settings.max_confirmation_age, 90)
 	return CompanyPolicy(
 		company,
-		vatid.normalize(settings.ust_idnr),
+		ust_idnr,
 		bool(cint(settings.vat_id_check_on_change)),
 		bool(cint(settings.vat_id_renewal)),
 		bool(cint(settings.vat_id_check_suppliers)),

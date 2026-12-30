@@ -1115,6 +1115,9 @@ class HintsTest(TestCase):
 				Code.INPUT_TAX_ABOVE_ACQUISITION_TAX,
 				Code.INPUT_TAX_ABOVE_13B_TAX,
 				Code.TAX_WITHOUT_BASE,
+				Code.REGIME_UNKNOWN,
+				Code.RECEIVED_CONSIDERATION,
+				Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,
 			},
 		)
 		self.assertTrue(holds([Hint(Code.NO_CATALOGUE, "a"), Hint(Code.VAT_ID_INVALID, "b")]))
@@ -1159,6 +1162,9 @@ class HintsTest(TestCase):
 				"VORSTEUER-UEBER-STEUER-13B",
 				"STEUER-OHNE-GRUNDLAGE",
 				"GRUNDLAGE-OHNE-STEUER",
+				"BESTEUERUNG-UNBEKANNT",
+				"IST-VERSTEUERUNG",
+				"SONDERVORAUSZAHLUNG-OHNE-DAUERFRIST",
 			],
 		)
 		self.assertEqual([severity.value for severity in Severity], ["Hinweis", "Warnung", "Fehler"])

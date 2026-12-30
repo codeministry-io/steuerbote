@@ -135,7 +135,7 @@ Hinweise:
 - Die Zeilen 37, 45 und 48 sind Summen, die der Vordruck selbst bildet. Sie tragen keine Kennzahl. Steuerbote liefert sie als `output_tax` (Zeile 37), `remaining_tax` (Zeile 45) und `prepayment` (Zeile 48). Zeilennummer und Kennzahl sind verschiedene Zahlen: Kz 37 steht in Zeile 52, Kz 45 in Zeile 36, Kz 48 in Zeile 23.
 - Ein negativer Wert in Kz 83 ist ein Überschuss. Der Vordruck verlangt dafür ein Minuszeichen.
 - Negative Werte sind überall möglich. Zu Zeile 44 schreibt die Anleitung: „Handelt es sich bei den Berichtigungsbeträgen um zurückzuzahlende Vorsteuerbeträge, tragen Sie bitte vor dem Betrag ein Minuszeichen ein.“ Ein negativer Betrag in Kz 64 mindert die Summe der Vorsteuer und erhöht damit Kz 83.
-- Die Zeilen 1 bis 9 (Steuernummer, Wirtschafts-Identifikationsnummer, Finanzamt, Unternehmer, Voranmeldungszeitraum) sind Kopfdaten und keine Kennzahlen.
+- Die Zeilen 1 bis 9 (Steuernummer, Wirtschafts-Identifikationsnummer, Finanzamt, Unternehmer, Voranmeldungszeitraum) sind Kopfdaten und keine Kennzahlen; Steuernummer, Wirtschafts-Identifikationsnummer und Finanzamt kommen aus den steuerlichen Registrierungen des Unternehmens in ERP-Germany, siehe [Identität des Unternehmens aus ERP-Germany](architektur.md#identität-des-unternehmens-aus-erp-germany).
 - Kz 500 nimmt einen der Schlüssel 1 bis 4 auf, die der Vordruck in Zeile 55 erklärt.
 
 ## Jahrgang 2027, vorläufig
@@ -1495,7 +1495,7 @@ Mit der Vorgabe „nach Leistungsdatum“ ändert sich nur etwas für Ausgangsre
 
 ## Ist-Versteuerung
 
-Steuerbote rechnet die Voranmeldung nach vereinbarten Entgelten (§ 16 Abs. 1 Satz 1 UStG, Soll-Versteuerung); in den Einstellungen kennt „Besteuerung“ (`taxation_type`) nur „Soll“. Dieser Abschnitt schätzt ein, was die Berechnung nach vereinnahmten Entgelten (Ist-Versteuerung) ändert, wie eine Buchhaltung sie buchen müsste, was ERPNext 16 dafür mitbringt und was Steuerbote bräuchte. Umgesetzt ist davon nichts. Die Quellen stehen am Ende des Abschnitts als [I1] bis [I12], alle am 20. November 2026 gelesen; was sie nicht belegen, steht unter [Offen zur Ist-Versteuerung](#offen-zur-ist-versteuerung).
+Steuerbote rechnet die Voranmeldung nach vereinbarten Entgelten (§ 16 Abs. 1 Satz 1 UStG, Soll-Versteuerung); ob ein Unternehmen nach vereinbarten oder vereinnahmten Entgelten versteuert, sagt seine Besteuerung je Zeitraum in ERP-Germany (Reiter „Recht und Steuern“ des Unternehmens). Nennt sie für den ersten Tag eines Voranmeldungszeitraums vereinnahmte Entgelte, hält die Voranmeldung mit dem Fehler `IST-VERSTEUERUNG` an; ist sie für diesen Tag nicht erfasst, mit `BESTEUERUNG-UNBEKANNT`, denn Steuerbote nimmt keine Besteuerung an (`regime_hints` in `ustva/obligations.py`). Dieser Abschnitt schätzt ein, was die Berechnung nach vereinnahmten Entgelten (Ist-Versteuerung) ändert, wie eine Buchhaltung sie buchen müsste, was ERPNext 16 dafür mitbringt und was Steuerbote bräuchte. Umgesetzt ist davon nichts. Die Quellen stehen am Ende des Abschnitts als [I1] bis [I12], alle am 20. November 2026 gelesen; was sie nicht belegen, steht unter [Offen zur Ist-Versteuerung](#offen-zur-ist-versteuerung).
 
 **Heute ist Steuerbote für Ist-Versteuerer nicht geeignet.** Bucht ein Unternehmen die Steuer seiner Rechnungen auf die nicht fälligen Konten, wie es die Ist-Versteuerung verlangt, hält die Meldung an, denn die Vorgaben beobachten diese Konten (siehe [Beobachtete Konten](#beobachtete-konten)). Bucht es sie gleich auf die fälligen Konten, meldet Steuerbote die Umsätze im Zeitraum der Rechnung statt der Zahlung, ohne es zu bemerken.
 
@@ -1563,7 +1563,7 @@ Keine Ist-Versteuerung. Geprüft im Quelltext von ERPNext 16.60.0 und des Frappe
 
 ### Empfehlung für die Roadmap
 
-1. **Nicht in Stufe 2.** „Besteuerung“ bleibt bei „Soll“, bis die Ist-Versteuerung vollständig ist; Ist-Versteuerer können Steuerbote bis dahin nicht einsetzen.
+1. **Nicht in Stufe 2.** Bis die Ist-Versteuerung vollständig ist, hält jede Voranmeldung eines Zeitraums mit vereinnahmten Entgelten an (`IST-VERSTEUERUNG`); Ist-Versteuerer können Steuerbote bis dahin nicht einsetzen.
 2. **Ein eigenes Paket „Ist-Versteuerung“ nach der echten Übermittlung**, sobald ein Unternehmen mit Ist-Versteuerung Steuerbote einsetzen will, in dieser Reihenfolge: die Buchungsweise wie bei DATEV mit einer Steuerberatung festlegen; im Kern die Besteuerung je Jahr, Vorgaben je Besteuerungsart und die Grundlage aus den fälligen Konten oder aus den Zahlungen; der Abgleich der nicht fälligen Konten mit den offenen Posten; die Umbuchung zuerst von Hand mit Prüfung durch Steuerbote, eine automatische Umbuchung erst nach Erprobung des Hooks; zuletzt der Wechsel zwischen Soll und Ist.
 3. **Unabhängig davon bis Ende 2027** die Vorsteuer aus Rechnungen Ist-versteuernder Lieferanten: Für ihre Rechnungen ab 2028 hängt Kz 66 an der Zahlung [I7]. Das betrifft jedes Unternehmen und gehört in die Vorbereitung des Jahreswechsels 2028.
 

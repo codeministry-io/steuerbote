@@ -12,7 +12,9 @@ oder Besteuerungszeitpunkt abzugeben sind“ (Satz 7), so the earliest day the A
 Erklärung of the year holds for all three. The rules are the same for the three Erklärungen, so
 steuerbote.ustjahr.years.filing_deadline gives each of their days, moved off a Saturday, a Sunday and a holiday of the
 company to the next working day (§ 108 Abs. 3 AO). A Kleinunternehmer files no Umsatzsteuererklärung: for him „die
-Erklärungspflichten (§ 18 Absatz 1 bis 4)“ do not apply (§ 19 Abs. 1 Satz 2 UStG). What the Umsatzsteuererklärung
+Erklärungspflichten (§ 18 Absatz 1 bis 4)“ do not apply (§ 19 Abs. 1 Satz 2 UStG). Whether the company is one in a
+year, its tax regime in ERP-Germany says on the first day of the year; where the regime of that day is unknown, the
+Umsatzsteuererklärung stays a deadline with the note REGIME_UNKNOWN rather than being assumed away. What the Umsatzsteuererklärung
 leaves to pay „ist [...] einen Monat nach dem Eingang der Steueranmeldung fällig“ (§ 18 Abs. 4 Satz 1 UStG), a day that
 follows the filing, so it is no deadline here.
 
@@ -52,7 +54,7 @@ A year is the VZ, the EZ and the year the Wirtschaftsjahr ends in, which is how 
 of the founding if later. This module is pure Python and never imports Frappe.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum
@@ -110,10 +112,13 @@ class Note(Enum):
 	"""The settings hold no size class for the fiscal year, so the shorter period of § 42a Abs. 2 GmbHG applies."""
 	ON_WEEKEND = "on_weekend"
 	"""The day is a Saturday or a Sunday and stays, since whether § 193 BGB moves it is unverified."""
-	DAUERFRIST_NOT_RECORDED = "dauerfrist_not_recorded"
-	"""The settings have no row of the Dauerfristverlängerung for the year, but one of an earlier year with it, which
-	holds until it is given up or revoked (§ 46 UStDV): the day is the one without the extension, and a monthly filer
-	owes the Sondervorauszahlung (§ 48 Abs. 2 UStDV)."""
+	REGIME_UNKNOWN = "regime_unknown"
+	"""The tax regime of the company (ERP-Germany) has no row for the first day of the period or year: the day is the
+	one without the Dauerfristverlängerung, and Steuerbote assumes neither the Kleinunternehmer status nor the
+	extension."""
+	IDENTITY_WAITS = "identity_waits"
+	"""The move from Steuerbote 0.16 skipped the identity of the company, whose old values wait under the setup step
+	Identity from Steuerbote 0.16."""
 	NATIONWIDE_HOLIDAYS = "nationwide_holidays"
 	"""The company has no Holiday List, so only the holidays of every state move the day (steuerbote.deadlines.holidays,
 	§ 108 Abs. 3 AO)."""
@@ -133,7 +138,7 @@ class OpeningBalance:
 @dataclass(frozen=True, slots=True)
 class AnnualYear:
 	"""What the deadlines of one year rest on: the last day of the Wirtschaftsjahr that ends in it, whether a
-	Steuerberatung prepares its Erklärungen, whether the company is a Kleinunternehmer, the earliest day the Finanzamt
+	Steuerberatung prepares its Erklärungen, whether the company is a Kleinunternehmer (None: unknown), the earliest day the Finanzamt
 	ordered an Erklärung of the year for, the size class of the fiscal year, whether the company is exempt from the
 	Offenlegung, whether the company was founded in it, and whether it states that it owes no Umsatzsteuererklärung
 	for the year (YearSettings.no_vat_return), which Steuerbote takes as given."""
@@ -141,7 +146,7 @@ class AnnualYear:
 	year: int
 	fiscal_year_end: date
 	advisor_prepares: bool = False
-	kleinunternehmer: bool = False
+	kleinunternehmer: bool | None = False
 	early_request: date | None = None
 	size_class: SizeClass | None = None
 	exempt_264_3: bool = False
@@ -154,6 +159,8 @@ class AnnualRules:
 	"""What the Annual Filing Settings, the Fiscal Years and the company say about its annual deadlines.
 
 	``years`` are the years of the settings; a year without one has neither a Steuerberatung nor an early order.
+	``small_business`` says per year whether the tax regime of the company makes it a Kleinunternehmer on the first day
+	of the year; a year it does not name, or names with None, is unknown.
 	``fiscal_year_ends`` are the last days of the Fiscal Years of the company; a year in which none ends closes on
 	31 December, since Steuerbote takes the Wirtschaftsjahr to be the calendar year. ``size_history`` holds the size
 	class the settings applied to each Abschlussstichtag. ``founded_on`` is the day the company was founded; it sets
@@ -162,6 +169,7 @@ class AnnualRules:
 	"""
 
 	years: tuple[YearSettings, ...] = ()
+	small_business: Mapping[int, bool | None] = MappingProxyType({})
 	fiscal_year_ends: tuple[date, ...] = ()
 	size_history: tuple[SizeRecord, ...] = ()
 	founded_on: date | None = None
@@ -170,6 +178,7 @@ class AnnualRules:
 	def __post_init__(self) -> None:
 		for name in ("years", "fiscal_year_ends", "size_history"):
 			object.__setattr__(self, name, tuple(getattr(self, name)))
+		object.__setattr__(self, "small_business", MappingProxyType(dict(self.small_business)))
 
 	@property
 	def first_year(self) -> int:
@@ -188,7 +197,7 @@ class AnnualRules:
 			year,
 			closing,
 			advisor_prepares=settings.advisor_prepares,
-			kleinunternehmer=settings.kleinunternehmer,
+			kleinunternehmer=self.small_business.get(year),
 			early_request=min(requests, default=None),
 			size_class=None if applied is None else SizeClass[applied.name],
 			exempt_264_3=settings.exempt_264_3,
@@ -203,9 +212,11 @@ def year_obligations(year: AnnualYear, holidays: Collection[date] = ()) -> list[
 	due = filing_deadline(year.year, year.advisor_prepares, year.early_request, holidays)
 	notes = (Note.EARLY_REQUEST,) if year.early_request else (Note.ADVISOR,) if year.advisor_prepares else ()
 	erklaerungen = (Kind.KOERPERSCHAFTSTEUERERKLAERUNG, Kind.GEWERBESTEUERERKLAERUNG)
+	owed = []
 	if not (year.kleinunternehmer or year.no_vat_return):
-		erklaerungen = (Kind.UMSATZSTEUERERKLAERUNG, *erklaerungen)
-	owed = [Obligation(kind, year.year, label, due, notes=notes) for kind in erklaerungen]
+		unknown = (Note.REGIME_UNKNOWN,) if year.kleinunternehmer is None else ()
+		owed.append(Obligation(Kind.UMSATZSTEUERERKLAERUNG, year.year, label, due, notes=(*notes, *unknown)))
+	owed += [Obligation(kind, year.year, label, due, notes=notes) for kind in erklaerungen]
 	owed.append(Obligation(Kind.E_BILANZ, year.year, label, due, notes=(Note.WITH_KST, *notes)))
 	if year.founding:
 		opening = OpeningBalance(year.year)

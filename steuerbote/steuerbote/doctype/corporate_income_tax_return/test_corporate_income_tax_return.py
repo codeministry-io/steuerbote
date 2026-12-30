@@ -19,6 +19,8 @@ from frappe.utils import flt, getdate
 from steuerbote.elster.tests import eric_schema
 from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import Outcome
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.company_identity import Scope
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.tests import income_tax
 from steuerbote.tests.helpers import (
@@ -169,6 +171,9 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 
 	def change_settings(self, change):
 		income_tax.change_for_the_test(self, SETTINGS, COMPANY, change)
+
+	def change_identity(self, change):
+		income_tax.change_for_the_test(self, "Company", COMPANY, change)
 
 	def change_mapping(self, change):
 		income_tax.change_for_the_test(self, MAPPING, COMPANY, change)
@@ -362,16 +367,25 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertEqual((doc.status, doc.ready), ("Berechnet", 0))
 
 	def test_kst_1_needs_the_seats_of_the_company(self):
-		self.change_settings(
-			lambda settings: settings.update({"management_seat": None, "registered_seat": None})
+		self.change_identity(
+			lambda company: company.update({"place_of_management": None, "registered_office": None})
 		)
 		doc = self.calculated()
 		self.assertIn("KST-ANGABEN-FEHLEN", blocking_codes(doc))
 		(finding,) = (row for row in doc.findings if row.code == "KST-ANGABEN-FEHLEN")
 		self.assertIn("Place of Management, Registered Seat", finding.text)
 
+	def test_kst_1_without_a_legal_form_is_refused_with_a_sentence(self):
+		"""An empty legal form at ERP-Germany gives no Rechtsform for KSt 1 line 9: the return names it as missing
+		instead of filing without it."""
+		self.change_identity(lambda company: company.update({"legal_form": None}))
+		doc = self.calculated()
+		self.assertIn("KST-ANGABEN-FEHLEN", blocking_codes(doc))
+		(finding,) = (row for row in doc.findings if row.code == "KST-ANGABEN-FEHLEN")
+		self.assertIn("Legal Form", finding.text)
+
 	def test_the_shares_add_up_to_99_to_100_percent_on_each_day_of_the_wirtschaftsjahr(self):
-		self.change_settings(lambda settings: settings.shareholders[0].update({"to_date": "2026-06-30"}))
+		self.change_identity(lambda company: company.shareholders[0].update({"to_date": "2026-06-30"}))
 		doc = self.calculated()
 		self.assertIn("KST-ANTEILSEIGNER", blocking_codes(doc))
 		(finding,) = (row for row in doc.findings if row.code == "KST-ANTEILSEIGNER")
@@ -461,7 +475,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 
 	def test_the_rules_of_the_jahresdokumentation_check_the_return_as_filed(self):
 		"""Rule 8912151: KSt 1 of a Kapitalgesellschaft names its Anteilseigner."""
-		self.change_settings(lambda settings: settings.set("shareholders", []))
+		self.change_identity(lambda company: company.set("shareholders", []))
 		doc = self.calculated()
 		self.assertIn("8912151", blocking_codes(doc))
 
@@ -801,7 +815,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertNotIn("error", [row.severity for row in transmission.messages])
 		self.assertIn("SIM-001", self.codes(transmission))
 		_, nutzdaten, header, *_ = run.call_args.args
-		elster_tax_number = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		elster_tax_number = company_identity.tax_number(COMPANY, getdate(doc.to_date), Scope.INCOME).elster
 		self.assertEqual((header.datenart_version, header.empfaenger), ("KSt_30_2026", elster_tax_number[:4]))
 		for element in (
 			f"<E8000101>{COMPANY}</E8000101>",

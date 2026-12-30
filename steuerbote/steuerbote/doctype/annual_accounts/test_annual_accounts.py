@@ -16,6 +16,7 @@ from frappe.utils import flt, getdate
 from steuerbote.steuerbote.doctype.annual_accounts import layout
 from steuerbote.tests import annual_accounts as data
 from steuerbote.tests.annual_accounts import KLEIN, KLEINST, blocking, codes, line
+from steuerbote.tests.helpers import change_identity
 
 # The tests make the companies, their accounts, Fiscal Years, employees, Journal Entries and the custom field of the
 # Employee themselves, and need no test records of users or DocTypes.
@@ -303,7 +304,7 @@ class TestAnnualAccounts(IntegrationTestCase):
 			)
 
 	def test_missing_data_of_264_abs_1a_hold_the_feststellung(self):
-		data.change_settings(self, KLEINST, register_number="")
+		change_identity(self, KLEINST.name, register_number="")
 		doc = data.ready_for_the_feststellung(KLEINST, remarks=REMARKS)
 		self.assertFalse(doc.register_number)
 		self.assertIn("JA-REGISTERANGABEN", blocking(doc))
@@ -407,7 +408,7 @@ class TestAnnualAccounts(IntegrationTestCase):
 			"Gewinn- und Verlustrechnung für die Zeit vom 01.01.2026 bis 31.12.2026",
 			"Angaben unter der Bilanz",
 			"HRB 99901",
-			"Musterstadt, 12. Mai 2027: gez. Erika Beispiel, Geschäftsführerin",
+			"Musterstadt, 12. Mai 2027: gez. Erika Beispiel, Geschäftsführer",
 			"Upload zum Unternehmensregister",
 			"Testplattform",
 			"Nicht geprüft:",

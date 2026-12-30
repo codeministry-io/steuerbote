@@ -10,11 +10,16 @@ from steuerbote.tests.helpers import (
 	make_company,
 	make_mapping,
 	make_settings,
+	make_user,
 	post_journal_entry,
+	set_identity,
+	tax_number_row,
 )
 
 PRINT_FORMAT = "Umsatzsteuer-Voranmeldung"
 COMPANY = "Steuerbote Test Druckformat GmbH"
+# May make and print a Voranmeldung, but not read permission level 1 of Company, which holds the Steuernummer.
+ACCOUNTANT = "steuerbote-druckformat-buchhaltung@example.com"
 
 # The SKR03 accounts of the month in VerifiedMonthTest of the core, a bank and a receivables account.
 ACCOUNTS = {
@@ -50,7 +55,7 @@ class TestUmsatzsteuerVoranmeldung(IntegrationTestCase):
 			for number, (name, root_type) in ACCOUNTS.items()
 		}
 		make_settings(COMPANY, [(2026, "monthly", 1)])
-		frappe.db.set_value("VAT Return Settings", COMPANY, "tax_office", "Finanzamt Musterstadt")
+		set_identity(COMPANY, tax_registrations=[tax_number_row(tax_office="Finanzamt Musterstadt")])
 		make_mapping(COMPANY)
 		march = "2026-03-10"
 		post_journal_entry(COMPANY, march, [(a["1400"], 1190, 0), (a["8400"], 0, 1000), (a["1776"], 0, 190)])
@@ -99,6 +104,18 @@ class TestUmsatzsteuerVoranmeldung(IntegrationTestCase):
 			"Fällig am | 10.04.2026 |",
 		):
 			self.assertIn(expected, text)
+
+	def test_the_print_shows_the_steuernummer_of_the_filing_to_whoever_may_read_the_return(self):
+		"""The print is the Voranmeldung as it is sent: an Accounts User, who may read the return but not permission
+		level 1 of Company, gets the form with the Steuernummer and the Finanzamt it goes to."""
+		doc = self.calculated_return(3)
+		make_user(ACCOUNTANT, "Accounts User")
+		with self.set_user(ACCOUNTANT):
+			text = cells(self.printed(doc))
+		self.assertIn("Voranmeldungszeitraum | März 2026 |", text)
+		self.assertIn("Steuernummer | 123/456/78901 |", text)
+		self.assertIn("Steuernummer im ELSTER-Format | 9123045678901 |", text)
+		self.assertIn("Finanzamt Musterstadt", text)
 
 	def test_the_header_keeps_to_classes_the_print_stylesheet_leaves_alone(self):
 		markup = self.printed(self.calculated_return(3))

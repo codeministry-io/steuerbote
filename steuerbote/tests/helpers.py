@@ -139,28 +139,120 @@ def make_user(email: str, role: str) -> str:
 	return email
 
 
+TAX_NUMBER = "123/456/78901"
+ELSTER_TAX_NUMBER = "9123045678901"
+FIRST_REGIME_YEAR = 2020
+LAST_REGIME_YEAR = 2030
+
+
+def tax_number_row(
+	number: str = TAX_NUMBER,
+	state: str | None = "Bayern",
+	scope: str = "All Taxes",
+	tax_office: str = "",
+	valid_from: str = "2000-01-01",
+	valid_to: str | None = None,
+) -> dict:
+	"""A row of ERP-Germany's tax registrations of a company: an invented Steuernummer of Bayern for all taxes."""
+	return {
+		"kind": "Tax Number",
+		"scope": scope,
+		"state": state,
+		"number": number,
+		"tax_office": tax_office,
+		"valid_from": valid_from,
+		"valid_to": valid_to,
+	}
+
+
+def regime_rows(
+	extended: Iterable[int] = (),
+	small_business: Iterable[int] = (),
+	received: Iterable[int] = (),
+	first: int = FIRST_REGIME_YEAR,
+	last: int = LAST_REGIME_YEAR,
+) -> list[dict]:
+	"""The rows of ERP-Germany's tax regime of a company, one per calendar year from ``first`` through ``last``:
+	Soll-Versteuerung, no small business and no Dauerfristverlängerung, but in the years named."""
+	extended, small_business, received = set(extended), set(small_business), set(received)
+	return [
+		{
+			"from_date": f"{year}-01-01",
+			"to_date": f"{year}-12-31",
+			"small_business": int(year in small_business),
+			"vat_taxation": "Received Consideration" if year in received else "Agreed Consideration",
+			"permanent_extension": int(year in extended),
+		}
+		for year in range(first, last + 1)
+	]
+
+
+def set_identity(company: str, **values) -> Document:
+	"""Give the company its legal and tax identity in the fields of ERP-Germany: plain fields such as legal_form,
+	business_purpose, registered_office, the filing_* address and tax_id, and the child tables tax_registrations,
+	tax_regimes, officers, shareholders and establishments as lists of dictionaries. A table given replaces its rows,
+	what is not given stays. A company of the tests has only the accounts it needs, so the save keeps ERPNext from making
+	its chart of accounts and warehouses, as make_company does."""
+	doc = frappe.get_doc("Company", company)
+	for fieldname, value in values.items():
+		if isinstance(value, list | tuple):
+			doc.set(fieldname, [dict(row) for row in value])
+		else:
+			doc.set(fieldname, value)
+	ignore_chart_of_accounts = frappe.local.flags.ignore_chart_of_accounts
+	frappe.local.flags.ignore_chart_of_accounts = True
+	try:
+		doc.save(ignore_permissions=True)
+	finally:
+		frappe.local.flags.ignore_chart_of_accounts = ignore_chart_of_accounts
+	return doc
+
+
+def change_identity(test, company: str, **values) -> None:
+	"""Change the identity of the company in ERP-Germany for one test, as set_identity takes it; the cleanup of the test
+	sets the fields and tables back."""
+	doc = frappe.get_doc("Company", company)
+	kept = {
+		fieldname: [row.as_dict(no_default_fields=True) for row in value]
+		if isinstance(value, list)
+		else value
+		for fieldname, value in ((fieldname, doc.get(fieldname)) for fieldname in values)
+	}
+	test.addCleanup(set_identity, company, **kept)
+	set_identity(company, **values)
+
+
 def make_settings(
 	company: str,
 	period_rules: Iterable[tuple[int, str, int]],
 	prepayments: Iterable[tuple[int, bool, Amount]] = (),
+	vat_id: str | None = None,
 	**fields,
 ) -> Document:
-	"""VAT Return Settings with rules (year, rhythm, valid from month) and prepayments (year,
-	Dauerfristverlängerung, Sondervorauszahlung), under an invented Steuernummer of Bayern; ``fields`` go to
-	the settings themselves, such as the Datenlieferant."""
+	"""VAT Return Settings with rules (year, rhythm, valid from month) and Sondervorauszahlungen per year, and the
+	company's identity in ERP-Germany: an invented Steuernummer of Bayern for all taxes, the tax regime of every year
+	from 2020 through 2030, with the Dauerfristverlängerung in the years of ``prepayments`` (year,
+	Dauerfristverlängerung, Sondervorauszahlung) that have it, and ``vat_id``, the own USt-IdNr., as ERPNext's Tax ID
+	of the company. ``fields`` go to the settings themselves, such as the Datenlieferant."""
+	prepayments = tuple(prepayments)
+	set_identity(
+		company,
+		tax_registrations=[tax_number_row()],
+		tax_regimes=regime_rows(extended=[year for year, dauerfrist, _ in prepayments if dauerfrist]),
+		tax_id=vat_id,
+	)
 	return frappe.get_doc(
 		{
 			"doctype": "VAT Return Settings",
 			"company": company,
-			"state": "Bayern",
-			"tax_number": "123/456/78901",
 			"period_rules": [
 				{"year": year, "rhythm": rhythm, "valid_from_month": month}
 				for year, rhythm, month in period_rules
 			],
 			"prepayments": [
-				{"year": year, "dauerfristverlaengerung": int(dauerfrist), "sondervorauszahlung": amount}
-				for year, dauerfrist, amount in prepayments
+				{"year": year, "sondervorauszahlung": amount}
+				for year, _dauerfrist, amount in prepayments
+				if amount
 			],
 			**fields,
 		}

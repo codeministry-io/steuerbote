@@ -16,6 +16,8 @@ from steuerbote.tests.helpers import (
 	make_mapping,
 	make_settings,
 	post_journal_entry,
+	set_identity,
+	tax_number_row,
 )
 from steuerbote.ustjahr.soll import FiledKennzahl
 from steuerbote.ustva.period import Period
@@ -51,9 +53,15 @@ class TestUstjahrSources(IntegrationTestCase):
 			COMPANY,
 			[(2026, "monthly", 1)],
 			[(2026, True, "1100.00")],
-			wid_nr="DE123456788",
 			phone="089 1234567",
 			email="buchhaltung@example.org",
+		)
+		set_identity(
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(),
+				{"kind": "Economic ID", "number": "DE123456788", "valid_from": "2000-01-01"},
+			],
 		)
 		make_mapping(COMPANY)
 		cls.sale(a, "2025-12-30", 100)
@@ -135,8 +143,11 @@ class TestUstjahrSources(IntegrationTestCase):
 		self.assertIsNone(ustjahr_sources.switch_to_regelbesteuerung(COMPANY, 2027))
 
 	def test_reads_the_sondervorauszahlung_of_a_year_with_dauerfristverlaengerung(self):
+		"""The tax regime of the company in ERP-Germany says whether the year has the Dauerfristverlängerung; 2027 has
+		none, and a year the regime does not cover gives nothing either."""
 		self.assertEqual(ustjahr_sources.sondervorauszahlung(self.settings, 2026), d("1100.00"))
 		self.assertEqual(ustjahr_sources.sondervorauszahlung(self.settings, 2027), d("0"))
+		self.assertEqual(ustjahr_sources.sondervorauszahlung(self.settings, 2031), d("0"))
 
 	def test_reads_the_payments_of_the_year_also_from_journal_entries_the_voranmeldung_leaves_out(self):
 		lines = ustjahr_sources.payment_lines(COMPANY, 2026, ("1780", "1781"))
@@ -146,30 +157,33 @@ class TestUstjahrSources(IntegrationTestCase):
 		)
 		self.assertEqual(ustjahr_sources.payment_lines(COMPANY, 2026, ()), [])
 
-	def test_reads_the_details_of_the_company_from_its_settings(self):
-		details = ustjahr_sources.company(COMPANY)
+	def test_reads_the_details_of_the_company_from_its_settings_and_its_identity(self):
+		details = ustjahr_sources.company(COMPANY, 2026)
 		self.assertEqual(
-			(details.name, details.wid_nr, details.phone, details.email, details.address),
+			(details.name, details.wid_nr, details.phone, details.email, details.address.street_line),
 			(COMPANY, "DE123456788", "089 1234567", "buchhaltung@example.org", None),
 		)
+		identity = {
+			"business_purpose": "Softwareentwicklung",
+			"filing_street": "Musterweg",
+			"filing_house_number": "12",
+			"filing_postal_code": "80331",
+			"filing_town": "München",
+			"filing_country": "Germany",
+		}
+		set_identity(COMPANY, **identity)
+		self.addCleanup(set_identity, COMPANY, **dict.fromkeys(identity))
 		settings = frappe.get_doc(
 			{
 				"doctype": "Annual Filing Settings",
 				"company": COMPANY,
-				"legal_form": "GmbH",
-				"business_purpose": "Softwareentwicklung",
-				"street": "Musterweg",
-				"house_number": "12",
-				"postal_code": "80331",
-				"city": "München",
-				"country": "Germany",
 				"advisor_name": "Steuerkanzlei Beispiel",
 				"advisor_client_number": "4711",
 				"years": [{"year": 2026, "advisor_prepares": 1}],
 			}
 		).insert(ignore_permissions=True)
 		self.addCleanup(frappe.delete_doc, "Annual Filing Settings", settings.name, force=True)
-		details = ustjahr_sources.company(COMPANY)
+		details = ustjahr_sources.company(COMPANY, 2026)
 		self.assertEqual(
 			(details.business_purpose, details.address.street_line), ("Softwareentwicklung", "Musterweg 12")
 		)

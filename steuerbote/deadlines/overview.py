@@ -27,7 +27,7 @@ from types import MappingProxyType
 
 from steuerbote.deadlines import annual
 from steuerbote.deadlines.annual import AnnualDocument, AnnualRules, Note, OpeningBalance, annual_obligations
-from steuerbote.deadlines.obligations import Kind, Obligation, obligations
+from steuerbote.deadlines.obligations import Extension, Kind, Obligation, obligations
 from steuerbote.jahresmeldung.lifecycle import CANCELLED
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
 from steuerbote.ustva.period import Period
@@ -69,14 +69,14 @@ class CompanyRules:
 
 	company: str
 	period_rules: tuple[rules.PeriodRule, ...] = ()
-	prepayments: tuple[rules.Prepayment, ...] = ()
+	extensions: tuple[Extension, ...] = ()
 	zm_rules: tuple[zm_rhythm.Rule, ...] = ()
 	since: date | None = None
 	annual: AnnualRules | None = None
 	books_start: date | None = None
 
 	def __post_init__(self) -> None:
-		for name in ("period_rules", "prepayments", "zm_rules"):
+		for name in ("period_rules", "extensions", "zm_rules"):
 			object.__setattr__(self, name, tuple(getattr(self, name)))
 
 
@@ -146,7 +146,7 @@ def upcoming(
 	owed_since: list[tuple[Obligation, date | None]] = [
 		(owed, company_rules.since)
 		for owed in obligations(
-			company_rules.period_rules, company_rules.prepayments, company_rules.zm_rules, until, holidays
+			company_rules.period_rules, company_rules.extensions, company_rules.zm_rules, until, holidays
 		)
 	]
 	if company_rules.annual is not None:

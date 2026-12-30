@@ -81,6 +81,7 @@ class IntegrationTestIncomeTaxSetup(IntegrationTestCase):
 				"vat_return_settings",
 				"vat_return_mapping",
 				"filing_period",
+				"identity_from_0_16",
 				"books_start",
 				"deadlines",
 				"income_tax_mapping",

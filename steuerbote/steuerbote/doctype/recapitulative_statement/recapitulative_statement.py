@@ -52,7 +52,7 @@ from frappe.core.doctype.file.utils import get_content_hash
 from frappe.model.document import Document
 from frappe.utils import cint, escape_html, formatdate, getdate
 
-from steuerbote import holiday_list, prior_filings, vatid, zm_sources
+from steuerbote import holiday_list, prior_filings, zm_sources
 from steuerbote.elster import zm_xml
 from steuerbote.eric import datenart as eric_datenart
 from steuerbote.setup import start as first_year
@@ -79,7 +79,12 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	mapping_for,
 	settings_for,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import xml_errors
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
+	VAT_ID_IN_DOUBT,
+	own_vat_id,
+	vat_id_in_doubt,
+	xml_errors,
+)
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
 from steuerbote.vatid import Details, UrllibFetch
@@ -88,7 +93,7 @@ from steuerbote.zm.comparison import before_start, compare, comparison_hints, ea
 from steuerbote.zm.correction import as_filed
 from steuerbote.zm.csv_file import csv_file
 from steuerbote.zm.errors import ZmError
-from steuerbote.zm.findings import Finding
+from steuerbote.zm.findings import Code, Finding
 from steuerbote.zm.lines import Art, ConfirmationAge, Override, Statement, VoucherAmount, build
 from steuerbote.zm.period import ReportingPeriod
 from steuerbote.zm.reconciliation import Filed, ledger_changes, reconcile
@@ -341,6 +346,7 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 			*reconciliation.findings,
 			*comparison_hints(compared, before, figures),
 			*((not_compared,) if not_compared else ()),
+			*own_vat_id_findings(self.company),
 		]
 		self.set(
 			"hints",
@@ -591,6 +597,10 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 				indicator="orange",
 			)
 
+	def goes_to_another_authority(self) -> bool:
+		"""The Zusammenfassende Meldung goes to the BZSt, under the USt-IdNr."""
+		return True
+
 	def datenart(self) -> eric_datenart.Datenart:
 		"""The Datenart ZMDO, which has no year."""
 		return eric_datenart.ZMDO
@@ -607,19 +617,23 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 			return zm_xml.to_nutzdaten(unternehmer, zm, getdate())
 
 	def _unternehmer(self) -> zm_xml.Unternehmer:
-		"""The company that files the ZM, from the VAT Return Settings, or the refusal of what ELSTER does not take."""
+		"""The company that files the ZM, its own USt-IdNr. and the Datenlieferant of the VAT Return Settings, or the
+		refusal of what ELSTER does not take."""
 		settings = settings_for(self.company)
-		if not vatid.is_german(settings.ust_idnr):
+		ust_idnr = own_vat_id(self.company)
+		if not ust_idnr and vat_id_in_doubt(self.company):
+			frappe.throw(_(VAT_ID_IN_DOUBT).format(self.company))
+		if not ust_idnr:
 			frappe.throw(
 				_(
-					"Enter the USt-IdNr. of {0} in the VAT Return Settings, DE and nine digits: the Zusammenfassende Meldung names the company by it."
+					"Enter the own USt-IdNr. of {0} as a tax registration of the kind VAT ID on the tab Legal and Tax of the company, DE and nine digits with a check digit that fits: the Zusammenfassende Meldung names the company by it."
 				).format(self.company)
 			)
 		country = frappe.db.get_value(
 			"Country", frappe.db.get_value("Company", self.company, "country"), "code"
 		)
 		with xml_errors(_("ELSTER Transmission")):
-			return bridge.unternehmer(settings, country)
+			return bridge.unternehmer(settings, ust_idnr, country)
 
 	def check_transmittable(self) -> None:
 		"""A calculated draft whose USt-IdNrn. are not being confirmed."""
@@ -1080,6 +1094,13 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 		"""Hold the row of the statement until the request ends and read it fresh."""
 		frappe.db.get_value(DOCTYPE, self.name, "name", for_update=True)
 		self.reload()
+
+
+def own_vat_id_findings(company: str) -> list[Finding]:
+	"""An error while the own USt-IdNr. is in doubt (vat_id_in_doubt): the ZM names the company by it."""
+	if not vat_id_in_doubt(company):
+		return []
+	return [Finding(Code.OWN_VAT_ID_IN_DOUBT, _(VAT_ID_IN_DOUBT).format(company))]
 
 
 def _rows(rows: Iterable[Document], named: bool = False) -> list[dict]:

@@ -138,7 +138,7 @@ FLAGS = MappingProxyType(
 	}
 )
 # Kz 500 in line 23, its text, the reason of line 104, and Kz 136, the day of the switch from the
-# Kleinunternehmer-Regelung in line 18.
+# Kleinunternehmer-Regelung.
 TEXTS = MappingProxyType(
 	{"kz500": "E3002201", "kz500_text": "E3002202", "change_reason": "E3008402", "kz136": "E3001601"}
 )
@@ -215,7 +215,7 @@ BLOCKED = (
 )
 WATCHED = "Account {0} is watched for a hint and has a balance of {1} euros in {2} that goes into no line of the return."
 KLEINUNTERNEHMER = (
-	"The Annual Filing Settings mark {0} as a year of a Kleinunternehmer, who owes no Umsatzsteuererklärung "
+	"The tax regime of the company marks {0} as a year of a Kleinunternehmer, who owes no Umsatzsteuererklärung "
 	"(§ 19 Absatz 1 Satz 2 UStG) unless the Finanzamt asks for one (§ 149 Absatz 1 Satz 2 AO)."
 )
 SWITCH_MISSING = (
@@ -615,7 +615,7 @@ def own_findings(result: AnnualResult, split: Split, kleinunternehmer: bool = Fa
 	"""The findings of the Frappe layer on the run over the year: an error for every Verprobung that does not pass and
 	every account watched at the blocking level with a balance, which hold the return as they hold a Voranmeldung, a
 	hint for every account watched for a hint with a balance that no line of the return reads, and a hint in a year
-	the settings mark as one of a Kleinunternehmer."""
+	the tax regime of the company in ERP-Germany marks as one of a Kleinunternehmer."""
 	year = result.year
 	found = [
 		Finding(
@@ -692,7 +692,7 @@ def start_findings(year: int, books_start: date | None) -> tuple[Finding, ...]:
 
 
 def switch_findings(year: int, switch: date | None, kz136: date | None) -> tuple[Finding, ...]:
-	"""A hint when Kz 136 of the return, line 18, names another day of the switch from the Kleinunternehmer-Regelung
+	"""A hint when Kz 136 of the return names another day of the switch from the Kleinunternehmer-Regelung
 	than Kz 70 of the filed Voranmeldungen, which names it for the Voranmeldung (USt 1 E 2026, Zeile 12)."""
 	if switch is None or switch == kz136:
 		return ()

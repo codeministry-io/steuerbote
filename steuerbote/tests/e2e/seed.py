@@ -15,7 +15,8 @@ and makes every record in German, so that the texts Berechnen stores are German 
 site of its own for it, never one with real data.
 
 Of the annual filings, the seed makes the Umsatzsteuererklärung of the first company for 2026 and calculates it.
-A fifth company has SKR03 accounts, Annual Filing Settings, the Kontenzuordnung Ertragsteuern of "Vorgaben laden"
+Each company of the annual filings has its legal identity, its address for tax returns and its tax regime in the
+fields of ERP-Germany. A fifth company has SKR03 accounts, Annual Filing Settings, the Kontenzuordnung Ertragsteuern of "Vorgaben laden"
 and a ledger of 2026, with its Körperschaft- and Gewerbesteuererklärung for the year, calculated; nothing of it
 goes to ELSTER.
 
@@ -63,6 +64,8 @@ from steuerbote.tests.helpers import (
 	make_user,
 	post_ledger,
 	post_sales_invoice,
+	regime_rows,
+	set_identity,
 )
 from steuerbote.vatid.service import confirm
 from steuerbote.vatid.tests.fakes import FakeClock, FakeFetch, bzst
@@ -193,7 +196,7 @@ def make_settings_once(company: str = data.COMPANY) -> None:
 		company,
 		[(data.YEAR, "monthly", 1)],
 		[(data.YEAR, True, "1100.00")],
-		ust_idnr=data.OWN_VAT_ID,
+		vat_id=data.OWN_VAT_ID,
 		zm_rules=[{"year": data.YEAR, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 		**DATENLIEFERANT,
 	)
@@ -427,17 +430,16 @@ INCOME_TAX_LEDGER = (
 	),
 )
 INCOME_TAX_AGS = "09999999"
-INCOME_TAX_SETTINGS = {
+INCOME_TAX_IDENTITY = {
 	"legal_form": "GmbH",
 	"business_purpose": "IT-Beratung",
-	"management_seat": "Musterstadt",
-	"registered_seat": "Musterstadt",
-	"street": "Musterstraße",
-	"house_number": "1",
-	"postal_code": "12345",
-	"city": "Musterstadt",
-	"country": "Germany",
-	"income_tax_review_on": f"{data.YEAR}-11-02",
+	"place_of_management": "Musterstadt",
+	"registered_office": "Musterstadt",
+	"filing_street": "Musterstraße",
+	"filing_house_number": "1",
+	"filing_postal_code": "12345",
+	"filing_town": "Musterstadt",
+	"filing_country": "Germany",
 	"shareholders": [
 		{
 			"shareholder_name": "Max Mustermann",
@@ -446,17 +448,22 @@ INCOME_TAX_SETTINGS = {
 			"nominal_amount": 25000,
 			"from_date": "2020-01-01",
 			"street": "Musterstraße 2",
-			"postal_code_and_town": "12345 Musterstadt",
+			"postal_code": "12345",
+			"town": "Musterstadt",
 		}
 	],
 	"establishments": [
 		{
 			"municipality": "Musterstadt",
 			"postal_code": "12345",
-			"ags": INCOME_TAX_AGS,
+			"municipality_key": INCOME_TAX_AGS,
 			"from_date": "2020-01-01",
 		}
 	],
+	"tax_regimes": regime_rows(),
+}
+INCOME_TAX_SETTINGS = {
+	"income_tax_review_on": f"{data.YEAR}-11-02",
 	"trade_tax_rates": [
 		{
 			"ags": INCOME_TAX_AGS,
@@ -487,6 +494,7 @@ def make_income_tax_returns() -> None:
 	accounts = income_tax.make_accounts(company, INCOME_TAX_ACCOUNTS)
 	ensure_fiscal_year(company, INVOICE_DATE)
 	if not frappe.db.exists("Annual Filing Settings", company):
+		set_identity(company, **INCOME_TAX_IDENTITY)
 		frappe.get_doc(
 			{"doctype": "Annual Filing Settings", "company": company, **INCOME_TAX_SETTINGS}
 		).insert(ignore_permissions=True)
@@ -497,25 +505,26 @@ def make_income_tax_returns() -> None:
 	draft("Trade Tax Return", {"company": company, "year": data.YEAR}).calculate()
 
 
-ACCOUNTS_SETTINGS = {
+ACCOUNTS_IDENTITY = {
 	"legal_form": "GmbH",
-	"registered_seat": "Musterstadt",
+	"registered_office": "Musterstadt",
 	"register_court": "Amtsgericht Musterstadt",
 	"register_type": "HRB",
 	"register_number": "99905",
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "12345",
-	"city": "Musterstadt",
-	"country": "Germany",
-	"directors": [
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "12345",
+	"filing_town": "Musterstadt",
+	"filing_country": "Germany",
+	"officers": [
 		{
-			"director_name": data.ACCOUNTS_DIRECTOR,
-			"role": "Geschäftsführerin",
+			"officer_name": data.ACCOUNTS_DIRECTOR,
+			"role": "Managing Director",
 			"from_date": "2020-01-01",
-			"signs": 1,
+			"signs_annual_accounts": 1,
 		}
 	],
+	"tax_regimes": regime_rows(),
 }
 
 
@@ -526,7 +535,8 @@ def make_annual_accounts() -> None:
 	make_company(company, data.ACCOUNTS_ABBR)
 	ensure_fiscal_year(company, INVOICE_DATE)
 	if not frappe.db.exists("Annual Filing Settings", company):
-		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company, **ACCOUNTS_SETTINGS}).insert(
+		set_identity(company, **ACCOUNTS_IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company}).insert(
 			ignore_permissions=True
 		)
 	sources = annual_accounts_sources.Sources(
@@ -564,14 +574,14 @@ EBILANZ_LEDGER = (
 	("JV-STE2B-RUECKSTELLUNG", f"{data.YEAR}-12-31", (("5400", 3000, 0), ("3070", 0, 3000))),
 	("JV-STE2B-KST", f"{data.YEAR}-12-10", (("7600", 9000, 0), ("1800", 0, 9000))),
 )
-EBILANZ_SETTINGS = {
+EBILANZ_IDENTITY = {
 	"legal_form": "GmbH",
 	"business_purpose": "Softwareentwicklung",
-	"street": "Musterstraße",
-	"house_number": "1",
-	"postal_code": "12345",
-	"city": "Musterstadt",
-	"country": "Germany",
+	"filing_street": "Musterstraße",
+	"filing_house_number": "1",
+	"filing_postal_code": "12345",
+	"filing_town": "Musterstadt",
+	"filing_country": "Germany",
 }
 
 
@@ -589,7 +599,8 @@ def make_ebilanz() -> None:
 	if not frappe.db.exists("VAT Return Settings", company):
 		make_settings(company, [(data.YEAR, "monthly", 1)], **DATENLIEFERANT)
 	if not frappe.db.exists("Annual Filing Settings", company):
-		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company, **EBILANZ_SETTINGS}).insert(
+		set_identity(company, **EBILANZ_IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company}).insert(
 			ignore_permissions=True
 		)
 	if not frappe.db.exists("Balance Sheet Mapping", company):
@@ -662,7 +673,8 @@ def make_revenue_hint() -> None:
 	if not frappe.db.exists("VAT Return Mapping", company):
 		make_mapping(company, "SKR04")
 	if not frappe.db.exists("Annual Filing Settings", company):
-		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company, **EBILANZ_SETTINGS}).insert(
+		set_identity(company, **EBILANZ_IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": company}).insert(
 			ignore_permissions=True
 		)
 	for voucher_no, posting_date, rows in REVENUE_LEDGER:

@@ -12,6 +12,7 @@ from steuerbote.deadlines import (
 	AnnualRules,
 	CompanyRules,
 	Deadline,
+	Extension,
 	Filing,
 	Kind,
 	Note,
@@ -23,7 +24,7 @@ from steuerbote.deadlines import (
 )
 from steuerbote.jahresmeldung.lifecycle import Status as DocumentStatus
 from steuerbote.steuerbote.doctype.annual_filing_settings import rules as annual_settings
-from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule, Prepayment
+from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule
 from steuerbote.ustva.period import Period
 from steuerbote.zm import rhythm as zm_rhythm
 from steuerbote.zm.period import ReportingPeriod
@@ -35,6 +36,7 @@ COMPANY = "Muster GmbH"
 RULES = CompanyRules(
 	COMPANY,
 	period_rules=(PeriodRule(2026, "monthly"),),
+	extensions=(Extension(date(2020, 1, 1), None, False),),
 	zm_rules=(zm_rhythm.Rule(2026, 1, "monthly"),),
 	since=date(2026, 11, 1),
 )
@@ -58,6 +60,7 @@ ANNUAL = AnnualRules(
 	size_history=(
 		annual_settings.SizeRecord(date(2026, 12, 31), annual_settings.SizeClass.KLEIN, "Jahresabschluss"),
 	),
+	small_business={2026: False, 2027: False},
 	since=date(2027, 1, 1),
 )
 ANNUAL_RULES = CompanyRules(COMPANY, annual=ANNUAL)
@@ -121,7 +124,7 @@ class UpcomingTest(TestCase):
 		rules = CompanyRules(
 			COMPANY,
 			period_rules=(PeriodRule(2026, "monthly"),),
-			prepayments=(Prepayment(2026, True), Prepayment(2027, True)),
+			extensions=(Extension(date(2026, 1, 1), date(2027, 12, 31), True),),
 			since=date(2027, 2, 1),
 		)
 		self.assertEqual(
@@ -219,7 +222,7 @@ class BeforeTheStartTest(TestCase):
 		rules = CompanyRules(
 			COMPANY,
 			period_rules=(PeriodRule(2026, "monthly"),),
-			prepayments=(Prepayment(2026, True), Prepayment(2027, True)),
+			extensions=(Extension(date(2026, 1, 1), date(2027, 12, 31), True),),
 			books_start=date(2027, 1, 1),
 		)
 		self.assertEqual(
@@ -260,10 +263,10 @@ class ReportableTest(TestCase):
 class CompanyRulesTest(TestCase):
 	def test_keeps_the_rules_as_tuples(self):
 		rules = CompanyRules(
-			COMPANY, period_rules=[PeriodRule(2026, "monthly")], prepayments=[], zm_rules=iter(())
+			COMPANY, period_rules=[PeriodRule(2026, "monthly")], extensions=[], zm_rules=iter(())
 		)
 		self.assertEqual(
-			(rules.period_rules, rules.prepayments, rules.zm_rules, rules.since),
+			(rules.period_rules, rules.extensions, rules.zm_rules, rules.since),
 			((PeriodRule(2026, "monthly"),), (), (), None),
 		)
 

@@ -20,6 +20,9 @@ from steuerbote.tests.helpers import (
 	make_settings,
 	make_user,
 	post_journal_entry,
+	regime_rows,
+	set_identity,
+	tax_number_row,
 )
 
 # Invented companies; the USt-IdNr. is the example of the OpenAPI document of the eVatR API.
@@ -200,11 +203,9 @@ class CompanySetupTest(IntegrationTestCase):
 			},
 		)
 		settings = frappe.get_doc(SETTINGS, SKR03_COMPANY)
-		self.assertEqual(
-			(settings.chart, settings.taxation_type, settings.ust_idnr, settings.filer_name),
-			("SKR03", "Soll", OWN_VAT_ID, SKR03_COMPANY),
-		)
-		self.assertFalse(settings.state or settings.tax_number)
+		self.assertEqual((settings.chart, settings.filer_name), ("SKR03", SKR03_COMPANY))
+		for fieldname in ("taxation_type", "state", "tax_number", "ust_idnr", "wid_nr"):
+			self.assertFalse(settings.meta.has_field(fieldname))
 		self.assertEqual((settings.period_rules, settings.prepayments), ([], []))
 		mapping = frappe.get_doc(MAPPING, SKR03_COMPANY)
 		self.assertEqual(mapping.chart, "SKR03")
@@ -213,6 +214,22 @@ class CompanySetupTest(IntegrationTestCase):
 		)
 		self.assertEqual([row.tax_accounts for row in mapping.checks], ["1776"])
 		self.assertEqual([(row.account_number, row.level) for row in mapping.watched], [("1548", "blocking")])
+
+	def test_the_steuernummer_and_the_regime_of_the_company_leave_nothing_open(self):
+		"""The step reads the Steuernummer and the tax regime from ERP-Germany as the user may read them and asks for
+		them only where the company lacks them on the day of the run."""
+		self.addCleanup(set_identity, SKR03_COMPANY, tax_registrations=[], tax_regimes=[])
+		set_identity(
+			SKR03_COMPANY, tax_registrations=[tax_number_row(scope="VAT")], tax_regimes=regime_rows()
+		)
+		done = setup.run(SKR03_COMPANY, TODAY)
+		templates = [note.template for note in result_of(done, "vat_return_settings").notes]
+		self.assertNotIn(setup.TAX_NUMBER_AND_REGIME, templates)
+		set_identity(SKR03_COMPANY, tax_regimes=regime_rows(last=2025))
+		remove_setup(SKR03_COMPANY)
+		done = setup.run(SKR03_COMPANY, TODAY)
+		templates = [note.template for note in result_of(done, "vat_return_settings").notes]
+		self.assertIn(setup.TAX_NUMBER_AND_REGIME, templates)
 
 	def test_without_a_company_it_asks_for_one(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "There is no company"):
@@ -229,7 +246,7 @@ class CompanySetupTest(IntegrationTestCase):
 				(setup.VAT_ID_TAKEN, False),
 				(setup.DATENLIEFERANT_TAKEN, False),
 				(setup.DATENLIEFERANT_MISSING, True),
-				(setup.STATE_AND_TAX_NUMBER, True),
+				(setup.TAX_NUMBER_AND_REGIME, True),
 			],
 		)
 		self.assertEqual(
@@ -240,10 +257,9 @@ class CompanySetupTest(IntegrationTestCase):
 		self.assertEqual(
 			texts_of(done, "vat_return_settings")[:3],
 			[
-				f"Made the VAT Return Settings of {SKR03_COMPANY} with the chart SKR03, Soll-Versteuerung, the "
-				"Voranmeldungszeitraum by service date, a corrected return for bookings of a filed period and no "
-				"Dauerfristverlängerung.",
-				f"USt-IdNr. {OWN_VAT_ID} taken from the Tax ID of the company.",
+				f"Made the VAT Return Settings of {SKR03_COMPANY} with the chart SKR03, the Voranmeldungszeitraum by "
+				"service date and a corrected return for bookings of a filed period.",
+				f"The filings name the company by its own USt-IdNr. {OWN_VAT_ID}, the Tax ID of the company.",
 				"Datenlieferant taken from the company and its address: Name.",
 			],
 		)

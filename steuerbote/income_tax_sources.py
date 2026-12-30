@@ -14,8 +14,9 @@ steuerbote/gewst, through the bridge steuerbote/steuerbote/doctype/corporate_inc
 - What the books hold of the taxes on income (tax_postings): the postings of the vouchers of the Wirtschaftsjahr on the
   accounts of the taxes, their provisions and the claims to their refund of steuerbote.kst.provisions.ACCOUNTS, from
   which the bridge takes the Vorauszahlungen booked and the provisions already posted.
-- The Income Tax Mapping of the company (mapping) and its Annual Filing Settings (settings), with the W-IdNr of the
-  VAT Return Settings, the name and the founding day of the Company, the Steuerberatung of the year and the day a
+- The Income Tax Mapping of the company (mapping) and its Annual Filing Settings (settings), with the identity of the
+  company from ERP-Germany (steuerbote/steuerbote/company_identity.py): legal form, seats, Gegenstand, W-IdNr on the
+  last day of the year, shareholders and Betriebsstätten; the name and the founding day of the Company, the Steuerberatung of the year and the day a
   Steuerberatung reviewed the returns, which they wait for (decision 6.4 of the contract of stage 3).
 - The E-Bilanz the Körperschaftsteuererklärung names (ebilanz), whose Jahresüberschuss Anlage GK line 11 takes with the
   Überleitung, and the E-Bilanz filed for the previous year (prior_ebilanz), whose Steuerbilanz gives KSt 1 F lines 17
@@ -34,6 +35,7 @@ from steuerbote import ebilanz_sources, prior_filings
 from steuerbote.jahresmeldung.overrides import to_amount
 from steuerbote.kst.categories import Mapping
 from steuerbote.kst.provisions import ProvisionAccounts
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.steuerbote.doctype.electronic_balance_sheet import bridge as ebilanz_bridge
@@ -153,7 +155,8 @@ def mapping(company: str) -> Mapping:
 
 
 def settings(company: str, year: int) -> bridge.Settings | None:
-	"""The Annual Filing Settings of the company as the bridge reads them, None without them."""
+	"""The Annual Filing Settings of the company and its identity in ERP-Germany as the bridge reads them, None without
+	the settings."""
 	doc = settings_of(company)
 	if doc is None:
 		return None
@@ -171,24 +174,25 @@ def settings(company: str, year: int) -> bridge.Settings | None:
 			clerk=_text(doc.advisor_clerk),
 		)
 	founded_on = frappe.db.get_value("Company", company, "date_of_establishment")
+	texts = company_identity.texts(company)
 	return bridge.Settings(
 		bridge.Company(
 			name=frappe.db.get_value("Company", company, "company_name") or company,
-			rechtsform=doc.rechtsform() if doc.legal_form else None,
-			management_seat=_text(doc.management_seat),
-			registered_seat=_text(doc.registered_seat),
-			wid_nr=_text(frappe.db.get_value("VAT Return Settings", company, "wid_nr")),
-			business_purpose=_text(doc.business_purpose),
+			rechtsform=company_identity.rechtsform(company),
+			management_seat=texts["place_of_management"],
+			registered_seat=texts["registered_office"],
+			wid_nr=company_identity.sending_economic_id(company, date(year, 12, 31)),
+			business_purpose=texts["business_purpose"],
 			founded_on=getdate(founded_on) if founded_on else None,
 			section_8b_7=bool(cint(doc.section_8b_7)),
 			accounting_standard=doc.accounting_standard or "HAOE",
 			advisor=advisor,
 		),
-		shareholders=tuple(doc.get_shareholders()),
+		shareholders=tuple(company_identity.shareholders(company)),
 		holdings=tuple(doc.get_holdings()),
 		prepayments=tuple(doc.get_prepayments()),
 		carry_forwards=tuple(doc.get_carry_forwards()),
-		establishments=tuple(doc.get_establishments()),
+		establishments=tuple(company_identity.establishments(company)),
 		trade_tax_rates=tuple(doc.get_trade_tax_rates()),
 		reviewed_on=getdate(doc.income_tax_review_on) if doc.income_tax_review_on else None,
 	)

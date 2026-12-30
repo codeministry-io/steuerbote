@@ -8,29 +8,6 @@
  "engine": "InnoDB",
  "field_order": [
   "company",
-  "legal_form",
-  "column_break_company",
-  "business_purpose",
-  "management_seat",
-  "registered_seat",
-  "register_section",
-  "register_court",
-  "column_break_register",
-  "register_type",
-  "register_number",
-  "income_tax_section",
-  "income_tax_number",
-  "column_break_income_tax",
-  "elster_income_tax_number",
-  "address_section",
-  "street",
-  "house_number",
-  "house_number_suffix",
-  "address_supplement",
-  "column_break_address",
-  "postal_code",
-  "city",
-  "country",
   "advisor_section",
   "advisor_name",
   "advisor_first_name",
@@ -43,12 +20,7 @@
   "advisor_clerk",
   "years_section",
   "years",
-  "shareholders_section",
-  "shareholders",
-  "directors_section",
-  "directors",
   "trade_tax_section",
-  "establishments",
   "trade_tax_rates",
   "holdings_section",
   "holdings",
@@ -87,146 +59,6 @@
    "options": "Company",
    "reqd": 1,
    "unique": 1
-  },
-  {
-   "description": "GmbH or UG (haftungsbeschränkt) (§ 5a GmbHG). The Erklärungen write it as Rechtsform 350 or 370, the E-Bilanz as GMBH or UG.",
-   "fieldname": "legal_form",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Legal Form",
-   "options": "\nGmbH\nUG",
-   "reqd": 1
-  },
-  {
-   "fieldname": "column_break_company",
-   "fieldtype": "Column Break"
-  },
-  {
-   "description": "Gegenstand des Unternehmens as the Gewerbesteuererklärung asks for it, at most 25 characters (GewSt 1 A line 4); also the Art des Unternehmens of USt 2 A line 7.",
-   "fieldname": "business_purpose",
-   "fieldtype": "Data",
-   "label": "Business Purpose",
-   "length": 25
-  },
-  {
-   "description": "Ort der Geschäftsleitung, the centre of the business management (§ 10 AO), at most 24 characters (KSt 1 line 6).",
-   "fieldname": "management_seat",
-   "fieldtype": "Data",
-   "label": "Place of Management",
-   "length": 24
-  },
-  {
-   "description": "Ort des Sitzes as the Gesellschaftsvertrag sets it (§ 11 AO), at most 24 characters (KSt 1 line 7).",
-   "fieldname": "registered_seat",
-   "fieldtype": "Data",
-   "label": "Registered Seat",
-   "length": 24
-  },
-  {
-   "description": "Firma, Sitz, Registergericht and the number of the entry belong into the Jahresabschluss (§ 264 Abs. 1a HGB). Saving fills an empty field from the register information of the company where the app erpnext_germany adds it.",
-   "fieldname": "register_section",
-   "fieldtype": "Section Break",
-   "label": "Handelsregister"
-  },
-  {
-   "fieldname": "register_court",
-   "fieldtype": "Data",
-   "label": "Register Court"
-  },
-  {
-   "fieldname": "column_break_register",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "register_type",
-   "fieldtype": "Select",
-   "label": "Register Type",
-   "options": "\nHRA\nHRB\nGnR\nPR\nVR"
-  },
-  {
-   "fieldname": "register_number",
-   "fieldtype": "Data",
-   "label": "Register Number"
-  },
-  {
-   "fieldname": "income_tax_section",
-   "fieldtype": "Section Break",
-   "label": "Steuernummer for KSt and GewSt"
-  },
-  {
-   "description": "Only when the Finanzamt issued another Steuernummer for the Körperschaftsteuer, the Gewerbesteuer and the E-Bilanz than for the Umsatzsteuer: as issued, in the format of the Bundesland of the VAT Return Settings. Empty: the Steuernummer of the VAT Return Settings. When a changed number is saved, ERiC checks it if a runtime is installed and the ERiC Settings record the confirmation of the Datenschutzhinweise; otherwise a message says so, and the first Prüfen of a return checks it.",
-   "fieldname": "income_tax_number",
-   "fieldtype": "Data",
-   "label": "Steuernummer for KSt and GewSt"
-  },
-  {
-   "fieldname": "column_break_income_tax",
-   "fieldtype": "Column Break"
-  },
-  {
-   "description": "13 digits, derived from the Steuernummer and the Bundesland.",
-   "fieldname": "elster_income_tax_number",
-   "fieldtype": "Data",
-   "label": "ELSTER Steuernummer for KSt and GewSt",
-   "read_only": 1
-  },
-  {
-   "description": "The address of the company as the Erklärungen, the E-Bilanz and the Jahresabschluss write it, the house number apart from the street. Take Address proposes the address of the VAT Return Settings with its street split at the last digits; check it before saving.",
-   "fieldname": "address_section",
-   "fieldtype": "Section Break",
-   "label": "Address"
-  },
-  {
-   "description": "Without the house number. Street, house number and suffix take at most 30 characters together, as the Vorsatz of an Erklärung writes them.",
-   "fieldname": "street",
-   "fieldtype": "Data",
-   "label": "Street",
-   "length": 30
-  },
-  {
-   "description": "Digits only, at most four (USt 2 A line 9).",
-   "fieldname": "house_number",
-   "fieldtype": "Data",
-   "label": "House Number",
-   "length": 4
-  },
-  {
-   "description": "Such as a or -14, at most six characters.",
-   "fieldname": "house_number_suffix",
-   "fieldtype": "Data",
-   "label": "House Number Suffix",
-   "length": 6
-  },
-  {
-   "description": "Such as Hinterhaus, at most 25 characters.",
-   "fieldname": "address_supplement",
-   "fieldtype": "Data",
-   "label": "Address Supplement",
-   "length": 25
-  },
-  {
-   "fieldname": "column_break_address",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "postal_code",
-   "fieldtype": "Data",
-   "label": "Postal Code",
-   "length": 12
-  },
-  {
-   "description": "At most 29 characters, as the Vorsatz of an Erklärung takes it.",
-   "fieldname": "city",
-   "fieldtype": "Data",
-   "label": "Town",
-   "length": 29
-  },
-  {
-   "default": "Germany",
-   "fieldname": "country",
-   "fieldtype": "Link",
-   "label": "Country",
-   "options": "Country"
   },
   {
    "description": "Who prepares the Erklärungen, as USt 2 A lines 128 and 129 and KSt 1 lines 101 and 102 name it, each line at most 55 characters. Whether a Steuerberatung prepares the Erklärungen of a year is set per year below.",
@@ -302,38 +134,9 @@
    "options": "Annual Filing Year"
   },
   {
-   "fieldname": "shareholders_section",
-   "fieldtype": "Section Break"
-  },
-  {
-   "description": "KSt 1 lines 21 to 27: one row per shareholder and holding period. On every day someone holds shares they add up to 99 to 100 % (rule 8931029). Only Accounts Managers and System Managers see the Steuernummern and Identifikationsnummern.",
-   "fieldname": "shareholders",
-   "fieldtype": "Table",
-   "label": "Shareholders",
-   "options": "Annual Filing Shareholder"
-  },
-  {
-   "fieldname": "directors_section",
-   "fieldtype": "Section Break"
-  },
-  {
-   "description": "Every Geschäftsführer signs the Jahresabschluss with the date (§ 245 HGB).",
-   "fieldname": "directors",
-   "fieldtype": "Table",
-   "label": "Managing Directors",
-   "options": "Annual Filing Director"
-  },
-  {
    "fieldname": "trade_tax_section",
    "fieldtype": "Section Break",
    "label": "Gewerbesteuer"
-  },
-  {
-   "description": "GewSt 1 A lines 26 to 33. Steuerbote files the Gewerbesteuererklärung for one Betriebsstätte in one Gemeinde.",
-   "fieldname": "establishments",
-   "fieldtype": "Table",
-   "label": "Betriebsstätten",
-   "options": "Annual Filing Establishment"
   },
   {
    "description": "The Hebesatz of each Gemeinde per Erhebungszeitraum as the Gemeinde set it, with its source: at least 200 %, from 2027 at least 280 % (§ 16 Abs. 4 Satz 2 GewStG).",
@@ -494,7 +297,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-26 09:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "Annual Filing Settings",
@@ -514,19 +317,7 @@
    "write": 1
   },
   {
-   "permlevel": 1,
-   "read": 1,
-   "role": "System Manager",
-   "write": 1
-  },
-  {
    "create": 1,
-   "read": 1,
-   "role": "Accounts Manager",
-   "write": 1
-  },
-  {
-   "permlevel": 1,
    "read": 1,
    "role": "Accounts Manager",
    "write": 1

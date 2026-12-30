@@ -32,6 +32,7 @@ from steuerbote.tests.helpers import (
 	post_ledger,
 	post_purchase_invoice,
 	post_sales_invoice,
+	set_identity,
 )
 from steuerbote.tests.transmitting import TRANSMISSION, Transmitting
 
@@ -68,13 +69,15 @@ ACCOUNTS = {
 	"1400": ("Forderungen aus Lieferungen und Leistungen", "Asset"),
 	"1600": ("Verbindlichkeiten aus Lieferungen und Leistungen", "Liability"),
 }
-ADDRESS = {
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+IDENTITY = {
+	"legal_form": "GmbH",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
+"""The legal form and the address for tax returns of a company in the fields of ERP-Germany."""
 FILED_IN_MEIN_ELSTER = "mein_elster"
 REASON = "Gutschrift vom 30. Dezember 2026, gebucht im Januar"
 # The day the return is noted as filed in the tests, a Monday; the Abschlusszahlung is due a month later.
@@ -139,9 +142,10 @@ class TestAnnualVATReturn(Transmitting, IntegrationTestCase):
 			city="München",
 		)
 		make_mapping(COMPANY)
-		frappe.get_doc(
-			{"doctype": "Annual Filing Settings", "company": COMPANY, "legal_form": "GmbH", **ADDRESS}
-		).insert(ignore_permissions=True)
+		set_identity(COMPANY, **IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": COMPANY}).insert(
+			ignore_permissions=True
+		)
 		for name, country, vat_id in ((CUSTOMER, "Germany", None), (EU_CUSTOMER, "Austria", "ATU12345678")):
 			if not frappe.db.exists("Customer", name):
 				make_customer(name, country, vat_id)
@@ -182,9 +186,10 @@ class TestAnnualVATReturn(Transmitting, IntegrationTestCase):
 		ensure_fiscal_year(MONTHLY_COMPANY, date(2026, 6, 30))
 		make_settings(MONTHLY_COMPANY, [(2026, "monthly", 1)])
 		make_mapping(MONTHLY_COMPANY)
-		frappe.get_doc(
-			{"doctype": "Annual Filing Settings", "company": MONTHLY_COMPANY, "legal_form": "GmbH", **ADDRESS}
-		).insert(ignore_permissions=True)
+		set_identity(MONTHLY_COMPANY, **IDENTITY)
+		frappe.get_doc({"doctype": "Annual Filing Settings", "company": MONTHLY_COMPANY}).insert(
+			ignore_permissions=True
+		)
 		file_vat_return(MONTHLY_COMPANY, "monthly", 1, regelbesteuerung_from="2026-01-15")
 
 	def setUp(self):

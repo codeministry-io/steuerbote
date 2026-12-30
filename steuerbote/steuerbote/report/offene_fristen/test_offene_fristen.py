@@ -27,6 +27,8 @@ from steuerbote.tests.helpers import (
 	make_settings,
 	make_user,
 	post_journal_entry,
+	regime_rows,
+	set_identity,
 )
 
 # Files the Voranmeldung and the Zusammenfassende Meldung monthly from 2026, keeps its filings in Steuerbote since
@@ -212,9 +214,7 @@ class TestOffeneFristen(IntegrationTestCase):
 	def test_a_dauerfristverlaengerung_sent_but_not_submitted_files_its_deadline(self):
 		"""ELSTER accepted the form, or the outcome of its Senden is unknown, while it stayed a draft or was
 		discarded: the Finanzamt has it, or may have it."""
-		settings = frappe.get_doc("VAT Return Settings", COMPANY)
-		settings.append("prepayments", {"year": 2027, "dauerfristverlaengerung": 1})
-		settings.save()
+		set_identity(COMPANY, tax_regimes=regime_rows(extended=[2027]))
 		draft = frappe.get_doc({"doctype": "VAT Return Extension", "company": COMPANY, "year": 2027}).insert()
 		sondervorauszahlung = (SVZ, "2027", date(2027, 2, 10), 82)
 		self.assertIn((*sondervorauszahlung, "Offen"), self.deadlines(horizon=90))
@@ -387,13 +387,14 @@ class TestOffeneFristenAnnual(IntegrationTestCase):
 		self.assertEqual(self.state(OFFENLEGUNG), ("Abgegeben", link(ACCOUNTS_DOCTYPE, uploaded), "Ersetzt"))
 		self.assertEqual(self.state(FESTSTELLUNG), ("Offen", link(ACCOUNTS_DOCTYPE, amendment), "Berechnet"))
 
-	def test_the_annual_filing_settings_set_the_days(self):
+	def test_the_annual_filing_settings_and_the_tax_regime_set_the_days(self):
+		self.addCleanup(set_identity, ANNUAL_COMPANY, tax_regimes=regime_rows())
+		set_identity(ANNUAL_COMPANY, tax_regimes=regime_rows(small_business=[2026]))
 		self.change_settings(
 			years=[
 				{
 					"year": 2026,
 					"advisor_prepares": 1,
-					"kleinunternehmer": 1,
 					"exempt_264_3": 1,
 					"exempt_264_3_reason": "Konzernabschluss der Muttergesellschaft",
 				}

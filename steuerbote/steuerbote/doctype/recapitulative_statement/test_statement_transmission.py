@@ -96,7 +96,7 @@ class TestStatementTransmission(Transmitting, IntegrationTestCase):
 		make_settings(
 			COMPANY,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 			filer_name=COMPANY,
 			**ADDRESS,
@@ -647,7 +647,6 @@ class TestStatementTransmission(Transmitting, IntegrationTestCase):
 		for values, message in (
 			({"street": None}, "The street of the Unternehmer is missing."),
 			({"phone": "089 #1"}, "The phone number 089 #1 may hold digits"),
-			({"ust_idnr": None}, f"Enter the USt-IdNr. of {COMPANY} in the VAT Return Settings"),
 		):
 			with self.subTest(message=message):
 				before = frappe.db.get_value(SETTINGS, COMPANY, list(values), as_dict=True)
@@ -664,3 +663,26 @@ class TestStatementTransmission(Transmitting, IntegrationTestCase):
 				self.assertFalse(frappe.db.exists(TRANSMISSION, {"document": doc.name}))
 				doc.reload()
 				self.assertEqual(doc.transmission_in_progress, 0)
+
+	def test_a_company_without_its_own_ust_idnr_is_refused_at_the_button(self):
+		"""The ZM names the company by the Tax ID of the company; ERiC refuses one whose check digit does not fit, which
+		ERP-Germany lets the company save with a warning only."""
+		doc = self.calculated(11)
+		for tax_id in (None, "DE123456789", "ATU12345678"):
+			with self.subTest(tax_id=tax_id):
+				frappe.db.set_value("Company", COMPANY, "tax_id", tax_id)
+				try:
+					with (
+						patch("frappe.enqueue") as enqueue,
+						self.assertRaisesRegex(
+							frappe.ValidationError,
+							re.escape(
+								f"Enter the own USt-IdNr. of {COMPANY} as a tax registration of the kind VAT ID"
+							),
+						),
+					):
+						doc.transmit("validate")
+				finally:
+					frappe.db.set_value("Company", COMPANY, "tax_id", OWN_VAT_ID)
+				enqueue.assert_not_called()
+				self.assertFalse(frappe.db.exists(TRANSMISSION, {"document": doc.name}))

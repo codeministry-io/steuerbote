@@ -52,7 +52,7 @@ class TestChangeDelay(IntegrationTestCase):
 		make_company(COMPANY, "STWZ")
 		cls.goods = make_account(COMPANY, "8125", "Steuerfreie innergemeinschaftliche Lieferungen", "Income")
 		if not frappe.db.exists(SETTINGS, COMPANY):
-			make_settings(COMPANY, [(2026, "monthly", 1)], ust_idnr=OWN_VAT_ID, vat_id_check_on_change=1)
+			make_settings(COMPANY, [(2026, "monthly", 1)], vat_id=OWN_VAT_ID, vat_id_check_on_change=1)
 		make_mapping(COMPANY)
 
 	def setUp(self):

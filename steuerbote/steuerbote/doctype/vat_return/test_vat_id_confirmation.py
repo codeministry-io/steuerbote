@@ -85,7 +85,7 @@ class TestVatIdConfirmationOfTheReturn(IntegrationTestCase):
 		make_settings(
 			COMPANY,
 			[(2026, "monthly", 1)],
-			ust_idnr=OWN_VAT_ID,
+			vat_id=OWN_VAT_ID,
 			zm_rules=[{"year": 2026, "valid_from_month": 1, "rhythm": "monthly"}],
 		)
 		make_mapping(COMPANY)
@@ -345,10 +345,10 @@ class TestVatIdConfirmationOfTheReturn(IntegrationTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "No customer behind Kz 41, 42 or 21"):
 				november.confirm_vat_ids()
 			doc = self.calculated()
-			frappe.db.set_value(SETTINGS, COMPANY, "ust_idnr", None)
-			with self.assertRaisesRegex(frappe.ValidationError, "Enter the USt-IdNr."):
+			frappe.db.set_value("Company", COMPANY, "tax_id", None)
+			with self.assertRaisesRegex(frappe.ValidationError, "Enter the own USt-IdNr."):
 				doc.confirm_vat_ids()
-			frappe.db.set_value(SETTINGS, COMPANY, "ust_idnr", OWN_VAT_ID)
+			frappe.db.set_value("Company", COMPANY, "tax_id", OWN_VAT_ID)
 			doc.db_set("transmission_in_progress", 1)
 			with self.assertRaisesRegex(frappe.ValidationError, "A transmission of .* is running"):
 				doc.confirm_vat_ids()

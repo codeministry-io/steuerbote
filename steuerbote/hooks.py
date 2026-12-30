@@ -8,7 +8,9 @@ app_email = "oss@encircle360.com"
 app_license = "AGPL-3.0-or-later"
 app_home = "/desk/steuern"
 
-required_apps = ["frappe/erpnext"]
+# ERP-Germany holds the legal and tax identity of a company that every filing reads (steuerbote/steuerbote/
+# company_identity.py); a bench has it as the app erp_germany, which install-app installs first.
+required_apps = ["frappe/erpnext", "erp_germany"]
 
 # The apps screen and the app switcher of the desk list an app from this entry. Steuerbote also mounts its
 # dock on the rail of ERPNext (dock/steuerbote), and where the desk has that rail, Frappe keeps a mounted app
@@ -43,6 +45,8 @@ jinja = {
 		"steuerbote.steuerbote.about.steuerbote_pdf_generator",
 		"steuerbote.steuerbote.print_medium.steuerbote_print_medium",
 		"steuerbote.steuerbote.print_medium.steuerbote_browser_page",
+		"steuerbote.steuerbote.company_identity.steuerbote_tax_number",
+		"steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings.steuerbote_own_vat_id",
 	]
 }
 
@@ -112,6 +116,10 @@ doc_events = {
 		for doctype in ("Customer", "Supplier")
 	},
 	"Address": {"on_update": "steuerbote.steuerbote.partner_vat_ids.on_address_update"},
+	# ERiC checks a new or changed Steuernummer of the company's tax registrations in ERP-Germany when it is saved.
+	"Company": {
+		"validate": "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.check_company_tax_numbers"
+	},
 	"Sales Invoice": {"before_submit": "steuerbote.steuerbote.partner_vat_ids.check_invoice"},
 	"Journal Entry": {"on_trash": "steuerbote.steuerbote.recorded_vouchers.forget_proposed_entry"},
 	**{
@@ -168,10 +176,17 @@ after_migrate = [
 	"steuerbote.steuerbote.tax_cases.refresh_derived_fields",
 ]
 
-# The steps Steuerbote einrichten runs besides its own (steuerbote/steuerbote/setup.py): the start in Steuerbote, the
+# The steps Steuerbote einrichten runs besides its own (steuerbote/steuerbote/setup.py): a company whose identity of
+# Steuerbote 0.16 ERP-Germany refused to take, the start in Steuerbote, the
 # check of the deadlines and the reminder, the Kontenzuordnung Ertragsteuern and the Bilanzzuordnung, each with the
 # defaults of SKR03 or SKR04.
 steuerbote_setup_steps = [
+	{
+		"key": "identity_from_0_16",
+		"label": "Identity from Steuerbote 0.16",
+		"order": 30,
+		"run": "steuerbote.identity_upgrade.check_setup",
+	},
 	{
 		"key": "books_start",
 		"label": "Start in Steuerbote",

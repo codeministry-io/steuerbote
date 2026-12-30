@@ -43,10 +43,10 @@ class FormTextsTest(TestCase):
 		self.assertNotIn("nie an", text)
 		self.assertIn("Fehler", text)
 
-	def test_the_own_vat_id_names_the_field_of_the_company_as_it_reads_now(self):
-		text = self.german[description("vat_return_settings", "ust_idnr")]
+	def test_the_settings_name_the_tab_of_the_company_that_holds_its_identity(self):
+		text = self.german[description("vat_return_settings", "vat_ids_section")]
 		self.assertNotIn("Steuernummer (tax_id)", text)
-		self.assertIn("im Feld USt-IdNr. des Unternehmens", text)
+		self.assertIn("auf dem Reiter „Recht und Steuern“", text)
 
 	def test_no_vat_return_says_that_steuerbote_relies_on_the_statement(self):
 		text = self.german[description("annual_filing_year", "no_vat_return")]

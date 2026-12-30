@@ -21,6 +21,7 @@ from steuerbote import annual_accounts_sources
 from steuerbote.hgb import instance
 from steuerbote.hgb.disclosure import Mode, publication
 from steuerbote.hgb.size import SizeClass
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_accounts import bridge
 from steuerbote.steuerbote.doctype.eric_settings import eric_settings
 
@@ -47,7 +48,6 @@ def notes(doc: Document) -> instance.Notes:
 
 
 def master_data(doc: Document) -> instance.MasterData:
-	settings = annual_accounts_sources.settings(doc.company)
 	has_prior = bool(cint(doc.has_prior))
 	periods = bridge.periods_of(
 		getdate(doc.from_date),
@@ -58,7 +58,7 @@ def master_data(doc: Document) -> instance.MasterData:
 	return bridge.master_data(
 		periods,
 		bridge.day_of(doc.adopted_on),
-		bridge.address_of(settings.get_address()),
+		bridge.address_of(company_identity.address(doc.company)),
 		founded_on=annual_accounts_sources.founded_on(doc.company),
 		generated_on=None,
 		changed=doc.amends_transmitted(),

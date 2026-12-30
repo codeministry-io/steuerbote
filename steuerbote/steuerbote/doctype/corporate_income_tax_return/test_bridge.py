@@ -715,7 +715,7 @@ class SettingsFindingsTest(TestCase):
 		self.assertEqual(finding.code, DETAILS_MISSING)
 		self.assertEqual(
 			finding.text,
-			"The Annual Filing Settings of Muster IT GmbH lack what the return needs: Legal Form, Place of Management.",
+			"The legal and tax identity of Muster IT GmbH on the tab Legal and Tax of the company lacks what the return needs: Legal Form, Place of Management.",
 		)
 
 	def test_the_shareholders_hold_99_to_100_percent_on_each_day(self):

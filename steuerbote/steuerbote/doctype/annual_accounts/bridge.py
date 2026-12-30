@@ -159,6 +159,7 @@ class Code(StrEnum):
 	SIZE_HISTORY = "JA-GROESSE-EINSTELLUNGEN"
 	UG_RESERVE = "JA-UG-RUECKLAGE"
 	DEPOSIT = "JA-HINTERLEGUNG"
+	LEGAL_FORM = "JA-RECHTSFORM-FEHLT"
 	CORRECTION = "JA-KORREKTUR"
 
 
@@ -894,7 +895,7 @@ def signatures_of(rows: Iterable[Row]) -> tuple[Signature, ...]:
 
 
 def signing_directors(directors: Iterable[settings_rules.Director]) -> tuple[Director, ...]:
-	"""The Geschäftsführer of the settings who sign the Jahresabschluss (§ 245 Satz 1 HGB)."""
+	"""The Geschäftsführer of the company who sign the Jahresabschluss (§ 245 Satz 1 HGB)."""
 	return tuple(
 		Director(director.name, director.from_date, director.to_date)
 		for director in directors
@@ -918,8 +919,8 @@ def signatory_rows(
 
 
 def register_values(company_name: str, settings: Row) -> dict[str, str]:
-	"""What § 264 Abs. 1a HGB names, from the Annual Filing Settings: the Firma, the Sitz, the Registergericht and
-	the Registernummer with its Registerart, such as „HRB 12345“."""
+	"""What § 264 Abs. 1a HGB names, from the register of the company (company_identity.register): the Firma, the
+	Sitz, the Registergericht and the Registernummer with its Registerart, such as „HRB 12345“."""
 	kind = str(settings.get("register_type") or "").strip()
 	number = str(settings.get("register_number") or "").strip()
 	if kind and number and not number.startswith(kind):
@@ -980,6 +981,23 @@ def prior_finding(has_prior: bool, founded_in_year: bool) -> tuple[AnnualFinding
 			"Das Hauptbuch hat kein Vorjahr, und die Gesellschaft ist nicht im Geschäftsjahr gegründet: Tragen Sie die "
 			"Beträge des letzten festgestellten Jahresabschlusses unter „Vorjahr von Hand“ ein (§ 265 Abs. 2 Satz 1 HGB).",
 			"§ 265 Abs. 2 HGB",
+		),
+	)
+
+
+def legal_form_finding(legal_form: object | None) -> tuple[AnnualFinding, ...]:
+	"""An error where the company names no legal form, as before ERP-Germany holds the identity moved from Steuerbote
+	0.16: the Jahresabschluss does not take a GmbH for it."""
+	if legal_form is not None:
+		return ()
+	return (
+		AnnualFinding(
+			Code.LEGAL_FORM,
+			AnnualSeverity.ERROR,
+			"Die Rechtsform der Gesellschaft fehlt auf dem Reiter „Legal and Tax“ des Unternehmens: Ohne sie weiß der "
+			"Jahresabschluss nicht, ob er als Unternehmergesellschaft (haftungsbeschränkt) die gesetzliche Rücklage "
+			"bilden muss (§ 5a Abs. 3 GmbHG).",
+			"§ 5a Abs. 3 GmbHG",
 		),
 	)
 
@@ -1319,7 +1337,7 @@ def prior_period(from_date: date, books: tuple[date, date] | None) -> tuple[date
 
 
 def address_of(address: settings_rules.Address) -> Address | None:
-	"""The address of the settings as the GCD states it, None without street, number, postal code and town."""
+	"""The address of the company for tax returns as the GCD states it, None without street, number, postal code and town."""
 	number = (address.house_number or "") + (address.house_number_suffix or "")
 	if not (address.street and number and address.postal_code and address.city):
 		return None

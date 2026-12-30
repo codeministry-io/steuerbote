@@ -7,24 +7,34 @@ from unittest import TestCase
 
 from steuerbote.deadlines.annual import Note
 from steuerbote.deadlines.obligations import (
+	Extension,
 	Kind,
 	Obligation,
+	extended_on,
 	first_voranmeldungszeitraum,
 	obligations,
 	sondervorauszahlungen,
 	voranmeldungen,
 	zusammenfassende_meldungen,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule, Prepayment
+from steuerbote.steuerbote.doctype.vat_return_settings.rules import PeriodRule
 from steuerbote.ustva.period import Period
 from steuerbote.zm import rhythm as zm_rhythm
 from steuerbote.zm.errors import ZmError
 from steuerbote.zm.period import ReportingPeriod
 
+
+def year_extension(year: int, extended: bool) -> Extension:
+	return Extension(date(year, 1, 1), date(year, 12, 31), extended)
+
+
 MONTHLY = (PeriodRule(2026, "monthly"),)
 QUARTERLY = (PeriodRule(2026, "quarterly"),)
-DAUERFRIST_2026 = (Prepayment(2026, dauerfristverlaengerung=True),)
 ZM_MONTHLY = (zm_rhythm.Rule(2026, 1, "monthly"),)
+# The tax regime of the company: known without the Dauerfristverlängerung from 2020 on, or with it in 2026 alone and
+# unknown after 2026.
+NONE = (Extension(date(2020, 1, 1), None, False),)
+DAUERFRIST_2026 = (Extension(date(2020, 1, 1), date(2025, 12, 31), False), year_extension(2026, True))
 # Both Christmas holidays are public holidays in every state.
 CHRISTMAS_2026 = frozenset({date(2026, 12, 25), date(2026, 12, 26)})
 
@@ -36,7 +46,7 @@ def labels(found) -> list[tuple[str, date]]:
 class VoranmeldungenTest(TestCase):
 	def test_owes_one_for_each_month_due_on_the_tenth_day_after_it(self):
 		self.assertEqual(
-			list(voranmeldungen(MONTHLY, (), until=date(2026, 3, 10))),
+			list(voranmeldungen(MONTHLY, NONE, until=date(2026, 3, 10))),
 			[
 				Obligation(Kind.VORANMELDUNG, Period.month(2026, 1), "Januar 2026", date(2026, 2, 10)),
 				Obligation(Kind.VORANMELDUNG, Period.month(2026, 2), "Februar 2026", date(2026, 3, 10)),
@@ -45,16 +55,17 @@ class VoranmeldungenTest(TestCase):
 
 	def test_owes_nothing_due_after_the_day_given(self):
 		self.assertEqual(
-			labels(voranmeldungen(MONTHLY, (), until=date(2026, 3, 9))), [("Januar 2026", date(2026, 2, 10))]
+			labels(voranmeldungen(MONTHLY, NONE, until=date(2026, 3, 9))),
+			[("Januar 2026", date(2026, 2, 10))],
 		)
 
 	def test_a_deadline_on_a_sunday_moves_to_monday(self):
 		self.assertEqual(date(2027, 1, 10).weekday(), 6)
-		found = labels(voranmeldungen(MONTHLY, (), until=date(2027, 1, 31)))
+		found = labels(voranmeldungen(MONTHLY, NONE, until=date(2027, 1, 31)))
 		self.assertEqual(found[-1], ("Dezember 2026", date(2027, 1, 11)))
 
 	def test_a_holiday_moves_it_to_the_next_working_day(self):
-		found = labels(voranmeldungen(MONTHLY, (), until=date(2026, 12, 31), holidays={date(2026, 12, 10)}))
+		found = labels(voranmeldungen(MONTHLY, NONE, until=date(2026, 12, 31), holidays={date(2026, 12, 10)}))
 		self.assertEqual(found[-1], ("November 2026", date(2026, 12, 11)))
 
 	def test_the_dauerfristverlaengerung_of_its_year_moves_it_by_one_month(self):
@@ -72,7 +83,7 @@ class VoranmeldungenTest(TestCase):
 
 	def test_owes_one_for_each_quarter_of_a_quarterly_filer(self):
 		self.assertEqual(
-			labels(voranmeldungen(QUARTERLY, (), until=date(2027, 1, 31))),
+			labels(voranmeldungen(QUARTERLY, NONE, until=date(2027, 1, 31))),
 			[
 				("I. Kalendervierteljahr 2026", date(2026, 4, 10)),
 				("II. Kalendervierteljahr 2026", date(2026, 7, 10)),
@@ -84,29 +95,46 @@ class VoranmeldungenTest(TestCase):
 	def test_a_change_of_rhythm_takes_effect_with_its_quarter(self):
 		rules = (PeriodRule(2026, "monthly"), PeriodRule(2026, "quarterly", 4))
 		self.assertEqual(
-			[item.period for item in voranmeldungen(rules, (), until=date(2026, 7, 31))],
+			[item.period for item in voranmeldungen(rules, NONE, until=date(2026, 7, 31))],
 			[Period.month(2026, 1), Period.month(2026, 2), Period.month(2026, 3), Period.quarter(2026, 2)],
 		)
 
 	def test_a_month_exempt_from_the_voranmeldungen_owes_none(self):
 		rules = (PeriodRule(2026, "none"), PeriodRule(2026, "monthly", 7))
 		self.assertEqual(
-			labels(voranmeldungen(rules, (), until=date(2026, 9, 10))),
+			labels(voranmeldungen(rules, NONE, until=date(2026, 9, 10))),
 			[("Juli 2026", date(2026, 8, 10)), ("August 2026", date(2026, 9, 10))],
 		)
 
 	def test_owes_nothing_before_the_first_rule_or_without_one(self):
 		rules = (PeriodRule(2026, "monthly", 10),)
 		self.assertEqual(
-			labels(voranmeldungen(rules, (), until=date(2026, 11, 10))),
+			labels(voranmeldungen(rules, NONE, until=date(2026, 11, 10))),
 			[("Oktober 2026", date(2026, 11, 10))],
 		)
-		self.assertEqual(list(voranmeldungen((), (), until=date(2026, 12, 31))), [])
+		self.assertEqual(list(voranmeldungen((), NONE, until=date(2026, 12, 31))), [])
 
 
-class CarriedDauerfristTest(TestCase):
-	"""Without a row for a year the Voranmeldungen keep the day without the extension, which is never late, and say
-	that the extension of the year before may still hold."""
+class UnknownRegimeTest(TestCase):
+	"""Without a row of the regime for the first day of a period the Voranmeldung keeps the day without the extension,
+	which is never late, and says that the regime is unknown; Steuerbote assumes no value."""
+
+	def test_says_whether_the_extension_holds_on_a_day(self):
+		self.assertIs(extended_on(DAUERFRIST_2026, date(2026, 6, 1)), True)
+		self.assertIs(extended_on(DAUERFRIST_2026, date(2025, 6, 1)), False)
+		self.assertIsNone(extended_on(DAUERFRIST_2026, date(2027, 1, 1)))
+		self.assertIsNone(extended_on((), date(2026, 6, 1)))
+
+	def test_without_any_row_every_voranmeldung_says_so(self):
+		found = list(voranmeldungen(MONTHLY, (), until=date(2026, 3, 10)))
+		self.assertEqual(
+			[(item.due, item.notes) for item in found],
+			[(date(2026, 2, 10), (Note.REGIME_UNKNOWN,)), (date(2026, 3, 10), (Note.REGIME_UNKNOWN,))],
+		)
+
+	def test_an_extension_that_starts_within_the_year_carries_nothing_into_its_start(self):
+		extensions = (Extension(date(2026, 3, 1), None, True),)
+		self.assertEqual(list(sondervorauszahlungen(MONTHLY, extensions, until=date(2026, 12, 31))), [])
 
 	def test_the_voranmeldungen_of_a_year_without_a_row_say_so(self):
 		found = list(voranmeldungen(MONTHLY, DAUERFRIST_2026, until=date(2027, 3, 10)))
@@ -114,14 +142,14 @@ class CarriedDauerfristTest(TestCase):
 			[(item.label, item.due, item.notes) for item in found[-3:]],
 			[
 				("Dezember 2026", date(2027, 2, 10), ()),
-				("Januar 2027", date(2027, 2, 10), (Note.DAUERFRIST_NOT_RECORDED,)),
-				("Februar 2027", date(2027, 3, 10), (Note.DAUERFRIST_NOT_RECORDED,)),
+				("Januar 2027", date(2027, 2, 10), (Note.REGIME_UNKNOWN,)),
+				("Februar 2027", date(2027, 3, 10), (Note.REGIME_UNKNOWN,)),
 			],
 		)
 
 	def test_a_quarterly_filer_gets_the_note_and_no_sondervorauszahlung(self):
 		found = list(voranmeldungen(QUARTERLY, DAUERFRIST_2026, until=date(2027, 4, 30)))
-		self.assertEqual(found[-1].notes, (Note.DAUERFRIST_NOT_RECORDED,))
+		self.assertEqual(found[-1].notes, (Note.REGIME_UNKNOWN,))
 		self.assertEqual(
 			[
 				item.period
@@ -186,7 +214,7 @@ class ZusammenfassendeMeldungenTest(TestCase):
 
 class SondervorauszahlungenTest(TestCase):
 	def test_a_monthly_filer_with_the_extension_pays_by_10_february(self):
-		prepayments = (*DAUERFRIST_2026, Prepayment(2027, dauerfristverlaengerung=True))
+		prepayments = (*DAUERFRIST_2026, year_extension(2027, True))
 		self.assertEqual(
 			list(sondervorauszahlungen(MONTHLY, prepayments, until=date(2027, 12, 31))),
 			[
@@ -210,7 +238,7 @@ class SondervorauszahlungenTest(TestCase):
 
 	def test_a_year_without_the_extension_owes_none(self):
 		self.assertEqual(
-			list(sondervorauszahlungen(MONTHLY, (Prepayment(2026),), until=date(2026, 12, 31))), []
+			list(sondervorauszahlungen(MONTHLY, (year_extension(2026, False),), until=date(2026, 12, 31))), []
 		)
 
 	def test_a_quarterly_filer_owes_none(self):
@@ -239,20 +267,20 @@ class SondervorauszahlungenTest(TestCase):
 					2027,
 					"2027",
 					date(2027, 2, 10),
-					notes=(Note.DAUERFRIST_NOT_RECORDED,),
+					notes=(Note.REGIME_UNKNOWN,),
 				),
 				Obligation(
 					Kind.SONDERVORAUSZAHLUNG,
 					2028,
 					"2028",
 					date(2028, 2, 10),
-					notes=(Note.DAUERFRIST_NOT_RECORDED,),
+					notes=(Note.REGIME_UNKNOWN,),
 				),
 			],
 		)
 
 	def test_a_row_without_the_extension_ends_it(self):
-		prepayments = (*DAUERFRIST_2026, Prepayment(2027))
+		prepayments = (*DAUERFRIST_2026, year_extension(2027, False))
 		self.assertEqual(
 			labels(sondervorauszahlungen(MONTHLY, prepayments, until=date(2028, 12, 31))),
 			[("2026", date(2026, 2, 10))],

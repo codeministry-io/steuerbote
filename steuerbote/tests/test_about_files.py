@@ -238,6 +238,8 @@ class CreatedWithTest(TestCase):
 					"steuerbote.steuerbote.about.steuerbote_pdf_generator",
 					"steuerbote.steuerbote.print_medium.steuerbote_print_medium",
 					"steuerbote.steuerbote.print_medium.steuerbote_browser_page",
+					"steuerbote.steuerbote.company_identity.steuerbote_tax_number",
+					"steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings.steuerbote_own_vat_id",
 				]
 			},
 		)

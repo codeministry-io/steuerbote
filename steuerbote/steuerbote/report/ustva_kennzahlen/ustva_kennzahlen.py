@@ -25,6 +25,7 @@ from steuerbote.ledger import account_labels, account_names
 from steuerbote.setup.start import before_start
 from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
+	has_dauerfrist,
 	mapping_for,
 	released,
 	settings_for,
@@ -191,7 +192,7 @@ def _calculate(
 			mapping,
 			extra_values=bridge.sondervorauszahlung_values(
 				period,
-				settings.has_dauerfrist(period.year),
+				has_dauerfrist(settings.company, period),
 				bridge.to_amount(settings.sondervorauszahlung(period.year)),
 			),
 			vouchers=load_vouchers(settings.company, lines, mapping),

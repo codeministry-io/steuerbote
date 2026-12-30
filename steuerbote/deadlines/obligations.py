@@ -5,8 +5,10 @@ The rules and their sources are those of the cores; this module asks them period
 - Umsatzsteuer-Voranmeldung: one for each Voranmeldungszeitraum the rules of the settings set
   (vat_return_settings.rules.rhythm_for). A month the Finanzamt exempts from the Voranmeldungen owes none, and
   neither does a month before the first rule. Period.deadline gives the day: the 10th day after the end of the
-  period, one month later with the Dauerfristverlängerung of its year, and the next working day for a Saturday,
-  a Sunday or a holiday (§ 18 Absatz 1 Satz 1 UStG, § 46 UStDV, § 108 Absatz 3 AO).
+  period, one month later with the Dauerfristverlängerung, and the next working day for a Saturday, a Sunday or a
+  holiday (§ 18 Absatz 1 Satz 1 UStG, § 46 UStDV, § 108 Absatz 3 AO). Whether the extension holds is the tax regime
+  of the company on the first day of the period, which ERP-Germany holds by period and the Frappe layer hands in
+  as Extension rows.
 - Zusammenfassende Meldung: one for each Meldezeitraum of the rhythm in the settings (steuerbote.zm.rhythm,
   goods_period and coverage). ReportingPeriod.deadline gives the day: the 25th day after the end of the
   Meldezeitraum, never extended, and moved off weekends and holidays as the Voranmeldung is (§ 18a Absatz 1 and
@@ -16,9 +18,10 @@ The rules and their sources are those of the cores; this module asks them period
   steuerbote.dauerfrist.period.antrag_deadline): on 10 February for January, as sondervorauszahlung_deadline
   has it, and later for a company whose Voranmeldungen begin later in the year. A quarterly filer applies for
   the extension once and pays no Sondervorauszahlung (§ 47 Absatz 1 UStDV), so it owes nothing here.
-- A year without a row of the Dauerfristverlängerung after one with it: the extension holds until it is given up or
-  revoked (§ 46 UStDV), so a monthly filer still owes the Sondervorauszahlung, with the note DAUERFRIST_NOT_RECORDED,
-  and the Voranmeldungen of the year keep the day without the extension, which is never late, with the same note.
+- A period whose first day no row of the regime covers: Steuerbote assumes no extension, so the Voranmeldung keeps the
+  day without it, which is never late, with the note REGIME_UNKNOWN; after a year with the extension a monthly filer
+  still owes the Sondervorauszahlung of such a year, since the extension holds until it is given up or revoked
+  (§ 46 UStDV), with the same note.
 
 The annual filings, from the Umsatzsteuererklärung to the Offenlegung of the Jahresabschluss, are the kinds of
 steuerbote.deadlines.annual, which owes them from the Annual Filing Settings.
@@ -59,6 +62,24 @@ class Kind(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class Extension:
+	"""A row of the tax regime of the company: its days from ``first`` through ``last``, None for open, and whether
+	the Dauerfristverlängerung holds on them."""
+
+	first: date
+	last: date | None
+	extended: bool
+
+	def covers(self, day: date) -> bool:
+		return self.first <= day and (self.last is None or day <= self.last)
+
+
+def extended_on(extensions: Iterable[Extension], day: date) -> bool | None:
+	"""Whether the Dauerfristverlängerung holds on the day; None where no row covers it."""
+	return next((extension.extended for extension in extensions if extension.covers(day)), None)
+
+
+@dataclass(frozen=True, slots=True)
 class Obligation:
 	"""A filing the settings owe: its kind, its period, the label of the period and the day it is due.
 
@@ -78,28 +99,28 @@ class Obligation:
 
 def obligations(
 	period_rules: Iterable[rules.PeriodRule],
-	prepayments: Iterable[rules.Prepayment],
+	extensions: Iterable[Extension],
 	zm_rules: Iterable[zm_rhythm.Rule],
 	until: date,
 	holidays: Collection[date] = (),
 ) -> list[Obligation]:
 	"""Every filing the settings owe that is due on or before ``until``, kind by kind in the order of the periods."""
-	period_rules, prepayments = tuple(period_rules), tuple(prepayments)
+	period_rules, extensions = tuple(period_rules), tuple(extensions)
 	return [
-		*voranmeldungen(period_rules, prepayments, until, holidays),
+		*voranmeldungen(period_rules, extensions, until, holidays),
 		*zusammenfassende_meldungen(zm_rules, until, holidays),
-		*sondervorauszahlungen(period_rules, prepayments, until, holidays),
+		*sondervorauszahlungen(period_rules, extensions, until, holidays),
 	]
 
 
 def voranmeldungen(
 	period_rules: Iterable[rules.PeriodRule],
-	prepayments: Iterable[rules.Prepayment],
+	extensions: Iterable[Extension],
 	until: date,
 	holidays: Collection[date] = (),
 ) -> Iterator[Obligation]:
 	"""The Voranmeldungen due on or before ``until``, from the first rule on."""
-	period_rules, prepayments = tuple(period_rules), tuple(prepayments)
+	period_rules, extensions = tuple(period_rules), tuple(extensions)
 	seen: set[Period] = set()
 	for year, month in _months(period_rules, until):
 		try:
@@ -110,12 +131,10 @@ def voranmeldungen(
 		if period in seen:
 			continue
 		seen.add(period)
-		extended = rules.has_dauerfrist(prepayments, period.year)
-		due = period.deadline(dauerfristverlaengerung=extended, holidays=holidays)
+		extended = extended_on(extensions, period.start)
+		due = period.deadline(dauerfristverlaengerung=bool(extended), holidays=holidays)
 		if due <= until:
-			yield Obligation(
-				Kind.VORANMELDUNG, period, period.label, due, notes=_carried(prepayments, period.year)
-			)
+			yield Obligation(Kind.VORANMELDUNG, period, period.label, due, notes=_unknown(extended))
 
 
 def zusammenfassende_meldungen(
@@ -138,33 +157,41 @@ def zusammenfassende_meldungen(
 
 def sondervorauszahlungen(
 	period_rules: Iterable[rules.PeriodRule],
-	prepayments: Iterable[rules.Prepayment],
+	extensions: Iterable[Extension],
 	until: date,
 	holidays: Collection[date] = (),
 ) -> Iterator[Obligation]:
-	"""The Sondervorauszahlungen due on or before ``until``, one for each year with the Dauerfristverlängerung
-	whose first Voranmeldungszeitraum is a month, and for each later year without a row that carries it, with a note."""
-	period_rules, prepayments = tuple(period_rules), tuple(prepayments)
-	extended = [prepayment.year for prepayment in prepayments if prepayment.dauerfristverlaengerung]
-	if not extended:
+	"""The Sondervorauszahlungen due on or before ``until``, one for each year whose first Voranmeldungszeitraum is a
+	month with the Dauerfristverlängerung, and, with a note, for each year whose first such period no row of the regime
+	covers while the latest row before it has the extension."""
+	period_rules, extensions = tuple(period_rules), tuple(extensions)
+	starts = [extension.first.year for extension in extensions if extension.extended]
+	if not starts:
 		return
-	for year in range(min(extended), until.year + 1):
-		notes = _carried(prepayments, year)
-		if not (rules.has_dauerfrist(prepayments, year) or notes):
-			continue
+	for year in range(min(starts), until.year + 1):
 		first = first_voranmeldungszeitraum(period_rules, year)
 		if first is None or first.rhythm is not Rhythm.MONTHLY:
 			continue
+		extended = extended_on(extensions, first.start)
+		if not (extended or (extended is None and _carried(extensions, first.start))):
+			continue
 		due = dauerfrist.antrag_deadline(first, holidays)
 		if due <= until:
-			yield Obligation(Kind.SONDERVORAUSZAHLUNG, year, str(year), due, notes=notes)
+			yield Obligation(Kind.SONDERVORAUSZAHLUNG, year, str(year), due, notes=_unknown(extended))
 
 
-def _carried(prepayments: tuple[rules.Prepayment, ...], year: int) -> tuple[Note, ...]:
-	"""The note of a year without a row of the Dauerfristverlängerung whose earlier row still carries it."""
+def _carried(extensions: tuple[Extension, ...], day: date) -> bool:
+	"""Whether the latest row of the regime before the day has the extension, which holds until it is given up or
+	revoked (§ 46 UStDV)."""
+	earlier = [extension for extension in extensions if extension.first < day]
+	return bool(earlier) and max(earlier, key=lambda extension: extension.first).extended
+
+
+def _unknown(extended: bool | None) -> tuple[Note, ...]:
+	"""The note of a period whose regime no row covers."""
 	from steuerbote.deadlines.annual import Note
 
-	return (Note.DAUERFRIST_NOT_RECORDED,) if rules.carried_dauerfrist(prepayments, year) else ()
+	return (Note.REGIME_UNKNOWN,) if extended is None else ()
 
 
 def first_voranmeldungszeitraum(period_rules: Iterable[rules.PeriodRule], year: int) -> Period | None:

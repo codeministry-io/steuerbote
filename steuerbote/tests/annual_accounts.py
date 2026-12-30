@@ -35,6 +35,7 @@ from steuerbote.tests.helpers import (
 	make_account,
 	make_company,
 	post_ledger,
+	set_identity,
 )
 from steuerbote.xbrl.tests import real
 
@@ -158,7 +159,8 @@ KLEIN = Company(
 	),
 )
 DIRECTOR = "Erika Beispiel"
-DIRECTOR_ROLE = "Geschäftsführerin"
+# The function the signatories of a new Jahresabschluss start with: company_identity.DIRECTOR_FUNCTION.
+DIRECTOR_ROLE = "Geschäftsführer"
 SEAT = "Musterstadt"
 COURT = "Amtsgericht Musterstadt"
 ADOPTED_ON = "2027-05-12"
@@ -168,22 +170,30 @@ AFTER_ADOPTION = "2027-05-20 10:00:00"
 
 
 def settings_of(company: Company, accounts: dict[str, str]) -> dict:
+	return {"doctype": SETTINGS, "company": company.name, "closing_account": accounts[CLOSING_ACCOUNT]}
+
+
+def identity_of(company: Company) -> dict:
+	"""The identity of the company in the fields of ERP-Germany: legal form, seat, register, address for tax returns
+	and the Geschäftsführerin who signs."""
 	return {
-		"doctype": SETTINGS,
-		"company": company.name,
 		"legal_form": "GmbH",
-		"registered_seat": SEAT,
+		"registered_office": SEAT,
 		"register_court": COURT,
 		"register_type": "HRB",
 		"register_number": company.register_number,
-		"street": "Musterweg",
-		"house_number": "1",
-		"postal_code": "12345",
-		"city": SEAT,
-		"country": "Germany",
-		"closing_account": accounts[CLOSING_ACCOUNT],
-		"directors": [
-			{"director_name": DIRECTOR, "role": DIRECTOR_ROLE, "from_date": "2025-01-01", "signs": 1},
+		"filing_street": "Musterweg",
+		"filing_house_number": "1",
+		"filing_postal_code": "12345",
+		"filing_town": SEAT,
+		"filing_country": "Germany",
+		"officers": [
+			{
+				"officer_name": DIRECTOR,
+				"role": "Managing Director",
+				"from_date": "2025-01-01",
+				"signs_annual_accounts": 1,
+			}
 		],
 	}
 
@@ -196,7 +206,7 @@ def installed_taxonomy() -> AbstractContextManager:
 
 def make_company_with_books(company: Company) -> dict[str, str]:
 	"""The company with its accounts, Fiscal Years, ledger, Annual Filing Settings and Bilanzzuordnung, each made unless
-	the site has it; returns the accounts by number."""
+	the site has it, and the company's identity in ERP-Germany with them; returns the accounts by number."""
 	make_company(company.name, company.abbr)
 	accounts = {
 		number: frappe.db.get_value("Account", {"company": company.name, "account_number": number})
@@ -216,6 +226,7 @@ def make_company_with_books(company: Company) -> dict[str, str]:
 				[(accounts[number], debit, credit) for number, debit, credit in rows],
 			)
 	if not frappe.db.exists(SETTINGS, company.name):
+		set_identity(company.name, **identity_of(company))
 		frappe.get_doc(settings_of(company, accounts)).insert(ignore_permissions=True)
 	if not frappe.db.exists(MAPPING, company.name):
 		mapping = frappe.new_doc(MAPPING)

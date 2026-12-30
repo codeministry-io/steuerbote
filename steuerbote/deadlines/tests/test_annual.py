@@ -215,22 +215,44 @@ class YearObligationsTest(TestCase):
 
 class AnnualRulesTest(TestCase):
 	def test_without_settings_a_year_is_the_calendar_year_without_steuerberatung_or_class(self):
-		self.assertEqual(AnnualRules().year(2026), AnnualYear(2026, date(2026, 12, 31)))
+		self.assertEqual(
+			AnnualRules().year(2026), AnnualYear(2026, date(2026, 12, 31), kleinunternehmer=None)
+		)
+
+	def test_the_small_business_status_of_a_year_comes_from_the_regime_and_stays_unknown_without_it(self):
+		rules = AnnualRules(small_business={2026: True, 2027: False, 2028: None})
+		self.assertIs(rules.year(2026).kleinunternehmer, True)
+		self.assertIs(rules.year(2027).kleinunternehmer, False)
+		self.assertIsNone(rules.year(2028).kleinunternehmer)
+		self.assertIsNone(rules.year(2029).kleinunternehmer)
+		with self.assertRaises(TypeError):
+			rules.small_business[2030] = True  # type: ignore[index]
+
+	def test_an_unknown_small_business_status_keeps_the_umsatzsteuererklaerung_with_a_note(self):
+		"""Steuerbote does not assume the year away: the Umsatzsteuererklärung stays, marked."""
+		found = year_obligations(replace(YEAR_2026, kleinunternehmer=None))
+		(ust,) = [item for item in found if item.kind is UST]
+		self.assertEqual(ust.notes, (Note.REGIME_UNKNOWN,))
+		(kst,) = [item for item in found if item.kind is KST]
+		self.assertEqual(kst.notes, ())
+		advised = year_obligations(replace(YEAR_2026, kleinunternehmer=None, advisor_prepares=True))
+		self.assertEqual(
+			[item.notes for item in advised if item.kind is UST], [(Note.ADVISOR, Note.REGIME_UNKNOWN)]
+		)
 
 	def test_takes_the_settings_of_the_year(self):
 		rules = AnnualRules(
 			years=(
 				settings.YearSettings(2026, advisor_prepares=True),
-				settings.YearSettings(
-					2027, kleinunternehmer=True, exempt_264_3=True, exempt_264_3_reason="Konzern"
-				),
-			)
+				settings.YearSettings(2027, exempt_264_3=True, exempt_264_3_reason="Konzern"),
+			),
+			small_business={2026: False, 2027: True},
 		)
 		self.assertEqual(rules.year(2026), AnnualYear(2026, date(2026, 12, 31), advisor_prepares=True))
 		self.assertEqual(
 			rules.year(2027), AnnualYear(2027, date(2027, 12, 31), kleinunternehmer=True, exempt_264_3=True)
 		)
-		self.assertEqual(rules.year(2028), AnnualYear(2028, date(2028, 12, 31)))
+		self.assertEqual(rules.year(2028), AnnualYear(2028, date(2028, 12, 31), kleinunternehmer=None))
 
 	def test_the_earliest_early_order_of_the_year_holds_for_every_erklaerung(self):
 		year = settings.YearSettings(
@@ -336,7 +358,7 @@ class AnnualDueTest(TestCase):
 		self.assertEqual(annual_due(rules, UST, 2026, holidays={WITH_ADVISOR_2026}), date(2028, 3, 1))
 
 	def test_is_none_for_what_the_year_does_not_owe(self):
-		rules = AnnualRules(years=(settings.YearSettings(2026, kleinunternehmer=True),))
+		rules = AnnualRules(small_business={2026: True})
 		self.assertIsNone(annual_due(rules, UST, 2026))
 		self.assertIsNone(annual_due(rules, KST, 2025))
 		self.assertIsNone(annual_due(rules, Kind.VORANMELDUNG, 2026))

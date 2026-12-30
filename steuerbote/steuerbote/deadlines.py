@@ -24,7 +24,8 @@ what would let a deadline drop out or a reminder reach nobody.
 """
 
 from collections.abc import Callable
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -46,7 +47,7 @@ from steuerbote import deadlines, holiday_list, zm_sources
 from steuerbote.deadlines import Deadline, Filing, Kind, Note, Status, annual
 from steuerbote.setup.steps import Note as StepNote
 from steuerbote.setup.steps import Outcome, StepResult
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.deadline_reminder.deadline_reminder import DOCTYPE as REMINDER
 from steuerbote.steuerbote.doctype.deadline_reminder.deadline_reminder import reminder_name
@@ -59,7 +60,6 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import DOCTYPE as VAT_R
 from steuerbote.steuerbote.doctype.vat_return_extension.vat_return_extension import (
 	DOCTYPE as VAT_RETURN_EXTENSION,
 )
-from steuerbote.steuerbote.doctype.vat_return_settings import rules as vat_rules
 from steuerbote.ustva import Mapping
 from steuerbote.ustva.period import Period, Rhythm
 from steuerbote.zm.rhythm import Coverage
@@ -110,13 +110,15 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	if settings is not None:
 		vat_rules = {
 			"period_rules": settings.get_period_rules(),
-			"prepayments": settings.get_prepayments(),
+			"extensions": extensions(
+				company, settings.get_period_rules(), today + timedelta(days=horizon_days)
+			),
 			"zm_rules": settings.get_zm_rules(),
 			"since": getdate(settings.creation),
 			"books_start": getdate(settings.books_start) if settings.get("books_start") else None,
 		}
-	rules = deadlines.CompanyRules(company, annual=annual_rules(company), **vat_rules)
-	return deadlines.upcoming(
+	rules = deadlines.CompanyRules(company, annual=annual_rules(company, today), **vat_rules)
+	found = deadlines.upcoming(
 		rules,
 		documents(company),
 		today,
@@ -126,22 +128,116 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 		document_types=document_types(),
 		holidays_complete=holiday_list.has_list(company),
 	)
+	waiting = waiting_notes(company)
+	return [replace(deadline, notes=(*deadline.notes, *waiting)) for deadline in found] if waiting else found
 
 
-def annual_rules(company: str) -> deadlines.AnnualRules | None:
-	"""What the Annual Filing Settings of the company, its Fiscal Years and the day it was founded say about its
-	annual deadlines; None without the settings, which hold the Steuerberatung, the early orders and the size class of
-	each year."""
+def waiting_notes(company: str) -> tuple[Note, ...]:
+	"""The note of every deadline of a company whose identity from 0.16 waits to be moved (identity_upgrade.waits)."""
+	from steuerbote import identity_upgrade
+
+	return (Note.IDENTITY_WAITS,) if identity_upgrade.waits(company) else ()
+
+
+def years_without_regime(company: str, year: int) -> list[int]:
+	"""The years from the first of the company's Voranmeldungen and rules of the Voranmeldungszeitraum through ``year``
+	with a day of unknown tax regime (company_identity.year_regime), the current year among them, so that none is filed
+	on an assumed regime."""
+	years = {year}
+	for doctype in (VAT_RETURN, VAT_RETURN_EXTENSION):
+		years.update(
+			cint(found) for found in frappe.get_all(doctype, filters={"company": company}, pluck="year")
+		)
+	years.update(
+		cint(found)
+		for found in frappe.get_all(
+			"VAT Return Period Rule", filters={"parenttype": SETTINGS, "parent": company}, pluck="year"
+		)
+	)
+	first = min(found for found in years if found)
+	return [
+		found
+		for found in range(first, year + 1)
+		if company_identity.year_regime(company, found).status is company_identity.YearStatus.UNKNOWN
+	]
+
+
+# From this month on the regime of the next year is asked for, so that its gap shows before its first Voranmeldung.
+NEXT_YEAR_FROM_MONTH = 11
+
+
+def regime_gaps(company: str, today: date) -> list[tuple[int, date]]:
+	"""The years whose tax regime is unknown on a day, each with its first such day: those of years_without_regime up
+	to the current year, and from 1 November the next year, whose Voranmeldungen are otherwise held from 1 January."""
+	years = years_without_regime(company, today.year)
+	if today.month >= NEXT_YEAR_FROM_MONTH:
+		next_year = today.year + 1
+		if company_identity.year_regime(company, next_year).status is company_identity.YearStatus.UNKNOWN:
+			years.append(next_year)
+	return [(year, company_identity.year_regime(company, year).unknown_day) for year in years]
+
+
+def extensions_not_recorded(company: str, year: int) -> list[tuple[str, int]]:
+	"""The filed Anträge auf Dauerfristverlängerung of the year and the years before whose extension the tax regime of
+	the company does not show on the first day of the first Voranmeldungszeitraum of their year, as ERP-Germany refused
+	to record it or could not yet."""
+	filed = frappe.get_all(
+		VAT_RETURN_EXTENSION,
+		filters={"company": company, "docstatus": 1, "year": ["<=", year]},
+		fields=["name", "year"],
+		order_by="year asc",
+	)
+	found = []
+	for row in filed:
+		regime = company_identity.regime(company, company_identity.extension_day(company, cint(row.year)))
+		if regime is None or not regime.permanent_extension:
+			found.append((row.name, cint(row.year)))
+	return found
+
+
+def extensions(company: str, period_rules, until: date) -> tuple[deadlines.Extension, ...]:
+	"""The rows of the tax regime of the company from the year of its first rule through ``until``, with whether each
+	has the Dauerfristverlängerung."""
+	starts = [rule.year for rule in period_rules]
+	if not starts or until.year < min(starts):
+		return ()
+	return tuple(
+		deadlines.Extension(period.first, period.last, period.regime.permanent_extension)
+		for period in company_identity.regimes(company, date(min(starts), 1, 1), until)
+	)
+
+
+def annual_rules(company: str, today: date | None = None) -> deadlines.AnnualRules | None:
+	"""What the Annual Filing Settings of the company, its tax regime in ERP-Germany, its Fiscal Years and the day it
+	was founded say about its annual deadlines; None without the settings, which hold the Steuerberatung, the early
+	orders and the size class of each year. The years of the regime run through the year after ``today``, the real
+	day where none is given."""
 	settings = settings_of(company)
 	if settings is None:
 		return None
 	return deadlines.AnnualRules(
 		years=settings.get_years(),
+		small_business=small_business_by_year(company, (today or getdate()).year + 1),
 		fiscal_year_ends=fiscal_year_ends(company),
 		size_history=settings.get_size_history(),
 		founded_on=_date(frappe.db.get_value("Company", company, "date_of_establishment")),
 		since=getdate(settings.creation),
 	)
+
+
+def small_business_by_year(company: str, last: int) -> dict[int, bool | None]:
+	"""Per year from the first of the annual filings through ``last``: whether the tax regime of the company makes it a
+	Kleinunternehmer on every day of the year (company_identity.year_regime); a year partly of a Kleinunternehmer owes
+	the Umsatzsteuererklärung like one without, and a year with an unknown day is None."""
+	found: dict[int, bool | None] = {}
+	for year in range(annual.FIRST_YEAR, last + 1):
+		status = company_identity.year_regime(company, year).status
+		found[year] = (
+			None
+			if status is company_identity.YearStatus.UNKNOWN
+			else status is company_identity.YearStatus.SMALL
+		)
+	return found
 
 
 def annual_deadline(company: str, kind: Kind, year: int, *, opening_balance: bool = False) -> date | None:
@@ -369,8 +465,12 @@ def note_texts(language: str | None = None) -> dict[Note, str]:
 			"No size class for the fiscal year: eight months (§ 42a Abs. 2 GmbHG)", lang=language
 		),
 		Note.ON_WEEKEND: _("On a weekend; whether § 193 BGB moves the day is unverified", lang=language),
-		Note.DAUERFRIST_NOT_RECORDED: _(
-			"No Dauerfristverlängerung entered for the year, but one for an earlier year, which holds until it is given up or revoked (§ 46 UStDV): enter the year in the VAT Return Settings, with the extension or without it",
+		Note.REGIME_UNKNOWN: _(
+			"No tax regime entered for the day: the deadline without the Dauerfristverlängerung, and nothing assumed; enter it in the table Tax Regime on the tab Legal and Tax of the company",
+			lang=language,
+		),
+		Note.IDENTITY_WAITS: _(
+			"The identity of the company from Steuerbote 0.16 waits to be moved: see the step Identity from Steuerbote 0.16 in Steuerbote einrichten and its action Move Again",
 			lang=language,
 		),
 		Note.NATIONWIDE_HOLIDAYS: _(
@@ -417,7 +517,8 @@ RECIPIENTS_SET = (
 	"The reminder goes to {0} every day while a deadline is not filed, from {1} days before it is due."
 )
 NO_VAT_RETURN_STATED = "The Annual Filing Settings state that {0} owes no Umsatzsteuererklärung for {1}: {2}. This is the statement of the company, made with its Steuerberatung; Steuerbote does not judge the status for VAT."
-DAUERFRIST_CARRIED = "The VAT Return Settings have the Dauerfristverlängerung for {0} but no row for {1}. It holds until it is given up or revoked (§ 46 UStDV), and a monthly filer pays the Sondervorauszahlung of every year by 10 February (§ 48 Abs. 2 UStDV): enter {1}, with the extension or without it."
+REGIME_UNKNOWN = "The tax regime of {0} has no row for {1} from {2} on, so its deadlines are those without the Dauerfristverlängerung, its Voranmeldungen are held, and Steuerbote assumes neither the small-business status nor the extension. Enter a row from {2} in the table Tax Regime on the tab Legal and Tax of the company, with the small-business status, the taxation and the Dauerfristverlängerung; a row without an end date holds until it is changed."
+EXTENSION_NOT_RECORDED = "{1} is filed for {0} with the Antrag auf Dauerfristverlängerung for {2}, but the tax regime of the company does not show the extension from 1 January {2} on. Record it in the table Tax Regime on the tab Legal and Tax of the company; until then the deadlines are those the regime gives."
 SETUP_MESSAGES = (
 	HOLIDAY_LIST_SET,
 	HOLIDAY_LIST_MISSING,
@@ -425,7 +526,8 @@ SETUP_MESSAGES = (
 	INVALID_RECIPIENTS,
 	NO_OUTGOING_ACCOUNT,
 	RECIPIENTS_SET,
-	DAUERFRIST_CARRIED,
+	REGIME_UNKNOWN,
+	EXTENSION_NOT_RECORDED,
 	NO_VAT_RETURN_STATED,
 )
 
@@ -442,9 +544,11 @@ def check_setup(context: Any) -> StepResult:
 	else:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
-	carried = vat_rules.carried_dauerfrist(settings.get_prepayments(), year)
-	if carried:
-		notes.append(StepNote(DAUERFRIST_CARRIED, (carried, year), open=True))
+	for unknown, day in regime_gaps(company, getdate(context.today)):
+		template, values = regime_gap_note(company, unknown, day, formatdate)
+		notes.append(StepNote(template, values, open=True))
+	for name, filed_year in extensions_not_recorded(company, year):
+		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
 	if invalid:
 		notes.append(StepNote(INVALID_RECIPIENTS, (", ".join(invalid),), open=True))
@@ -590,7 +694,29 @@ def reminder_message(company: str, items: list[Deadline], today: date) -> str:
 		lang=language,
 	).format(report)
 	table = f"<table {TABLE_ATTRIBUTES}><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
-	return f"<p>{escape_html(intro)}</p>{table}<p>{outro}</p>"
+	gaps = "".join(f"<p>{escape_html(text)}</p>" for text in regime_gap_texts(company, today, language))
+	return f"<p>{escape_html(intro)}</p>{table}{gaps}<p>{outro}</p>"
+
+
+def regime_gap_texts(company: str, today: date, language: str) -> list[str]:
+	"""The years of regime_gaps as the reminder names them, so that a gap is closed before its Voranmeldungen are held."""
+	texts = []
+	for year, day in regime_gaps(company, today):
+		template, values = regime_gap_note(
+			company, year, day, lambda value: formatdate(value, EMAIL_DATE_FORMAT)
+		)
+		texts.append(_(template, lang=language).format(*values))
+	return texts
+
+
+def regime_gap_note(company: str, year: int, day: date, show: Callable[[date], str]) -> tuple[str, tuple]:
+	"""What to enter for a gap of regime_gaps: a row from its first day, or, where the year is unknown from 1 January
+	only because the company has no Date of Establishment, that date (company_identity.REGIME_BEFORE_FIRST_ROW), since
+	a row from 1 January would state a regime for days before the company may have existed."""
+	found = company_identity.year_regime(company, year)
+	if found.needs_establishment:
+		return company_identity.REGIME_BEFORE_FIRST_ROW, (company, year, show(found.first_row_day))
+	return REGIME_UNKNOWN, (company, year, show(day))
 
 
 def reminder_text(company: str, items: list[Deadline], today: date) -> str:
@@ -611,6 +737,7 @@ def reminder_text(company: str, items: list[Deadline], today: date) -> str:
 		if note:
 			lines.append(f"{labels['note']}: {note}")
 		blocks.append("\n".join(lines))
+	blocks.extend(regime_gap_texts(company, today, language))
 	blocks.append(
 		_(
 			"The report {0} shows every deadline. This reminder comes every day until a deadline is filed; its recipients and its days of notice are set in the VAT Return Settings.",

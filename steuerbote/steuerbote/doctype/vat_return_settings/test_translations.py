@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
-from steuerbote.elster import STATES, ustva_xml
+from steuerbote.elster import ustva_xml
 from steuerbote.steuerbote.doctype.vat_return_settings.rules import MESSAGES
 
 APP = Path(__file__).resolve().parents[3]
@@ -24,9 +24,7 @@ UNTRANSLATED = frozenset(
 		"SKR03",
 		"SKR04",
 		"Eigener Kontenrahmen",
-		"Soll",
 	}
-	| set(STATES.values())
 )
 TRANSLATED_LITERAL = re.compile(r'\b_{1,2}\("((?:[^"\\]|\\.)*)"\)')
 PLACEHOLDER = re.compile(r"\{\w+\}")

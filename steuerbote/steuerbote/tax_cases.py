@@ -9,14 +9,12 @@ template sets them (set_derived_fields, doc_events validate), and every migrate 
 the installed version (refresh_derived_fields, after_migrate). Other apps read these fields by name and never import
 Steuerbote; where Steuerbote is not installed the fields are absent.
 
-is_small_business tells whether a company is a small business under § 19 UStG on a day. The owner of the status is
-the tax regime of the company by period in ERP-Germany; this function asks it where ERP-Germany is installed and
-reads the year table of the Einstellungen Jahresmeldungen only on a site without it.
+Whether a company is a small business under § 19 UStG on a day is not Steuerbote's to say: the tax regime of the
+company by period in ERP-Germany holds it, and other apps ask erp_germany.identity.is_small_business.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import getdate
 from frappe.utils.fixtures import sync_fixtures
 
 from steuerbote.setup.steps import Action, Note, Outcome, StepResult
@@ -42,8 +40,7 @@ ALL_CLASSIFIED = (
 PRESETS_FIT = "The presets for {0} know {1} templates without tax case by their title and accounts; the action gives them their case."
 APPLY_PRESETS = "Apply the Presets"
 NO_PRESETS = "No template without tax case of {0} matches a preset."
-NO_DAY = "The small-business status of {0} needs the day it is asked for."
-MESSAGES = (NO_TEMPLATES, ALL_CLASSIFIED, PRESETS_FIT, APPLY_PRESETS, NO_PRESETS, NO_DAY)
+MESSAGES = (NO_TEMPLATES, ALL_CLASSIFIED, PRESETS_FIT, APPLY_PRESETS, NO_PRESETS)
 
 
 def derived(direction: Direction, case: Case | None) -> dict[str, str]:
@@ -69,40 +66,6 @@ def refresh_derived_fields() -> None:
 			values = derived(direction, case_for(direction, row.get(CASE_FIELD)))
 			if any((row.get(field) or "") != value for field, value in values.items()):
 				frappe.db.set_value(doctype, row.name, values, update_modified=False)
-
-
-ERP_GERMANY = "erp_germany"
-ERP_GERMANY_SMALL_BUSINESS = "erp_germany.identity.is_small_business"
-
-
-def is_small_business(company: str, day) -> bool | None:
-	"""Whether the company is a small business under § 19 UStG on the day; None where nobody knows. Where ERP-Germany
-	is installed and has erp_germany.identity.is_small_business (looked up at call time), its tax regime of the company
-	by period answers, None included for a day no row of the regime covers. The year table of the Einstellungen
-	Jahresmeldungen, Kleinunternehmer in the row of the year of the day, is the fallback of a site without ERP-Germany;
-	a year without its row is None. A missing day is refused, never taken as today."""
-	if not day:
-		frappe.throw(_(NO_DAY).format(company))
-	regime = _erp_germany_status()
-	if regime is not None:
-		status = regime(company, getdate(day))
-		return None if status is None else bool(status)
-	status = frappe.db.get_value(
-		"Annual Filing Year",
-		{"parenttype": "Annual Filing Settings", "parent": company, "year": getdate(day).year},
-		"kleinunternehmer",
-	)
-	return None if status is None else bool(status)
-
-
-def _erp_germany_status():
-	"""ERP-Germany's function of the small-business status; None where the app or the function is not there."""
-	if ERP_GERMANY not in frappe.get_installed_apps():
-		return None
-	try:
-		return frappe.get_attr(ERP_GERMANY_SMALL_BUSINESS)
-	except AttributeError, ImportError:
-		return None
 
 
 def check_setup(context: setup.SetupContext) -> StepResult:

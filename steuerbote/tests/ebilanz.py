@@ -34,7 +34,13 @@ from frappe.utils import flt
 
 from steuerbote.steuerbote.doctype.vat_return import transmission_adapter
 from steuerbote.steuerbote.doctype.vat_return.vat_return import FILED
-from steuerbote.tests.helpers import ensure_fiscal_year, insert_record, make_company, make_settings
+from steuerbote.tests.helpers import (
+	ensure_fiscal_year,
+	insert_record,
+	make_company,
+	make_settings,
+	set_identity,
+)
 from steuerbote.tests.income_tax import make_accounts
 from steuerbote.xbrl.tests import real
 
@@ -91,17 +97,18 @@ RULES = {
 	"6827": "is.netIncome.regular.operatingTC.otherCost.legalConsulting",
 	"6960": "is.netIncome.regular.operatingTC.otherCost.otherOrdinary",
 }
-ANNUAL_FILING_SETTINGS = {
+IDENTITY = {
 	"legal_form": "GmbH",
 	"business_purpose": "Softwareentwicklung",
-	"management_seat": "München",
-	"registered_seat": "München",
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+	"place_of_management": "München",
+	"registered_office": "München",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
+"""The identity of the company in the fields of ERP-Germany."""
 # Each asset category with its fixed asset account, the account of its cumulated depreciation and its depreciation
 # expense, by the numbers of ACCOUNTS.
 CATEGORIES = {
@@ -208,15 +215,11 @@ def make_company_with_books() -> dict[str, str]:
 		)
 	if not frappe.db.exists("VAT Return Settings", COMPANY):
 		make_settings(COMPANY, [(YEAR, "monthly", 1)])
+		set_identity(COMPANY, **IDENTITY)
 	if not frappe.db.exists(SETTINGS, COMPANY):
-		frappe.get_doc(
-			{
-				"doctype": SETTINGS,
-				"company": COMPANY,
-				"closing_account": accounts["2970"],
-				**ANNUAL_FILING_SETTINGS,
-			}
-		).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": SETTINGS, "company": COMPANY, "closing_account": accounts["2970"]}).insert(
+			ignore_permissions=True
+		)
 	make_assets(accounts)
 	for voucher_type, voucher_no, posting_date, rows, asset in LEDGER:
 		post_once(accounts, voucher_type, voucher_no, posting_date, rows, against=asset)

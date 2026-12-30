@@ -1,6 +1,7 @@
 [pre_model_sync]
 # Patches added in this section will be executed before doctypes are migrated
 # Read docs to understand patches: https://docs.frappe.io/framework/user/en/database-migrations
+steuerbote.patches.require_erp_germany_with_the_identity
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
@@ -12,3 +13,4 @@ steuerbote.patches.mark_the_bases_of_earlier_overrides_unknown
 steuerbote.patches.use_keys_for_kz_500
 steuerbote.patches.fill_the_party_names_of_confirmations
 steuerbote.patches.take_over_the_tax_cases_of_briefbote
+steuerbote.patches.move_the_identity_to_erp_germany

@@ -16,6 +16,8 @@ from frappe.utils import flt, getdate
 
 from steuerbote import income_tax_sources
 from steuerbote.eric.result import Outcome
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.company_identity import Scope
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge as corporate_bridge
 from steuerbote.steuerbote.doctype.trade_tax_return import bridge
 from steuerbote.steuerbote.doctype.trade_tax_return.trade_tax_return import latest_corporate_income_tax_return
@@ -118,6 +120,9 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 
 	def change_settings(self, change):
 		income_tax.change_for_the_test(self, SETTINGS, COMPANY, change)
+
+	def change_identity(self, change):
+		income_tax.change_for_the_test(self, "Company", COMPANY, change)
 
 	def final_forms(self):
 		"""While it lasts, the forms of the year are final for both Erklärungen."""
@@ -339,13 +344,13 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 	# What holds the return back.
 
 	def test_files_for_one_betriebsstaette_in_one_gemeinde(self):
-		self.change_settings(
-			lambda settings: settings.append(
+		self.change_identity(
+			lambda company: company.append(
 				"establishments",
 				{
 					"municipality": "Beispielhausen",
 					"postal_code": "54321",
-					"ags": "09888888",
+					"municipality_key": "09888888",
 					"from_date": "2026-07-01",
 				},
 			)
@@ -383,9 +388,16 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertEqual((doc.status, doc.ready), ("Berechnet", 0))
 
 	def test_gewst_1_a_needs_the_gegenstand_of_the_unternehmen(self):
-		self.change_settings(lambda settings: settings.update({"business_purpose": None}))
+		self.change_identity(lambda company: company.update({"business_purpose": None}))
 		doc = self.calculated()
 		self.assertIn("GEWST-ANGABEN-FEHLEN", blocking_codes(doc))
+
+	def test_gewst_1_a_without_a_legal_form_is_refused_with_a_sentence(self):
+		self.change_identity(lambda company: company.update({"legal_form": None}))
+		doc = self.calculated()
+		self.assertIn("GEWST-ANGABEN-FEHLEN", blocking_codes(doc))
+		(finding,) = (row for row in doc.findings if row.code == "GEWST-ANGABEN-FEHLEN")
+		self.assertIn("Legal Form", finding.text)
 
 	def test_an_error_of_the_koerperschaftsteuer_holds_the_gewerbesteuer_back_too(self):
 		doc = self.calculated(tables={**income_tax.RETURN_TABLES, "donations": []})
@@ -446,7 +458,7 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 		)
 		self.assertNotIn("error", [row.severity for row in transmission.messages])
 		_, nutzdaten, header, *_ = run.call_args.args
-		elster_tax_number = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		elster_tax_number = company_identity.tax_number(COMPANY, getdate(doc.to_date), Scope.INCOME).elster
 		self.assertEqual((header.datenart_version, header.empfaenger), ("GewSt_2026", elster_tax_number[:4]))
 		for element in (
 			f"<E4000101>{COMPANY}</E4000101>",

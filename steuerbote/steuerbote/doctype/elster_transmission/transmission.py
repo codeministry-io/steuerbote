@@ -30,6 +30,7 @@ keeps either in protocol_pdf.
 import base64
 import binascii
 from collections.abc import Collection
+from datetime import date
 
 import frappe
 from frappe import _
@@ -37,7 +38,7 @@ from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
 from frappe.recorder import do_not_record
-from frappe.utils import cast, cint, escape_html, now_datetime, strip_html
+from frappe.utils import cast, cint, escape_html, getdate, now_datetime, strip_html, today
 from frappe.utils.background_jobs import is_job_enqueued
 
 import steuerbote
@@ -47,7 +48,7 @@ from steuerbote.eric.header import EnvelopeHeader
 from steuerbote.eric.result import TESTMERKER, Operation, Outcome
 from steuerbote.eric.runtime import RuntimeIntegrityError
 from steuerbote.eric.service import PIN
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.elster_transmission import messages
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	DOCUMENT_TYPES,
@@ -65,7 +66,6 @@ from steuerbote.steuerbote.doctype.vat_return import transmission_adapter
 
 TRANSMISSION = "ELSTER Transmission"
 ERIC_SETTINGS = "ERiC Settings"
-SETTINGS_DOCTYPE = "VAT Return Settings"
 OPERATIONS = (VALIDATE, TEST_SEND, SEND)
 LOCK_FIELD = "transmission_in_progress"
 TRANSMISSION_JOB = "steuerbote.steuerbote.doctype.elster_transmission.transmission.run_transmission"
@@ -86,7 +86,9 @@ STASH_LIMIT = 10
 STASH_SECONDS = secrets.TTL_SECONDS
 # What a document that ELSTER has, or may have, still changes: its remarks, which are Steuerbote's own and go into no
 # Nutzdaten.
-CHANGEABLE_AFTER_SENDING = frozenset({"remarks"})
+# The remarks, and the Steuernummer of an exported file, which building the file writes.
+EXPORT_TAX_NUMBER = "export_steuernummer"
+CHANGEABLE_AFTER_SENDING = frozenset({"remarks", EXPORT_TAX_NUMBER})
 
 
 class Transmittable:
@@ -117,9 +119,41 @@ class Transmittable:
 		return self.datenart().printout
 
 	def elster_tax_number(self) -> str:
-		"""The 13-digit Steuernummer the document goes under, whose Finanzamt receives it: that of the VAT Return
-		Settings."""
-		return vat_return_tax_number(self.company)
+		"""The 13-digit Steuernummer the document goes under, whose Finanzamt receives it: the company's Steuernummer for
+		VAT on the day of the filing (filing_day)."""
+		return vat_return_tax_number(self.company, company_identity.filing_day(self))
+
+	def sent_tax_number(self) -> str | None:
+		"""The 13-digit Steuernummer the filing of the document carried, as its record keeps it: the accepted Senden,
+		or the filing outside Steuerbote with the number of the day it was handed in."""
+		filed = next((row for row in self.filings() if row.status == SUCCEEDED), None)
+		return frappe.db.get_value(TRANSMISSION, filed.name, "steuernummer") or None if filed else None
+
+	def goes_to_another_authority(self) -> bool:
+		"""Whether the document goes to an authority other than the Finanzamt and so carries no Steuernummer; the
+		Zusammenfassende Meldung, which goes to the BZSt, says so."""
+		return False
+
+	def remember_export_tax_number(self, elster: str | None) -> None:
+		"""Keep the 13-digit Steuernummer an exported file of the draft carries, as the file was built; a filing outside
+		Steuerbote with that file goes under it."""
+		if self.docstatus == 0 and self.meta.has_field(EXPORT_TAX_NUMBER):
+			self.db_set(EXPORT_TAX_NUMBER, elster or None, update_modified=False)
+
+	def filed_outside_tax_number(self, filed_on) -> str | None:
+		"""The 13-digit Steuernummer of a filing outside Steuerbote: the one its exported file carried when it was
+		built, else the one of the day it was handed in (company_identity.filed_tax_number); None for a Datenart that
+		goes to another authority."""
+		if self.goes_to_another_authority():
+			return None
+		exported = self.get(EXPORT_TAX_NUMBER) if self.meta.has_field(EXPORT_TAX_NUMBER) else None
+		if exported:
+			return exported
+		scope = self.tax_scope() if callable(getattr(self, "tax_scope", None)) else company_identity.Scope.VAT
+		found = company_identity.filed_tax_number(
+			self.company, company_identity.filing_day(self), getdate(filed_on or today()), scope
+		)
+		return found.elster if found else None
 
 	def nutzdaten_datenlieferant(self) -> str | None:
 		"""The DatenLieferant of the NutzdatenHeader, which the envelope carries for a Datenart that names one; the
@@ -375,6 +409,9 @@ class Transmittable:
 					"filed_via": filed_via,
 					"transferticket": transferticket,
 					"filed_on": filed_on,
+					"steuernummer": self.filed_outside_tax_number(filed_on)
+					if operation == EXTERN and status == SUCCEEDED
+					else None,
 				}
 			)
 		)
@@ -600,6 +637,7 @@ def _call_eric(doc: Document, operation: Operation, transmission: Document):
 	certificate_secret, certificate_password = _take_certificate(doc, transmission)
 	header = envelope_header(doc, settings, operation, simulation)
 	nutzdaten = doc.nutzdaten(header.hersteller_id)
+	transmission.steuernummer = None if doc.datenart().recipient else doc.elster_tax_number()
 	runtime_info = (
 		None if simulation else _installed_runtime(doc, operation, header.hersteller_id, transmission)
 	)
@@ -647,12 +685,10 @@ def finanzamt(doc: Document) -> str:
 	return doc.elster_tax_number()[:4]
 
 
-def vat_return_tax_number(company: str) -> str:
-	"""The 13-digit Steuernummer of the VAT Return Settings of the company."""
-	elster_tax_number = frappe.db.get_value(SETTINGS_DOCTYPE, company, "elster_tax_number")
-	if not elster_tax_number:
-		frappe.throw(_("The VAT Return Settings of {0} have no ELSTER Steuernummer.").format(company))
-	return elster_tax_number
+def vat_return_tax_number(company: str, day: date) -> str:
+	"""The 13 digits of the Steuernummer for VAT a filing of the period ending on the day goes under: the one
+	registered on the day it is sent (company_identity.sending_tax_number), read past permission level 1."""
+	return company_identity.sending_tax_number(company, day, company_identity.Scope.VAT).elster
 
 
 def _take_certificate(doc: Document, transmission: Document) -> tuple[bytes | None, str | None]:
@@ -712,9 +748,11 @@ def _files_the_document(result) -> bool:
 
 
 def _record_result(transmission: Document, result, nutzdaten: str, kind: Datenart) -> None:
+	sent_number = transmission.get("steuernummer")
 	transmission.reload()
 	transmission.update(
 		{
+			"steuernummer": sent_number,
 			"status": _status(result),
 			"outcome": result.outcome.value,
 			"simulated": int(result.simulated),
