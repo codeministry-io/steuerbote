@@ -72,6 +72,7 @@ OPEN_FROM = "open from"
 OPEN_BEFORE_FIRST = "open before the first row"
 DERIVED = "derived"
 NOT_AN_OPTION = "not an option"
+BEFORE_ESTABLISHMENT = "before the date of establishment"
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,12 @@ class Note:
 			)
 		if self.kind == DERIVED:
 			return f"{company}: {self.target}{year} derived, not copied: {self.detail}."
+		if self.kind == BEFORE_ESTABLISHMENT:
+			return (
+				f"{company}: the old data begins in {self.year}, before the date of establishment of the company, so the "
+				"move writes no tax regime and no registration for the years before it, and their filings refuse. Check "
+				"the date of establishment (or of incorporation) on the company."
+			)
 		if self.kind == VAT_ID_KEPT:
 			return (
 				f"{company}: the own USt-IdNr. Steuerbote held differs from the field tax_id of the company. Until "
@@ -194,7 +201,7 @@ def plan(old: Old, target: Target) -> Plan:
 	_registrations(old, target, result)
 	_regimes(old, target, result)
 	_people(old, target, result)
-	_mark_derived(target, result)
+	_mark_derived(old, target, result)
 	return result
 
 
@@ -202,13 +209,18 @@ def plan(old: Old, target: Target) -> Plan:
 FIRST_DAY_DERIVED = "first_day_derived"
 
 
-def _mark_derived(target: Target, result: Plan) -> None:
-	"""The registrations the move writes start on the derived first day (first_day), so they carry ERP-Germany's mark
-	where its tax registrations offer it. The other tables carry what 0.16 held: officers, shareholders and
+def _mark_derived(old: Old, target: Target, result: Plan) -> None:
+	"""The registrations the move writes start on the derived first day (first_day), and the row of the tax regime of
+	the founding year on the date of establishment, where 0.16 held only a status for the calendar year: both carry
+	ERP-Germany's mark where its table offers it. The other rows carry what 0.16 held: officers, shareholders and
 	Betriebsstätten their own first days, the tax regime the calendar years it stated."""
 	if "tax_registrations" in target.derived_marker_tables:
 		for row in result.rows.get("tax_registrations", ()):
 			row[FIRST_DAY_DERIVED] = 1
+	if "tax_regimes" in target.derived_marker_tables and old.established is not None:
+		for row in result.rows.get("tax_regimes", ()):
+			if row["from_date"] == old.established and (old.established.month, old.established.day) != (1, 1):
+				row[FIRST_DAY_DERIVED] = 1
 
 
 def _text(value: object) -> str:
@@ -369,8 +381,8 @@ def _registration_elster(row: Row, vat: Row, annual: Row) -> str:
 
 
 VALID_FROM = (
-	"valid from the Date of Establishment of the company, or without one from 1 January of the first year Steuerbote "
-	"holds anything of it"
+	"valid from the date of establishment of the company, else its date of incorporation, or without either from "
+	"1 January of the first year Steuerbote holds anything of it"
 )
 STATE_FROM_ELSTER = "the Bundesland of the Steuernummer for KSt and GewSt from its 13-digit form"
 EXTENSION_FROM_NO_ROW = "no Dauerfristverlängerung, since Steuerbote held no row of it for the year"
@@ -397,8 +409,12 @@ def _regime_rows(old: Old, target: Target, result: Plan) -> None:
 	}
 	wanted: dict[int, dict[str, object]] = {}
 	established = old.established
-	for year in sorted(set(small) | set(extended) | {int(found) for found in old.filing_years if found}):
-		if established is not None and year < established.year:
+	years = sorted(set(small) | set(extended) | {int(found) for found in old.filing_years if found})
+	before = [year for year in years if established is not None and year < established.year]
+	if before:
+		result.notes.append(Note(BEFORE_ESTABLISHMENT, "tax_regimes", before[0]))
+	for year in years:
+		if year in before:
 			continue
 		if year not in small:
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, SMALL_BUSINESS_ROW))
