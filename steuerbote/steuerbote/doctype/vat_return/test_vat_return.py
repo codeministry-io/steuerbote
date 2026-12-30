@@ -723,7 +723,6 @@ class TestVATReturn(IntegrationTestCase):
 		)
 		doc = self.calculated(3)
 		with self.freeze_time("2026-04-10 09:00:00"):
-			doc.make_import_file()
 			name = doc.mark_filed_outside(filed_via="mein_elster")
 		self.assertEqual(frappe.db.get_value("ELSTER Transmission", name, "steuernummer"), "9123045678901")
 		with self.freeze_time("2026-07-01 09:00:00"):

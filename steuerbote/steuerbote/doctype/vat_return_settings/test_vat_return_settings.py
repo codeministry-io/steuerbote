@@ -155,10 +155,14 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 			[(1, 2025, 1), (2, 2026, 1), (3, 2026, 7)],
 		)
 
-	def test_refuses_a_rule_that_does_not_start_a_quarter(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "1, 4, 7 or 10, not in month 5"):
+	def test_refuses_a_change_that_does_not_start_a_quarter(self):
+		"""The first rule of a company starts in the month it began; a later change starts with a quarter."""
+		with self.assertRaisesRegex(frappe.ValidationError, "1, 4, 7 or 10, not in month 8"):
 			self.make_settings(
-				period_rules=[{"year": 2026, "rhythm": "quarterly", "valid_from_month": 5}]
+				period_rules=[
+					{"year": 2026, "rhythm": "monthly", "valid_from_month": 5},
+					{"year": 2026, "rhythm": "quarterly", "valid_from_month": 8},
+				]
 			).insert()
 
 	def test_refuses_two_rules_with_the_same_start(self):
