@@ -69,6 +69,7 @@ CONFLICT = "conflict"
 VAT_ID_KEPT = "vat id kept"
 TO_RECORD = "to record"
 OPEN_FROM = "open from"
+OPEN_BEFORE_FIRST = "open before the first row"
 DERIVED = "derived"
 NOT_AN_OPTION = "not an option"
 
@@ -100,6 +101,12 @@ class Note:
 				f"regime is unknown. Enter on the tab Legal and Tax one row of the tax regime from {self.day} without an "
 				"end date, with the Kleinunternehmer status, the taxation and the Dauerfristverlängerung as they are: a "
 				"row without an end date holds until it is changed."
+			)
+		if self.kind == OPEN_BEFORE_FIRST:
+			return (
+				f"{company}: no tax regime is recorded from {self.day} on, and the company holds no date of "
+				"establishment, so Steuerbote cannot tell whether it existed then. Enter the date of establishment on "
+				f"the company, or a row of the tax regime from {self.day} if the company existed then."
 			)
 		if self.kind == DERIVED:
 			return f"{company}: {self.target}{year} derived, not copied: {self.detail}."
@@ -409,8 +416,15 @@ def _open_from(old: Old, rows: Sequence[Row], result: Plan) -> None:
 	none."""
 	if not rows:
 		if old.filing_years:
-			result.notes.append(Note(OPEN_FROM, "tax_regimes", day=old.first_day))
+			kind = OPEN_FROM
+			if old.established is None and (old.first_day.month, old.first_day.day) == (1, 1):
+				kind = OPEN_BEFORE_FIRST
+			result.notes.append(Note(kind, "tax_regimes", day=old.first_day))
 		return
+	starts = [day for day in (_day(row.get("from_date")) for row in rows) if day is not None]
+	first = min(starts, default=None)
+	if old.established is None and first is not None and (first.month, first.day) != (1, 1):
+		result.notes.append(Note(OPEN_BEFORE_FIRST, "tax_regimes", day=date(first.year, 1, 1)))
 	ends = [_day(row.get("to_date")) for row in rows]
 	if any(end is None for end in ends):
 		return
@@ -513,7 +527,7 @@ def ordered(notes: Iterable[Note]) -> list[Note]:
 	"""The notes with the years to be recorded first, which the operator must act on before the filings of those years
 	go out."""
 	notes = list(notes)
-	first = (TO_RECORD, OPEN_FROM)
+	first = (TO_RECORD, OPEN_FROM, OPEN_BEFORE_FIRST)
 	return [note for kind in first for note in notes if note.kind == kind] + [
 		note for note in notes if note.kind not in first
 	]
@@ -537,16 +551,16 @@ REFUSALS = {
 
 
 def row_label(table: str, row: Row) -> str:
-	"""A row by what it is, not by a number, which the company's form may show in another order: the kind and the
-	validity of a registration, the name and the first day of a person or a Betriebsstätte. Never a number it holds."""
+	"""A row by what it is, not by a number, which the company's form may show in another order: its kind and its
+	validity. Never a number or a name it holds, since the sentence is stored and the rows lie on permission level 1."""
 	if table == "tax_registrations":
 		scope, day = _text(row.get("scope")), _day(row.get("valid_from"))
 		return (
 			f"{_text(row.get('kind'))}{f' ({scope})' if scope else ''}{f' valid from {day}' if day else ''}"
 		)
-	name = row.get("shareholder_name") if table == "shareholders" else row.get("municipality")
+	what = (_text(row.get("kind")) or "Shareholder") if table == "shareholders" else "Betriebsstätte"
 	day = _day(row.get("from_date"))
-	return f"„{_text(name)}“{f' from {day}' if day else ''}"
+	return f"{what}{f' from {day}' if day else ''}"
 
 
 def refusal(company: str, table: str, row: str | None, code: str) -> str:

@@ -107,8 +107,13 @@ CHILD_DOCTYPES = (
 )
 # The documents whose years are years of filings, whose tax regime the filings need.
 FILING_DOCUMENTS = ("VAT Return", "Recapitulative Statement", "VAT Return Extension")
-# The companies the move skipped, with the sentences that say why, as JSON in the defaults of the site.
+# The companies the move skipped, with the sentences that say why, as JSON. It lies in Frappe's DefaultValue under a
+# parent of its own: the global defaults ("__default") go to every desk user at login (frappe.boot), this parent to
+# nobody, and DefaultValue, a child table without a parent document, is not readable through the API. Only the server
+# code of Steuerbote einrichten (System Manager, Accounts Manager) and of the filings reads it, and the sentences name
+# a row by its kind and validity, never a value or a name.
 NOT_MOVED = "steuerbote_identity_not_moved"
+NOT_MOVED_PARENT = "__steuerbote_identity"
 NOT_MOVED_TITLE = "Steuerbote: identity not moved to ERP-Germany"
 MOVE_SAVEPOINT = "steuerbote_identity_move"
 MANAGER = "System Manager"
@@ -135,9 +140,13 @@ STEP_NOT_MOVED = (
 	"again, or enter them there by hand."
 )
 STEP_NOTHING = "Steuerbote holds nothing of the identity of {0} that is still to move to ERP-Germany."
+STEP_OTHERS_WAIT = (
+	"Steuerbote holds nothing of the identity of {0} that is still to move to ERP-Germany, but the identity of {1} from "
+	"Steuerbote 0.16 waits: run Steuerbote einrichten for each of them."
+)
 MOVE_AGAIN = "Move Again"
 MOVED_AGAIN = "The identity of {0} is now with the company in ERP-Germany."
-MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, MOVE_AGAIN, MOVED_AGAIN)
+MESSAGES = (STEP_NOT_MOVED, STEP_NOTHING, STEP_OTHERS_WAIT, MOVE_AGAIN, MOVED_AGAIN)
 TO_RECORD_HEAD = (
 	"Years of the tax regime to be recorded on the company (Steuerbote assumes no regime for them):"
 )
@@ -168,11 +177,16 @@ class Moved:
 
 def not_moved() -> dict[str, list[str]]:
 	"""The companies the move skipped, with the sentences that say why."""
-	return json.loads(frappe.db.get_default(NOT_MOVED) or "{}")
+	return json.loads(frappe.db.get_default(NOT_MOVED, parent=NOT_MOVED_PARENT) or "{}")
+
+
+def waits(company: str) -> bool:
+	"""Whether the old identity of the company waits under Identity from Steuerbote 0.16."""
+	return company in not_moved()
 
 
 def _store_not_moved(found: dict[str, list[str]]) -> None:
-	frappe.db.set_default(NOT_MOVED, json.dumps(found) if found else "")
+	frappe.db.set_default(NOT_MOVED, json.dumps(found) if found else "", parent=NOT_MOVED_PARENT)
 
 
 def has_old_values() -> bool:
@@ -300,13 +314,20 @@ def check_setup(context: Any) -> StepResult:
 	"""The step identity_from_0_16 of Steuerbote einrichten: a company the move skipped, with why and the action that
 	moves it again; otherwise nothing is left to move."""
 	company = context.company
-	sentences = not_moved().get(company)
+	waiting = not_moved()
+	sentences = waiting.get(company)
 	if not sentences:
+		if waiting:
+			others = ", ".join(sorted(waiting))
+			return StepResult(
+				Outcome.UNDECIDED, (Note(STEP_OTHERS_WAIT, (company, others), open=True),), urgent=True
+			)
 		return StepResult(Outcome.SKIPPED, (Note(STEP_NOTHING, (company,)),))
 	return StepResult(
 		Outcome.UNDECIDED,
 		(Note(STEP_NOT_MOVED, (company, " ".join(sentences)), open=True),),
 		action=Action(MOVE_AGAIN, f"{__name__}.move_again"),
+		urgent=True,
 	)
 
 

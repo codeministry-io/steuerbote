@@ -14,8 +14,10 @@ founded on 1 July of the year that files monthly from July, where a change of th
 Dauerfristverlängerung and a draft Voranmeldung for July, and a holding whose VAT Return Settings name only the Bundesland and whose Annual Filing Settings hold its
 Steuernummer for Körperschaft- and Gewerbesteuer, with a draft KSt 1 of the year. The company founded on 1 July has
 that day as its date of establishment, so its Steuernummer and its regime start then after the move. Every company with VAT Return Settings but the first of these three
-states its status for the year and the next. A change of the tax office cannot be expressed in 0.16.3, which held one
-Steuernummer per kind without validity. Every number is invented.
+states its status for the year and the next. One more company holds a Steuernummer that ERP-Germany refuses on saving
+the company (district 000, written past the checks of 0.16.3), so that the move skips it, lists it and keeps its old
+values. A change of the tax office cannot be expressed in 0.16.3, which held one Steuernummer per kind without validity.
+Every number is invented.
 """
 
 import frappe
@@ -33,6 +35,10 @@ SHAREHOLDER_TAX_NUMBER = "123/456/78903"
 SHAREHOLDER_IDNR = "11234567890"
 HEBENUMMER = "4711"
 NO_STATUS_COMPANY = "Steuerbote E2E Ohne Status GmbH"
+REFUSED_COMPANY = "Steuerbote E2E Abgelehnt GmbH"
+# District 000 is no district (ERP-Germany, erp_germany.tax_ids.formal_problems); invented.
+REFUSED_TAX_NUMBER = "123/000/78901"
+REFUSED_ELSTER_TAX_NUMBER = "9123000078901"
 FOUNDED_COMPANY = "Steuerbote E2E Gründung GmbH"
 FOUNDED_ON = f"{data.YEAR}-07-01"
 HOLDING_COMPANY = "Steuerbote E2E Holding GmbH"
@@ -46,6 +52,7 @@ def run() -> None:
 	without_status()
 	founded_in_the_year()
 	holding()
+	refused_by_erp_germany()
 	status_of_the_companies()
 	frappe.db.commit()
 
@@ -58,6 +65,18 @@ def shareholder_numbers() -> None:
 	shareholder.idnr = SHAREHOLDER_IDNR
 	settings.establishments[0].hebenummer = HEBENUMMER
 	settings.save(ignore_permissions=True)
+
+
+def refused_by_erp_germany() -> None:
+	make_company(REFUSED_COMPANY, "STE2A")
+	if not frappe.db.exists("VAT Return Settings", REFUSED_COMPANY):
+		make_settings(REFUSED_COMPANY, [(data.YEAR, "quarterly", 1)])
+	frappe.db.set_value(
+		"VAT Return Settings",
+		REFUSED_COMPANY,
+		{"tax_number": REFUSED_TAX_NUMBER, "elster_tax_number": REFUSED_ELSTER_TAX_NUMBER},
+		update_modified=False,
+	)
 
 
 def without_status() -> None:

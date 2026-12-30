@@ -368,7 +368,7 @@ def report(company: str, done: list[tuple[Step, StepResult]]) -> dict:
 				if result.action
 				else None,
 			}
-			for step, result in done
+			for step, result in steps.urgent_first(done)
 		],
 	}
 

@@ -605,8 +605,9 @@ jobs:
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
-          # ERP-Germany takes every company of the seed; none is skipped.
-          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
+          # ERP-Germany takes every company of the seed but the one whose Steuernummer it refuses, and migrate goes on.
+          test "$(grep -c "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log")" = 1
+          grep -q "Steuerbote E2E Abgelehnt GmbH: Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"
 
       - name: Capture the filings again and compare them
         working-directory: /home/runner/frappe-bench
@@ -769,8 +770,9 @@ jobs:
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
-          # ERP-Germany takes every company of the seed; none is skipped.
-          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
+          # ERP-Germany takes every company of the seed but the one whose Steuernummer it refuses, and migrate goes on.
+          test "$(grep -c "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log")" = 1
+          grep -q "Steuerbote E2E Abgelehnt GmbH: Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"
 
       - name: Capture the filings again and compare them
         working-directory: /home/runner/frappe-bench
@@ -929,8 +931,9 @@ jobs:
           # The company that never stated its Kleinunternehmer status heads the years to be recorded.
           grep -q "Years of the tax regime to be recorded on the company" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "Steuerbote E2E Ohne Status GmbH: tax_regimes" "$RUNNER_TEMP/identity-move/migrate.log"
-          # ERP-Germany takes every company of the seed; none is skipped.
-          if grep -q "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"; then exit 1; fi
+          # ERP-Germany takes every company of the seed but the one whose Steuernummer it refuses, and migrate goes on.
+          test "$(grep -c "Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log")" = 1
+          grep -q "Steuerbote E2E Abgelehnt GmbH: Steuerbote did not move its identity" "$RUNNER_TEMP/identity-move/migrate.log"
           grep -q "no tax regime is recorded from" "$RUNNER_TEMP/identity-move/migrate.log"
 
       - name: Capture the filings again and compare them

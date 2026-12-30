@@ -63,6 +63,10 @@ OFFICER_TITLE = "officer_title"
 RECORD_TAX_REGIME = "record_tax_regime"
 
 MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
+IDENTITY_WAITS = (
+	"The identity of {0} from Steuerbote 0.16 waits to be moved: see the step Identity from Steuerbote 0.16 in "
+	"Steuerbote einrichten and its action Move Again before entering anything by hand."
+)
 NO_TAX_NUMBER = "The company {0} has no Steuernummer for {1} on {2}."
 REGIME_UNKNOWN = (
 	"The tax regime of {0} on {1} is unknown, so Steuerbote does not assume whether the company is a small business, "
@@ -89,6 +93,7 @@ REGIME_BEFORE_FIRST_ROW = (
 )
 MESSAGES = (
 	MAINTAIN,
+	IDENTITY_WAITS,
 	NO_TAX_NUMBER,
 	REGIME_UNKNOWN,
 	REGIME_BEFORE_FIRST_ROW,
@@ -175,7 +180,7 @@ def identity_errors(company: str) -> Iterator[None]:
 			for value in error.values
 		]
 		frappe.throw(
-			_(error.template).format(*values) + " " + _(MAINTAIN).format(escape_html(company)),
+			_(error.template).format(*values) + " " + maintain(company),
 			title=_("Legal and Tax"),
 		)
 
@@ -192,6 +197,17 @@ def tax_number(company: str, day: date, scope: Scope) -> TaxNumber | None:
 	return _tax_number(row)
 
 
+def maintain(company: str) -> str:
+	"""Where to maintain the identity of the company, and, where the move from 0.16 skipped it, that its old values
+	wait under Identity from Steuerbote 0.16 (steuerbote.identity_upgrade)."""
+	from steuerbote import identity_upgrade
+
+	text = _(MAINTAIN).format(escape_html(company))
+	if identity_upgrade.waits(company):
+		text += " " + _(IDENTITY_WAITS).format(escape_html(company))
+	return text
+
+
 def required_tax_number(company: str, day: date, scope: Scope) -> TaxNumber:
 	"""tax_number, refused with the place to maintain it where the company has none."""
 	found = tax_number(company, day, scope)
@@ -199,7 +215,7 @@ def required_tax_number(company: str, day: date, scope: Scope) -> TaxNumber:
 		frappe.throw(
 			_(NO_TAX_NUMBER).format(escape_html(company), _(scope.value), frappe.format(day, "Date"))
 			+ " "
-			+ _(MAINTAIN).format(escape_html(company)),
+			+ maintain(company),
 			title=_("Legal and Tax"),
 		)
 	return found

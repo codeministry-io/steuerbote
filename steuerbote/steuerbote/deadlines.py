@@ -24,6 +24,7 @@ what would let a deadline drop out or a reminder reach nobody.
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -117,7 +118,7 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 			"books_start": getdate(settings.books_start) if settings.get("books_start") else None,
 		}
 	rules = deadlines.CompanyRules(company, annual=annual_rules(company, today), **vat_rules)
-	return deadlines.upcoming(
+	found = deadlines.upcoming(
 		rules,
 		documents(company),
 		today,
@@ -127,6 +128,15 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 		document_types=document_types(),
 		holidays_complete=holiday_list.has_list(company),
 	)
+	waiting = waiting_notes(company)
+	return [replace(deadline, notes=(*deadline.notes, *waiting)) for deadline in found] if waiting else found
+
+
+def waiting_notes(company: str) -> tuple[Note, ...]:
+	"""The note of every deadline of a company whose identity from 0.16 waits to be moved (identity_upgrade.waits)."""
+	from steuerbote import identity_upgrade
+
+	return (Note.IDENTITY_WAITS,) if identity_upgrade.waits(company) else ()
 
 
 def years_without_regime(company: str, year: int) -> list[int]:
@@ -457,6 +467,10 @@ def note_texts(language: str | None = None) -> dict[Note, str]:
 		Note.ON_WEEKEND: _("On a weekend; whether § 193 BGB moves the day is unverified", lang=language),
 		Note.REGIME_UNKNOWN: _(
 			"No tax regime entered for the day: the deadline without the Dauerfristverlängerung, and nothing assumed; enter it in the table Tax Regime on the tab Legal and Tax of the company",
+			lang=language,
+		),
+		Note.IDENTITY_WAITS: _(
+			"The identity of the company from Steuerbote 0.16 waits to be moved: see the step Identity from Steuerbote 0.16 in Steuerbote einrichten and its action Move Again",
 			lang=language,
 		),
 		Note.NATIONWIDE_HOLIDAYS: _(

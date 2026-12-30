@@ -72,7 +72,7 @@ def run() -> None:
 		*unknown_regime_holds(),
 		*holding(),
 		*founded(),
-		*nothing_skipped(),
+		*skipped_as_seeded(),
 	]
 	if problems:
 		raise AssertionError("The move of the identity left: " + "; ".join(problems))
@@ -276,11 +276,33 @@ def holding() -> list[str]:
 	return problems
 
 
-def nothing_skipped() -> list[str]:
-	"""ERP-Germany took every company: the patch of the move skipped none."""
+def skipped_as_seeded() -> list[str]:
+	"""ERP-Germany took every company but the one whose Steuernummer it refuses: the move skipped and listed that one
+	only, with a sentence that names the table and not the number, kept its old values in the old column, wrote nothing
+	of it, and its filings refuse with the pointer to Identity from Steuerbote 0.16."""
 	from steuerbote import identity_upgrade
+	from steuerbote.steuerbote import company_identity
 
-	return [f"{company}: not moved" for company in identity_upgrade.not_moved()]
+	company = old_facts.REFUSED_COMPANY
+	problems: list[str] = []
+	waiting = identity_upgrade.not_moved()
+	_expect(problems, "companies not moved", sorted(waiting), [company])
+	sentences = " ".join(waiting.get(company, []))
+	if "Tax Registrations" not in sentences or old_facts.REFUSED_TAX_NUMBER in sentences:
+		problems.append(f"{company}: sentence of the refusal")
+	old = identity_upgrade._record(identity_upgrade.VAT_SETTINGS, company, ("tax_number",)) or {}
+	_expect(
+		problems, f"{company}: old Steuernummer kept", old.get("tax_number"), old_facts.REFUSED_TAX_NUMBER
+	)
+	_expect(problems, f"{company}: nothing written", frappe.get_doc("Company", company).tax_registrations, [])
+	try:
+		company_identity.required_tax_number(company, date(data.YEAR, 3, 31), company_identity.Scope.VAT)
+	except frappe.ValidationError as refused:
+		if "Identity from Steuerbote 0.16" not in str(refused):
+			problems.append(f"{company}: refusal of its filings without the pointer to the waiting identity")
+	else:
+		problems.append(f"{company}: filings not refused")
+	return problems
 
 
 def founded() -> list[str]:

@@ -134,7 +134,7 @@ class VATReturnSettings(Document):
 						prepayment.year, escape_html(self.company), frappe.format(day, "Date")
 					)
 					+ " "
-					+ _(company_identity.MAINTAIN).format(escape_html(self.company))
+					+ company_identity.maintain(self.company)
 				)
 			else:
 				continue

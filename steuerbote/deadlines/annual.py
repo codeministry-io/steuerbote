@@ -116,6 +116,9 @@ class Note(Enum):
 	"""The tax regime of the company (ERP-Germany) has no row for the first day of the period or year: the day is the
 	one without the Dauerfristverlängerung, and Steuerbote assumes neither the Kleinunternehmer status nor the
 	extension."""
+	IDENTITY_WAITS = "identity_waits"
+	"""The move from Steuerbote 0.16 skipped the identity of the company, whose old values wait under the setup step
+	Identity from Steuerbote 0.16."""
 	NATIONWIDE_HOLIDAYS = "nationwide_holidays"
 	"""The company has no Holiday List, so only the holidays of every state move the day (steuerbote.deadlines.holidays,
 	§ 108 Abs. 3 AO)."""

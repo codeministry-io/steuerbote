@@ -85,6 +85,7 @@ Der Bericht und die Erinnerung nennen in der Spalte „Hinweis“, worauf der Ta
 | Keine Größenklasse für das Geschäftsjahr: acht Monate (§ 42a Abs. 2 GmbHG) | an der Feststellung, wenn die Größenmerkmale für den Abschlussstichtag keine Klasse halten |
 | Fällt auf ein Wochenende; ob § 193 BGB den Tag verschiebt, ist ungeprüft | an der Feststellung und der Offenlegung |
 | Keine Besteuerung für den Tag erfasst: die Frist ohne Dauerfristverlängerung, nichts angenommen; erfassen Sie sie in der Tabelle „Besteuerung“ auf dem Reiter „Recht und Steuern“ des Unternehmens | an einer Voranmeldung, deren erster Tag keine Zeile der Besteuerung hat, an der Sondervorauszahlung eines solchen Jahres und an der Umsatzsteuererklärung eines Jahres, für dessen 1. Januar keine Zeile da ist, siehe [Besteuerung des Unternehmens](#welche-fristen) |
+| Die Identität des Unternehmens aus Steuerbote 0.16 wartet auf die Übernahme: siehe den Schritt „Identität aus Steuerbote 0.16“ in „Steuerbote einrichten“ und seine Aktion „Erneut übernehmen“ | an jeder Frist eines Unternehmens, dessen Identität die Übernahme aus 0.16 übersprungen hat, bis sie übernommen ist |
 | Das Unternehmen hat keine Feiertagsliste: Nur die Feiertage aller Länder verschieben den Tag (§ 108 Abs. 3 AO) | an jeder Frist außer Feststellung und Offenlegung, wenn das Unternehmen keine Standard-Feiertagsliste hat |
 
 ### Aus den Einstellungen Jahresmeldungen

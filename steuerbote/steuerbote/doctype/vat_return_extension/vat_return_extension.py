@@ -624,9 +624,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 			return
 		if outcome == company_identity.UNAVAILABLE:
 			message = (
-				_(EXTENSION_NOT_IN_REGIME).format(year, company)
-				+ " "
-				+ _(company_identity.MAINTAIN).format(company)
+				_(EXTENSION_NOT_IN_REGIME).format(year, company) + " " + company_identity.maintain(company)
 			)
 		elif outcome == company_identity.UNKNOWN_DAYS:
 			message = _(REGIME_FIRST).format(company, day)

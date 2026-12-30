@@ -110,12 +110,13 @@ class Action:
 @dataclass(frozen=True, slots=True)
 class StepResult:
 	"""The outcome of a step, its notes, the document it made or found, as (DocType, name), and what it offers the
-	user to do."""
+	user to do; an ``urgent`` result comes first on the page (urgent_first)."""
 
 	outcome: Outcome
 	notes: tuple[Note, ...] = ()
 	document: tuple[str, str] | None = None
 	action: Action | None = None
+	urgent: bool = False
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "outcome", Outcome(self.outcome))
@@ -198,6 +199,12 @@ def missing_needs(step: Step, results: ReadOnlyMapping[str, StepResult]) -> tupl
 	return tuple(
 		need for need in step.needs if need not in results or results[need].outcome not in WITH_DOCUMENT
 	)
+
+
+def urgent_first[T](done: Iterable[tuple[T, StepResult]]) -> list[tuple[T, StepResult]]:
+	"""The steps with their results, the urgent ones first, each group in the order the steps ran."""
+	done = list(done)
+	return [entry for entry in done if entry[1].urgent] + [entry for entry in done if not entry[1].urgent]
 
 
 def changed(results: Iterable[StepResult]) -> bool:

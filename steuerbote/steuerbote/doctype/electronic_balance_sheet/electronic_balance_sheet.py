@@ -673,7 +673,7 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 			frappe.throw(
 				_("The company {0} has no legal form.").format(escape_html(self.company))
 				+ " "
-				+ _(company_identity.MAINTAIN).format(escape_html(self.company)),
+				+ company_identity.maintain(self.company),
 				title=_("Legal and Tax"),
 			)
 		return form.value
