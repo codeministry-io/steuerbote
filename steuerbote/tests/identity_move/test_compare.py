@@ -38,6 +38,15 @@ class CompareTest(TestCase):
 		after["companies"]["Muster GmbH"]["2026"]["permanent_extension"] = None
 		self.assertEqual(differences(BEFORE, after), ([], 3))
 
+	def test_the_version_of_the_product_in_the_header_is_no_difference_but_every_other_field_is(self):
+		before = json.loads(json.dumps(BEFORE))
+		before["documents"]["VAT Return/A"]["header"] = {"empfaenger": "9123", "produkt_version": "0.16.3"}
+		after = json.loads(json.dumps(BEFORE))
+		after["documents"]["VAT Return/A"]["header"] = {"empfaenger": "9123", "produkt_version": "0.17.0"}
+		self.assertEqual(differences(before, after), ([], 3))
+		after["documents"]["VAT Return/A"]["header"]["empfaenger"] = "9181"
+		self.assertEqual(differences(before, after)[0], ["documents/VAT Return/A: header"])
+
 	def test_an_error_must_keep_its_message(self):
 		after = json.loads(json.dumps(BEFORE))
 		after["documents"]["VAT Return/B"]["message"] = "after"
