@@ -10,9 +10,10 @@
   Each asset is in its asset category, with the fixed asset account of the category for the company. Then the
   finance books of the active schedules of each asset (schedules) and the depreciation the schedules plan up to the
   Bilanzstichtag that no Journal Entry posted (unposted_depreciation).
-- What the GCD says of the company (master_data): its name, the address, the Steuernummer for the income taxes and
-  the Gegenstand des Unternehmens of the Annual Filing Settings, and the previous fiscal year (previous_fiscal_year),
-  none in the founding year.
+- What the GCD says of the company (master_data): its name, the address for tax returns, the Steuernummer for the
+  income taxes on the Bilanzstichtag, the Gegenstand des Unternehmens and the shareholders from the identity of the
+  company in ERP-Germany (steuerbote/steuerbote/company_identity.py), and the previous fiscal year
+  (previous_fiscal_year), none in the founding year.
 - The Betriebsvermögen of the Steuerbilanz the filed E-Bilanz of the previous year reported (filed_tax_equity), and the
   check of the installed taxonomy (taxonomy_check), as „Laufzeitumgebung prüfen“ reports it.
 - For the Körperschaftsteuererklärung: the E-Bilanz of the year whose Jahresüberschuss Anlage GK line 11 takes
@@ -38,6 +39,7 @@ from steuerbote.hgb.size import SizeClass
 from steuerbote.jahresmeldung.corrections import RevisionStatus
 from steuerbote.jahresmeldung.lifecycle import Status
 from steuerbote.jahresmeldung.overrides import to_amount
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_accounts import bridge as accounts_bridge
 from steuerbote.steuerbote.doctype.electronic_balance_sheet import comparison
 from steuerbote.steuerbote.doctype.electronic_balance_sheet.bridge import (
@@ -185,29 +187,29 @@ def schedules(company: str, from_date: date, stichtag: date) -> dict[str, frozen
 
 def master_data(
 	company: str,
-	settings,
 	*,
 	revision_status: str | None,
 	previous_fiscal_year: tuple[date, date] | None,
 	generated: date,
 	stichtag: date,
 ) -> MasterData:
-	"""The GCD of the company from the Annual Filing Settings: its name, the address with the house number and its
+	"""The GCD of the company from its identity in ERP-Germany: its name, the address with the house number and its
 	suffix, the Steuernummer for the income taxes in the 13 digits of ELSTER, the Gegenstand des Unternehmens and the
 	shareholders on the Bilanzstichtag; the Status des Berichts of the document, erstmalig without one."""
-	address = settings.get_address()
+	address = company_identity.address(company)
+	tax_number = company_identity.tax_number(company, stichtag, company_identity.Scope.INCOME)
 	return MasterData(
 		name=frappe.db.get_value("Company", company, "company_name") or company,
 		street=address.street or "",
 		postal_code=address.postal_code or "",
 		city=address.city or "",
-		steuernummer=settings.elster_tax_number() or None,
+		steuernummer=tax_number.elster if tax_number else None,
 		house_number=(address.house_number or "") + (address.house_number_suffix or ""),
-		business=settings.business_purpose or "",
+		business=company_identity.texts(company)["business_purpose"] or "",
 		revision_status=RevisionStatus(revision_status or RevisionStatus.FIRST),
 		previous_fiscal_year=previous_fiscal_year,
 		generated=generated,
-		shareholders=gesellschafter(settings.get_shareholders(), stichtag),
+		shareholders=gesellschafter(company_identity.shareholders(company), stichtag),
 	)
 
 

@@ -84,7 +84,7 @@ Der Bericht und die Erinnerung nennen in der Spalte „Hinweis“, worauf der Ta
 | Eröffnungsbilanz des Gründungsjahres (§ 5b Abs. 1 Satz 4 EStG); die Frist ist angenommen | an der Eröffnungsbilanz |
 | Keine Größenklasse für das Geschäftsjahr: acht Monate (§ 42a Abs. 2 GmbHG) | an der Feststellung, wenn die Größenmerkmale für den Abschlussstichtag keine Klasse halten |
 | Fällt auf ein Wochenende; ob § 193 BGB den Tag verschiebt, ist ungeprüft | an der Feststellung und der Offenlegung |
-| Keine Dauerfristverlängerung für das Jahr erfasst, aber eine für ein früheres Jahr, die gilt, bis sie aufgegeben oder widerrufen ist (§ 46 UStDV): das Jahr in den Einstellungen Umsatzsteuer-Voranmeldung erfassen, mit oder ohne Verlängerung | an den Voranmeldungen und der Sondervorauszahlung eines Jahres ohne Zeile, siehe [Über den Jahreswechsel](#welche-fristen) |
+| Keine Besteuerung für den Tag erfasst: die Frist ohne Dauerfristverlängerung, nichts angenommen; erfassen Sie sie in der Tabelle „Besteuerung“ auf dem Reiter „Recht und Steuern“ des Unternehmens | an der Umsatzsteuererklärung eines Jahres, für dessen ersten Tag die Besteuerung des Unternehmens in ERP-Germany keine Zeile hat |
 | Das Unternehmen hat keine Feiertagsliste: Nur die Feiertage aller Länder verschieben den Tag (§ 108 Abs. 3 AO) | an jeder Frist außer Feststellung und Offenlegung, wenn das Unternehmen keine Standard-Feiertagsliste hat |
 
 ### Aus den Einstellungen Jahresmeldungen
@@ -96,7 +96,6 @@ Der Bericht und die Erinnerung nennen in der Spalte „Hinweis“, worauf der Ta
 | `early_request_ust` | Vorab angefordert: Umsatzsteuererklärung | der Tag einer Vorabanforderung, wie die beiden folgenden |
 | `early_request_kst` | Vorab angefordert: Körperschaftsteuererklärung | |
 | `early_request_gewst` | Vorab angefordert: Gewerbesteuererklärung | |
-| `kleinunternehmer` | Kleinunternehmer | keine Umsatzsteuererklärung |
 | `no_vat_return` | Keine Umsatzsteuererklärung geschuldet | keine Umsatzsteuererklärung, eine Erklärung des Unternehmens, siehe [Belege der Jahresmeldungen](#belege-der-jahresmeldungen) |
 | `no_vat_return_reason` | Grund | Pflicht mit dem Haken: Kein Unternehmer (§ 2 UStG), Vom Finanzamt befreit oder Anderer Grund |
 | `no_vat_return_note` | Aktenzeichen und Vermerk | etwa Schreiben und Datum des Finanzamts; Pflicht beim anderen Grund |

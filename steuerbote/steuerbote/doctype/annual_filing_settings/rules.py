@@ -1,8 +1,11 @@
-"""Rules of the Annual Filing Settings: what the year-end filings of a company read beyond its ledger.
+"""Rules of the Annual Filing Settings and of the company's identity as the year-end filings read them.
 
 The Umsatzsteuererklärung, the Körperschaft- and the Gewerbesteuererklärung, the E-Bilanz and the
-Jahresabschluss share one document per company. This module checks its rows before they are stored and gives
-them to the filings as values. The forms set the lengths and patterns: the fields of the Jahresdokumentation
+Jahresabschluss share one document per company for what they read beyond the ledger and the company's identity. This
+module checks the rows of the settings before they are stored and gives them to the filings as values. The identity
+itself, legal form, seat, register, address, shareholders, managing directors and Betriebsstätten, is ERP-Germany's:
+steuerbote/steuerbote/company_identity.py reads it from the company and builds the values of this module from it, so
+that a fact the forms would not take is refused when a filing reads it. The forms set the lengths and patterns: the fields of the Jahresdokumentation
 E50 2026 (USt 2 A and Vorsatz), E30 2025 (KSt), E20 2025 (GewSt 1 A) and E21 2025 (GewSt 1 D) of the ERiC
 documentation 44.3.6.0. The Körperschaft- and Gewerbesteuererklärung of 2026 keep the fields of 2025 until ERiC
 ships the year.
@@ -26,7 +29,6 @@ Address. USt 2 A lines 8 to 13 and the GCD take the house number apart from the 
 most 25 (E3001205), a German postal code of five digits not beginning with 00 (type Postleitzahl_DE) or another of
 at most twelve (E3001208). The Vorsatz of every Erklärung names the Absender with street and house number on one
 line of at most 30 characters (AbsStr) and the town in at most 29 (AbsOrt, sheet „Vorsatz - Felder“).
-split_street() splits the street of the VAT Return Settings, which holds both, at its last digits after a blank.
 
 Years. A Steuerberatung that prepares the Erklärungen of a year moves their deadline to the last day of February
 of the second year after it (§ 149 Abs. 3 Nr. 2 to 4 AO) and sets USt 2 A line 127 (E3002602) and KSt 1 line 100
@@ -34,7 +36,8 @@ of the second year after it (§ 149 Abs. 3 Nr. 2 to 4 AO) and sets USt 2 A line 
 des Monats Februar des zweiten auf den Besteuerungszeitraum folgenden Kalenderjahres“, and never earlier than the
 deadline of Absatz 2 („keine kürzere als die in Absatz 2 bestimmte Frist“, Satz 6), seven months after the year.
 A Kleinunternehmer files no Umsatzsteuererklärung: § 19 Abs. 1 Satz 2 UStG leaves out
-„die Erklärungspflichten (§ 18 Absatz 1 bis 4)“. A subsidiary exempt under § 264 Abs. 3 HGB states why.
+„die Erklärungspflichten (§ 18 Absatz 1 bis 4)“; whether the company is one in a year, its tax regime in ERP-Germany
+says (check_small_business). A subsidiary exempt under § 264 Abs. 3 HGB states why.
 
 Shareholders. KSt 1 lines 21 to 23b name each Anteilseigner with name, street and town (rule 8912022) and each
 holding period with the amount in euros, the share in percent and its first day (rule 8912153); the share takes
@@ -43,7 +46,8 @@ at most four decimals and 100 (E8122105). The nominal amount is a sum of Geschä
 als 99 % betragen“ (rule 8931029, sheet „KSt1 - Regeln“): the settings hold that on every day a shareholder holds
 shares. A shareholder may give a Steuernummer (13 digits for ELSTER, type Steuernummer), an
 Identifikationsnummer of eleven digits (type IDNr), which only natural persons have (§ 139b Abs. 1 AO), and a
-Wirtschafts-Identifikationsnummer of DE and nine digits (type W_IdNr; § 139c Abs. 1 Satz 2 AO). A company may
+Wirtschafts-Identifikationsnummer of DE and nine digits (type W_IdNr; § 139c Abs. 1 Satz 2 AO); ERP-Germany checks
+their form, erp_germany.tax_ids converts the Steuernummer. A company may
 process an Identifikationsnummer only for its transmissions to the Finanzbehörden (§ 139b Abs. 2 Satz 2 Nr. 1 AO),
 so these numbers never appear in a message.
 
@@ -88,7 +92,6 @@ from types import MappingProxyType
 from typing import Protocol
 
 from steuerbote.elster.charset import CharsetError, describe, transliterate
-from steuerbote.elster.steuernummer import SCHEMES, STATE_CODES, SteuernummerError, to_elster
 from steuerbote.ustva.period import day_label
 from steuerbote.ustva.rounding import CENT, EURO, HUNDRED, ZERO, require_decimal
 
@@ -145,14 +148,6 @@ STREET_LINE_LENGTH = 30
 # The texts of the settings that go into the forms, with the length their fields take (see above).
 TEXT_LENGTHS: MappingProxyType[str, int] = MappingProxyType(
 	{
-		"business_purpose": 25,
-		"management_seat": 24,
-		"registered_seat": 24,
-		"street": STREET_LINE_LENGTH,
-		"house_number_suffix": 6,
-		"address_supplement": 25,
-		"postal_code": 12,
-		"city": 29,
 		"advisor_name": 55,
 		"advisor_first_name": 55,
 		"advisor_street": 55,
@@ -161,16 +156,6 @@ TEXT_LENGTHS: MappingProxyType[str, int] = MappingProxyType(
 		"advisor_details": 55,
 		"advisor_client_number": 60,
 		"advisor_clerk": 55,
-	}
-)
-# The texts of the tables that go into the forms: KSt 1 lines 22b to 22e (E8122113, E8122101 to E8122103) and
-# GewSt 1 A lines 32 and 33 (E4001111, E4001803).
-ROW_TEXT_LENGTHS: MappingProxyType[str, MappingProxyType[str, int]] = MappingProxyType(
-	{
-		"shareholders": MappingProxyType(
-			{"shareholder_name": 999, "street": 999, "postal_code_and_town": 999, "foreign_id": 999}
-		),
-		"establishments": MappingProxyType({"municipality": 999, "hebenummer": 28}),
 	}
 )
 
@@ -208,33 +193,6 @@ STREET_LINE_TOO_LONG = (
 GERMANY = "Germany"
 HOUSE_NUMBER = re.compile("[0-9]{1,4}")
 GERMAN_POSTAL_CODE = re.compile("0[1-9][0-9]{3}|[1-9][0-9]{4}")
-# The street takes as much as it can, so that the house number is the last group of up to four digits after a blank;
-# what follows it, beginning with no digit, is the suffix.
-_LAST_HOUSE_NUMBER = re.compile(r"(?P<street>.*\S) (?P<number>[0-9]{1,4})(?P<suffix>(?:[^0-9].*)?)")
-
-
-@dataclass(frozen=True, slots=True)
-class StreetSplit:
-	"""A street with its house number in digits and the suffix apart, as the Erklärungen take them."""
-
-	street: str
-	house_number: str | None = None
-	house_number_suffix: str | None = None
-
-
-def split_street(text: str | None) -> StreetSplit | None:
-	"""Split a street with its house number, such as „Musterstraße 12a“, at its last digits after a blank.
-
-	A street without such digits stays whole, and None or blanks give None. The result is a proposal: an
-	address such as „Hauptstraße 5 / 2. OG“ splits at the 2, so the user checks it before it is stored.
-	"""
-	street = " ".join((text or "").split())
-	if not street:
-		return None
-	match = _LAST_HOUSE_NUMBER.fullmatch(street)
-	if match is None:
-		return StreetSplit(street)
-	return StreetSplit(match["street"].rstrip(" ,"), match["number"], match["suffix"].strip() or None)
 
 
 def german_postal_code(value: str) -> str:
@@ -357,7 +315,6 @@ class YearSettings:
 
 	year: int
 	advisor_prepares: bool = False
-	kleinunternehmer: bool = False
 	early_request_ust: date | None = None
 	early_request_kst: date | None = None
 	early_request_gewst: date | None = None
@@ -370,8 +327,6 @@ class YearSettings:
 
 	def __post_init__(self) -> None:
 		_require_year(self.year)
-		if self.early_request_ust and self.kleinunternehmer:
-			raise SettingsError(EARLY_REQUEST_KLEINUNTERNEHMER, self.year)
 		self._check_no_vat_return()
 		first, last = early_request_window(self.year)
 		for erklaerung, requested in self.early_requests.items():
@@ -412,6 +367,13 @@ class YearSettings:
 		}
 
 
+def check_small_business(year: YearSettings, small_business: bool | None) -> None:
+	"""A year in which the tax regime of the company makes it a Kleinunternehmer has no Umsatzsteuererklärung the
+	Finanzamt could ask for early; an unknown regime refuses nothing."""
+	if small_business and year.early_request_ust:
+		raise SettingsError(EARLY_REQUEST_KLEINUNTERNEHMER, year.year)
+
+
 def check_years(years: Iterable[YearSettings]) -> None:
 	duplicate = _first_duplicate(year.year for year in years)
 	if duplicate is not None:
@@ -439,23 +401,11 @@ NOT_A_NOMINAL_AMOUNT = (
 IDNR_OF_A_NATURAL_PERSON = (
 	"Row {0} of the shareholders: only a natural person has an Identifikationsnummer (§ 139b Abs. 1 AO)."
 )
-NOT_AN_IDNR = "Row {0} of the shareholders: an Identifikationsnummer has eleven digits."
-NOT_A_WID_NR = (
-	"Row {0} of the shareholders: a Wirtschafts-Identifikationsnummer is DE and nine digits, for the E-Bilanz with a hyphen "
-	"and its five-digit Unterscheidungsmerkmal."
-)
-NOT_A_STATE = "{0} is not a Bundesland."
-NOT_A_STEUERNUMMER = "Row {0} of the shareholders: the Steuernummer does not have the format {1} of {2}."
-NOT_AN_ELSTER_STEUERNUMMER = (
-	"Row {0} of the shareholders: without its Bundesland the Steuernummer is the 13-digit form for ELSTER."
-)
 SHAREHOLDER_TWICE = "Rows {0} and {1} of the shareholders name {2} for the same days."
 SHARES_NOT_COMPLETE = "On {0} the shares of the shareholders add up to {1} %; ELSTER takes 99 to 100 % (rule 8931029 of the KSt 1)."
 
 SHARE_TOTAL_RANGE = (Decimal(99), HUNDRED)
 SHARE_PLACES = Decimal("0.0001")
-IDNR = re.compile("[0-9]{11}")
-WID_NR = re.compile("DE[0-9]{9}(-[0-9]{5})?")
 ELSTER_STEUERNUMMER = re.compile("[0-9]{4}0[0-9]{8}")
 
 
@@ -463,48 +413,6 @@ class ShareholderKind(StrEnum):
 	NATURAL_PERSON = "Natural Person"
 	CORPORATION = "Corporation"
 	PARTNERSHIP = "Business Partnership"
-
-
-def normalized_idnr(value: str | None, row: int) -> str | None:
-	"""The Identifikationsnummer of a shareholder without blanks, or None."""
-	compact = "".join((value or "").split())
-	if not compact:
-		return None
-	if not IDNR.fullmatch(compact):
-		raise SettingsError(NOT_AN_IDNR, row)
-	return compact
-
-
-def normalized_wid_nr(value: str | None, row: int) -> str | None:
-	"""The Wirtschafts-Identifikationsnummer of a shareholder without blanks and in capitals, or None: DE and nine
-	digits, with or without the five-digit Unterscheidungsmerkmal (§ 139c Abs. 1 AO), which the E-Bilanz takes and the
-	KSt 1 leaves out."""
-	compact = "".join((value or "").split()).upper()
-	if not compact:
-		return None
-	if not WID_NR.fullmatch(compact):
-		raise SettingsError(NOT_A_WID_NR, row)
-	return compact
-
-
-def elster_tax_number(value: str | None, state: str | None, row: int) -> str | None:
-	"""The 13-digit Steuernummer of a shareholder for ELSTER: from the number as the Finanzamt of ``state`` issued
-	it, or, without a state, the 13-digit form itself. None without a number."""
-	number = (value or "").strip()
-	if not number:
-		return None
-	if state:
-		code = STATE_CODES.get(state)
-		if code is None:
-			raise SettingsError(NOT_A_STATE, state)
-		try:
-			return to_elster(code, number)
-		except SteuernummerError:
-			raise SettingsError(NOT_A_STEUERNUMMER, row, SCHEMES[code].standard, state) from None
-	compact = "".join(number.split())
-	if not ELSTER_STEUERNUMMER.fullmatch(compact):
-		raise SettingsError(NOT_AN_ELSTER_STEUERNUMMER, row)
-	return compact
 
 
 @dataclass(frozen=True, slots=True)
@@ -972,11 +880,6 @@ MESSAGES = (
 	NOT_A_SHARE,
 	NOT_A_NOMINAL_AMOUNT,
 	IDNR_OF_A_NATURAL_PERSON,
-	NOT_AN_IDNR,
-	NOT_A_WID_NR,
-	NOT_A_STATE,
-	NOT_A_STEUERNUMMER,
-	NOT_AN_ELSTER_STEUERNUMMER,
 	SHAREHOLDER_TWICE,
 	SHARES_NOT_COMPLETE,
 	DIRECTOR_ENDS_BEFORE_START,

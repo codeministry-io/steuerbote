@@ -8,7 +8,7 @@
 -#}
 {%- set annual = doc.annual_print() -%}
 {%- set form = doc.income_tax_print() -%}
-{%- set tax_office = frappe.db.get_value("VAT Return Settings", doc.company, "tax_office") -%}
+{%- set tax_office = annual.tax_office -%}
 {%- macro money(value) -%}{{ frappe.utils.fmt_money(value, 2, None, "#.###,##") }}{%- endmacro -%}
 {%- macro form_columns() -%}
 		<colgroup>

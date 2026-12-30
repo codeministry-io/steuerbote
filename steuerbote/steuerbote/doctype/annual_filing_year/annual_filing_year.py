@@ -17,7 +17,6 @@ class AnnualFilingYear(Document):
 		early_request_ust: DF.Date | None
 		exempt_264_3: DF.Check
 		exempt_264_3_reason: DF.SmallText | None
-		kleinunternehmer: DF.Check
 		no_vat_return: DF.Check
 		no_vat_return_note: DF.SmallText | None
 		no_vat_return_reason: DF.Literal[

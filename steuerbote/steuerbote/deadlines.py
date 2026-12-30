@@ -136,19 +136,31 @@ def extensions(company: str) -> tuple[deadlines.Extension, ...]:
 
 
 def annual_rules(company: str) -> deadlines.AnnualRules | None:
-	"""What the Annual Filing Settings of the company, its Fiscal Years and the day it was founded say about its
-	annual deadlines; None without the settings, which hold the Steuerberatung, the early orders and the size class of
-	each year."""
+	"""What the Annual Filing Settings of the company, its tax regime in ERP-Germany, its Fiscal Years and the day it
+	was founded say about its annual deadlines; None without the settings, which hold the Steuerberatung, the early
+	orders and the size class of each year."""
 	settings = settings_of(company)
 	if settings is None:
 		return None
 	return deadlines.AnnualRules(
 		years=settings.get_years(),
+		small_business=small_business_by_year(company, getdate().year + 1),
 		fiscal_year_ends=fiscal_year_ends(company),
 		size_history=settings.get_size_history(),
 		founded_on=_date(frappe.db.get_value("Company", company, "date_of_establishment")),
 		since=getdate(settings.creation),
 	)
+
+
+def small_business_by_year(company: str, last: int) -> dict[int, bool | None]:
+	"""Per year from the first of the annual filings through ``last``: whether the tax regime of the company makes it a
+	Kleinunternehmer on the first day of the year, None where the regime of that day is unknown."""
+	periods = company_identity.regimes(company)
+	found = {}
+	for year in range(annual.FIRST_YEAR, last + 1):
+		regime = company_identity.regime_on(periods, company_identity.year_day(year))
+		found[year] = None if regime is None else regime.small_business
+	return found
 
 
 def annual_deadline(company: str, kind: Kind, year: int, *, opening_balance: bool = False) -> date | None:

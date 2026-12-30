@@ -8,7 +8,6 @@
  "field_order": [
   "year",
   "advisor_prepares",
-  "kleinunternehmer",
   "no_vat_return",
   "no_vat_return_reason",
   "no_vat_return_note",
@@ -34,14 +33,6 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Prepared by a Steuerberatung"
-  },
-  {
-   "default": "0",
-   "description": "No Umsatzsteuererklärung for the year (§ 19 Abs. 1 UStG).",
-   "fieldname": "kleinunternehmer",
-   "fieldtype": "Check",
-   "in_list_view": 1,
-   "label": "Kleinunternehmer"
   },
   {
    "default": "0",

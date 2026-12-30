@@ -45,7 +45,7 @@ ECONOMIC_ID = "Economic ID"
 VAT_ID = "VAT ID"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
-RECEIVED_CONSIDERATION = "Received Consideration"
+RECEIVED = "Received Consideration"
 MANAGING_DIRECTOR = "Managing Director"
 GERMANY = "Germany"
 # The legal forms of ERP-Germany that Steuerbote files for, as the forms name them.
@@ -188,6 +188,25 @@ def tax_number_for_display(company: str, day: date, scope: Scope) -> TaxNumber |
 	return _tax_number(row)
 
 
+def filing_day(doc) -> date:
+	"""The day a filing asks its registration about: the last day of its period, else the first day of its year."""
+	if doc.get("to_date"):
+		return getdate(doc.get("to_date"))
+	return date(cint(doc.get("year")), 1, 1)
+
+
+def steuerbote_tax_number(doc, scope: str) -> dict:
+	"""For the print formats (jinja.methods): the Steuernummer of the scope, VAT or Income and Trade Taxes, that the
+	filing goes under, with its 13 digits and its Finanzamt; empty for a user who may not read permission level 1 of
+	Company or a company without one."""
+	if not doc or not doc.get("company") or not (doc.get("to_date") or doc.get("year")):
+		return {}
+	found = tax_number_for_display(doc.get("company"), filing_day(doc), Scope(scope))
+	if found is None:
+		return {}
+	return {"number": found.number, "elster": found.elster, "tax_office": found.tax_office}
+
+
 def _tax_number(row: dict | None) -> TaxNumber | None:
 	if not row or not cstr(row.get("elster_number")).strip():
 		return None
@@ -246,7 +265,7 @@ def regime_on(periods: tuple[RegimePeriod, ...], day: date) -> Regime | None:
 def _regime(row) -> Regime:
 	return Regime(
 		small_business=bool(cint(row.get("small_business"))),
-		received_consideration=row.get("vat_taxation") == RECEIVED_CONSIDERATION,
+		received_consideration=row.get("vat_taxation") == RECEIVED,
 		permanent_extension=bool(cint(row.get("permanent_extension"))),
 	)
 
@@ -289,13 +308,14 @@ def legal_status(company: str, *, disclosure: bool = False) -> str:
 
 
 def texts(company: str) -> dict[str, str | None]:
-	"""Gegenstand des Unternehmens, Ort der Geschäftsleitung and Ort des Sitzes as the forms take them."""
+	"""Gegenstand des Unternehmens, Ort der Geschäftsleitung and Ort des Sitzes as entered, refused where the forms would
+	not take them (the character set of ELSTER and the length of their fields)."""
 	identity = legal(company)
+	found = {fieldname: _text(identity.get(fieldname)) for fieldname in TEXTS}
 	with identity_errors(company):
-		return {
-			fieldname: rules.elster_text(_text(identity.get(fieldname)), _(label), length)
-			for fieldname, (label, length) in TEXTS.items()
-		}
+		for fieldname, (label, length) in TEXTS.items():
+			rules.elster_text(found[fieldname], _(label), length)
+	return found
 
 
 def register(company: str) -> dict[str, str]:

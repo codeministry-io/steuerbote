@@ -9,22 +9,4 @@ frappe.ui.form.on("Annual Filing Settings", {
 			},
 		}));
 	},
-
-	refresh(frm) {
-		if (frm.has_perm("write")) {
-			frm.add_custom_button(__("Take Address"), () => take_address(frm, false));
-		}
-	},
-
-	company(frm) {
-		// The proposal shows before the first save, so that the user checks the split house number.
-		const address = ["street", "house_number", "postal_code", "city"];
-		if (frm.is_new() && frm.doc.company && address.every((field) => !frm.doc[field])) {
-			take_address(frm, true);
-		}
-	},
 });
-
-function take_address(frm, quiet) {
-	frm.call("fill_address", { quiet }).then(() => frm.dirty());
-}

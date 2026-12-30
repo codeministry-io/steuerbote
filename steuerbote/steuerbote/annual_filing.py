@@ -26,9 +26,10 @@ the same way, so AnnualFiling generalises the rules of the VAT Return and the Zu
   Berichtigung of its own. A Berichtigung that is filed, and the amendment of a cancelled Jahresabschluss, replace the
   filings of their key.
 - A document that goes to ELSTER keeps all but its remarks after an accepted Senden or one whose outcome is unknown
-  (Transmittable.refuse_changes_after_sending). Its envelope takes the Steuernummer of elster_tax_number, that of the
-  Annual Filing Settings for the KSt, the GewSt and the E-Bilanz where they have one, and the DatenLieferant of
-  nutzdaten_datenlieferant for the E-Bilanz; the Vorsatz of an Erklärung carries the copyright notice of the ERiC
+  (Transmittable.refuse_changes_after_sending). Its envelope takes the Steuernummer of elster_tax_number, the one
+  the company's tax registrations in ERP-Germany hold for the Körperschaft- and Gewerbesteuer for the KSt, the GewSt
+  and the E-Bilanz and the one for the Umsatzsteuer otherwise, each on the last day of the period, and the
+  DatenLieferant of nutzdaten_datenlieferant for the E-Bilanz; the Vorsatz of an Erklärung carries the copyright notice of the ERiC
   Settings (vorsatz).
 
 The print formats of the annual documents share the parts in templates/includes/annual_filing, which read
@@ -60,8 +61,7 @@ from steuerbote.jahresmeldung.lifecycle import (
 	Problem,
 	Status,
 )
-from steuerbote.steuerbote import guards
-from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.elster_transmission.elster_transmission import (
 	EXTERN,
@@ -88,7 +88,7 @@ REVISION_STATUS_FIELD = "revision_status"
 FILED_THROUGH_ERIC = "eric"
 SETTINGS_DOCTYPE = "VAT Return Settings"
 # The Steuernummer of the Körperschaft- and the Gewerbesteuererklärung and of the E-Bilanz may differ from the one of
-# the Umsatzsteuer (Annual Filing Settings.income_tax_number).
+# the Umsatzsteuer: ERP-Germany's tax registrations hold one per scope (company_identity.Scope).
 INCOME_TAX_DATENARTEN = frozenset({"KSt", "GewSt", "Bilanz"})
 GERMANY_IN_GERMAN = "Deutschland"
 RECALCULATE = "SB-NEU-BERECHNEN"
@@ -615,7 +615,7 @@ class AnnualFiling(Filing):
 
 	def annual_print(self) -> dict[str, Any]:
 		"""What the shared includes of the print formats read (templates/includes/annual_filing)."""
-		tax_number, elster_tax_number = self.tax_numbers()
+		shown = self.shown_tax_number()
 		columns = self.LINE_COLUMNS
 		shown = printed_findings(
 			self.get(FINDINGS_TABLE) or (), all_hints=bool(cint(frappe.form_dict.get("all_hints")))
@@ -628,8 +628,9 @@ class AnnualFiling(Filing):
 		return {
 			"accounts": self.LIFECYCLE.submitted_by_hand,
 			"mein_elster": self.transmits and MEIN_ELSTER in self.FILED_OUTSIDE,
-			"tax_number": tax_number,
-			"elster_tax_number": elster_tax_number,
+			"tax_number": shown.number if shown else None,
+			"elster_tax_number": shown.elster if shown else None,
+			"tax_office": shown.tax_office if shown else None,
 			"findings": shown["findings"],
 			"errors": shown["errors"],
 			"hint_kinds": shown["hint_kinds"],
@@ -647,41 +648,31 @@ class AnnualFiling(Filing):
 			],
 		}
 
-	def tax_numbers(self) -> tuple[str | None, str | None]:
-		"""The Steuernummer of the document as the Finanzamt gave it and in the 13 digits of ELSTER."""
-		if self._income_tax_number():
-			settings = settings_of(self.company)
-			if settings and settings.elster_income_tax_number:
-				return settings.income_tax_number, settings.elster_income_tax_number
-		values = (
-			frappe.db.get_value(SETTINGS_DOCTYPE, self.company, ["tax_number", "elster_tax_number"]) or ()
-		)
-		return tuple(values) if values else (None, None)
+	def tax_scope(self) -> company_identity.Scope:
+		"""The scope of the Steuernummer the document goes under: the income taxes for KSt, GewSt and E-Bilanz, the
+		Umsatzsteuer otherwise."""
+		return company_identity.Scope.INCOME if self._income_tax_number() else company_identity.Scope.VAT
+
+	def shown_tax_number(self) -> company_identity.TaxNumber | None:
+		"""The Steuernummer of the document as the print shows it: nothing for a user who may not read the tax
+		registrations of the company."""
+		return company_identity.tax_number_for_display(self.company, getdate(self.to_date), self.tax_scope())
 
 	# Transmittable.
 
 	def elster_tax_number(self) -> str:
-		"""The 13-digit Steuernummer the Erklärung or the E-Bilanz goes under: that of the Annual Filing Settings for the
-		Körperschaft- and the Gewerbesteuererklärung and the E-Bilanz when they have one, else that of the VAT Return
-		Settings."""
-		_, number = self.tax_numbers()
-		if not number:
-			frappe.throw(
-				_("The VAT Return Settings of {0} have no ELSTER Steuernummer.").format(self.company)
-			)
-		return number
+		"""The 13-digit Steuernummer the Erklärung or the E-Bilanz goes under, on the last day of its period: the one of
+		the company's tax registrations for the income taxes for the Körperschaft- and the Gewerbesteuererklärung and
+		the E-Bilanz, for the Umsatzsteuer otherwise, each falling back to the one for all taxes."""
+		return company_identity.required_tax_number(
+			self.company, getdate(self.to_date), self.tax_scope()
+		).elster
 
 	def nutzdaten_datenlieferant(self) -> str | None:
 		"""The DatenLieferant of the NutzdatenHeader of the E-Bilanz in its ten parts (ERiC-Entwicklerhandbuch 44.3.6.0,
-		Kap. 9.7.1): the name of the company and its address from the Annual Filing Settings, phone and email from the
+		Kap. 9.7.1): the name of the company and its address for tax returns from ERP-Germany, phone and email from the
 		Datenlieferant of the VAT Return Settings, and Germany as Deutschland, as the example there writes it."""
-		settings = settings_of(self.company)
-		if settings is None:
-			frappe.throw(
-				_("Enter the Annual Filing Settings of {0} first.").format(escape_html(self.company)),
-				title=_("Annual Filing Settings"),
-			)
-		address = settings.get_address()
+		address = company_identity.address(self.company)
 		contact = frappe.db.get_value(SETTINGS_DOCTYPE, self.company, ["phone", "email"], as_dict=True) or {}
 		parts = {
 			"name": frappe.db.get_value("Company", self.company, "company_name") or self.company,
@@ -706,15 +697,9 @@ class AnnualFiling(Filing):
 
 	def vorsatz(self) -> elster_vorsatz.Vorsatz:
 		"""The Vorsatz of an Erklärung (steuerbote/elster/vorsatz.py): the Steuernummer of elster_tax_number, the name of
-		the company and its address from the Annual Filing Settings as the Absender, and the copyright notice of the ERiC
-		Settings."""
-		settings = settings_of(self.company)
-		if settings is None:
-			frappe.throw(
-				_("Enter the Annual Filing Settings of {0} first.").format(escape_html(self.company)),
-				title=_("Annual Filing Settings"),
-			)
-		address = settings.get_address()
+		the company and its address for tax returns from ERP-Germany as the Absender, and the copyright notice of the
+		ERiC Settings."""
+		address = company_identity.address(self.company)
 		with xml_errors(_("ELSTER Transmission")):
 			return elster_vorsatz.Vorsatz(
 				steuernummer=self.elster_tax_number(),

@@ -63,7 +63,7 @@ from steuerbote.jahresmeldung import findings as annual_findings
 from steuerbote.jahresmeldung.findings import Finding, Severity
 from steuerbote.jahresmeldung.lifecycle import Event
 from steuerbote.jahresmeldung.overrides import OverrideError, to_amount
-from steuerbote.steuerbote import guards
+from steuerbote.steuerbote import company_identity, guards
 from steuerbote.steuerbote.annual_filing import FINDINGS_TABLE, RECALCULATE, AnnualFiling, Calculation
 from steuerbote.steuerbote.deadlines import annual_deadline
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
@@ -181,10 +181,10 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 
 	def compute(self) -> Calculation:
 		"""Berechnen: the E-Bilanz of the Wirtschaftsjahr from the books, the assets and the settings."""
-		settings = self._settings()
+		legal_form = self._legal_form()
 		view = eric_settings.taxonomy_view(self.taxonomy_version, View.FISCAL)
 		unchanged, detail = ebilanz_sources.taxonomy_check(self.taxonomy_version)
-		structure = self._structure(settings, view)
+		structure = self._structure(legal_form, view)
 		mapping = self._mapping()
 		purpose = bridge.purpose_of(self.accounting_standard)
 		book = self._book()
@@ -214,7 +214,7 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 				equity=self._equity_changes(previous, founding, booked),
 				first_year=first_year,
 			)
-		ebilanz = instance.build(structure, self._master(settings, first_year), sources)
+		ebilanz = instance.build(structure, self._master(first_year), sources)
 		accounts = self._annual_accounts()
 		found = (
 			*bridge.taxonomy_finding(self.taxonomy_version, unchanged, detail),
@@ -391,9 +391,9 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 	def stored_ebilanz(self) -> EBilanz:
 		"""The E-Bilanz as the document holds it, for the Nutzdaten and the XBRL file; refused where it no longer gives
 		the amounts the positions store or has no instance."""
-		settings = self._settings()
+		legal_form = self._legal_form()
 		view = eric_settings.taxonomy_view(self.taxonomy_version, View.FISCAL)
-		structure = self._structure(settings, view)
+		structure = self._structure(legal_form, view)
 		with core_errors():
 			sources = bridge.sources_of(
 				structure,
@@ -408,9 +408,7 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 				),
 				first_year=bool(cint(self.first_fiscal_year)),
 			)
-		ebilanz = instance.build(
-			structure, self._master(settings, bool(cint(self.first_fiscal_year))), sources
-		)
+		ebilanz = instance.build(structure, self._master(bool(cint(self.first_fiscal_year))), sources)
 		differences = bridge.differences(ebilanz, self._rows(self.LINES))
 		if differences:
 			concept, stored, given = differences[0]
@@ -441,10 +439,10 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 
 	# Berechnen.
 
-	def _structure(self, settings, view: Taxonomy) -> Structure:
+	def _structure(self, legal_form: str, view: Taxonomy) -> Structure:
 		with core_errors():
 			case = bridge.case_of(
-				settings.legal_form,
+				legal_form,
 				getdate(self.from_date),
 				getdate(self.to_date),
 				self.statement_type,
@@ -644,10 +642,9 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 				adjustments=self.bvv_capital_adjustments,
 			)
 
-	def _master(self, settings, first_year: bool):
+	def _master(self, first_year: bool):
 		return ebilanz_sources.master_data(
 			self.company,
-			settings,
 			revision_status=self.revision_status,
 			previous_fiscal_year=None
 			if first_year
@@ -661,16 +658,23 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 		founded = date_of_establishment(self.company)
 		return founded is not None and getdate(self.from_date) <= founded <= getdate(self.to_date)
 
-	def _settings(self):
-		settings = settings_of(self.company)
-		if settings is None or not settings.legal_form:
+	def _legal_form(self) -> str:
+		"""The legal form of the company in ERP-Germany, GmbH or UG, which the E-Bilanz needs with the Annual Filing
+		Settings."""
+		if settings_of(self.company) is None:
 			frappe.throw(
-				_("Enter the Annual Filing Settings of {0} with its legal form first.").format(
-					escape_html(self.company)
-				),
+				_("Enter the Annual Filing Settings of {0} first.").format(escape_html(self.company)),
 				title=_("Annual Filing Settings"),
 			)
-		return settings
+		form = company_identity.legal_form(self.company)
+		if form is None:
+			frappe.throw(
+				_("The company {0} has no legal form.").format(escape_html(self.company))
+				+ " "
+				+ _(company_identity.MAINTAIN).format(escape_html(self.company)),
+				title=_("Legal and Tax"),
+			)
+		return form.value
 
 	def _book(self) -> str | None:
 		with core_errors():

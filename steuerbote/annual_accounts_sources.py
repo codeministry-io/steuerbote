@@ -10,7 +10,8 @@
 - The hierarchy the statement sums the balances up along: the calculation of the Bilanz and of the GuV in the
   commercial view of the same taxonomy (Taxonomy.parents), „Einzelabschluss“, whose positions the schemes of
   steuerbote/hgb/schemes.py name.
-- The Annual Filing Settings of the company and its name and founding.
+- The Annual Filing Settings of the company and its name and founding; its register, address and Geschäftsführer come
+  from its identity in ERP-Germany (steuerbote/steuerbote/company_identity.py).
 """
 
 from dataclasses import dataclass
@@ -52,8 +53,8 @@ class Sources:
 
 
 def settings(company: str) -> AnnualFilingSettings:
-	"""The Annual Filing Settings of the company, which the Jahresabschluss needs for its register data, its
-	Geschäftsführer and its size."""
+	"""The Annual Filing Settings of the company, which the Jahresabschluss needs for its finance book, its closing
+	account and its size."""
 	found = settings_of(company)
 	if found is None:
 		frappe.throw(

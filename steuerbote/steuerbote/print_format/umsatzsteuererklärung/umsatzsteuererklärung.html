@@ -8,7 +8,7 @@
 -#}
 {%- set annual = doc.annual_print() -%}
 {%- set form = doc.annual_vat_print() -%}
-{%- set tax_office = frappe.db.get_value("VAT Return Settings", doc.company, "tax_office") -%}
+{%- set tax_office = annual.tax_office -%}
 {%- set causes = {"No Difference": "kein Unterschied", "Late Postings": "spätere Buchungen", "Corrections without Posting": "Korrekturen ohne Buchung", "Late Postings and Corrections": "spätere Buchungen und Korrekturen", "Not Filed": "nicht abgegeben"} -%}
 {%- macro money(value) -%}{{ frappe.utils.fmt_money(value, 2, None, "#.###,##") }}{%- endmacro -%}
 {%- macro day(value) -%}{{ frappe.utils.formatdate(value, "dd.MM.yyyy") if value else "" }}{%- endmacro -%}

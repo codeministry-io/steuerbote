@@ -55,6 +55,7 @@ from steuerbote.jahresmeldung.lifecycle import Event
 from steuerbote.jahresmeldung.overrides import to_amount
 from steuerbote.ledger import account_names, closing_balances
 from steuerbote.setup import start
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.annual_filing import FINDINGS_TABLE, RECALCULATE, AnnualFiling, Calculation
 from steuerbote.steuerbote.deadlines import annual_deadline
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
@@ -138,8 +139,9 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			)
 			named, vouchers = bridge.journal_entry_lines(lines)
 			journal_entries = reconciliation.journal_entries(year, named, mapping, vouchers)
-		year_settings = self._year_settings()
-		kleinunternehmer = bool(year_settings and year_settings.kleinunternehmer)
+		regime_day = company_identity.year_day(year)
+		regime = company_identity.regime(self.company, regime_day)
+		kleinunternehmer = bool(regime and regime.small_business)
 		values: dict[str, Any] = {
 			"soll_voranmeldungen": found_soll.voranmeldungen,
 			"soll_credited": found_soll.credited,
@@ -163,6 +165,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 				(
 					*bridge.start_findings(year, prior_filings.books_start(self.company)),
 					*bridge.own_findings(result, annual_split, kleinunternehmer),
+					*regime_findings(self.company, regime_day, regime),
 					*bridge.release_findings(released, year),
 					*bridge.prior_payment_findings(paid_before, year),
 					*result.findings,
@@ -385,7 +388,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		statements["kz136"] = getdate(self.kz136) if self.kz136 else None
 		details = bridge.details(
 			year,
-			ustjahr_sources.company(self.company),
+			ustjahr_sources.company(self.company, year),
 			statements,
 			correction=bool(cint(self.is_correction)),
 			began=date_of_establishment(self.company),
@@ -474,3 +477,28 @@ def _released(
 	balances = carried.carried_balances(closing_balances(company, date(year, 12, 31), candidates), lines)
 	found = carried.releases(result.unmapped, lines, balances, timing)
 	return replace(result, unmapped=carried.still_blocked(result.unmapped, found)), found
+
+
+def regime_findings(company: str, day: date, regime: company_identity.Regime | None) -> tuple[Finding, ...]:
+	"""An error where the tax regime of the company on the first day of the year is unknown, since the return does not
+	assume whether the company is a Kleinunternehmer, and where it taxes by received consideration, which the return
+	does not compute (Kz 133 states vereinbarte Entgelte)."""
+	if regime is None:
+		return (
+			Finding(
+				"SB-BESTEUERUNG-UNBEKANNT",
+				Severity.ERROR,
+				company_identity.REGIME_UNKNOWN,
+				(company, f"{day:%d.%m.%Y}"),
+			),
+		)
+	if regime.received_consideration:
+		return (
+			Finding(
+				"SB-IST-VERSTEUERUNG",
+				Severity.ERROR,
+				company_identity.RECEIVED_CONSIDERATION,
+				(company, f"{day:%d.%m.%Y}"),
+			),
+		)
+	return ()

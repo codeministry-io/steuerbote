@@ -15,7 +15,7 @@
   Entries that the Voranmeldung leaves out, since a payment is one whatever the flag says.
 - The day of the switch to the Regelbesteuerung, Kz 70 of the filed Voranmeldungen, for Kz 136 of the return.
 - What section A of the form says of the company (company), and the Steuerberatung of a year it takes part in
-  (advisor), from the Company, the VAT Return Settings and the Annual Filing Settings.
+  (advisor), from the Company and its identity in ERP-Germany, the VAT Return Settings and the Annual Filing Settings.
 - The Umsatzerlöse of the year the return is compared with (annual_revenue): those of the festgestellter
   Jahresabschluss, else those of the filed E-Bilanz.
 """
@@ -37,6 +37,7 @@ from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.jahresmeldung import documentation
 from steuerbote.jahresmeldung.lifecycle import Status
 from steuerbote.jahresmeldung.overrides import to_amount
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge, revenue
 from steuerbote.steuerbote.doctype.vat_return.vat_return import DOCTYPE as VAT_RETURN
@@ -153,8 +154,10 @@ def switch_to_regelbesteuerung(company: str, year: int) -> date | None:
 
 
 def sondervorauszahlung(settings, year: int) -> Decimal:
-	"""The Sondervorauszahlung of the year in the VAT Return Settings, in a year with Dauerfristverlängerung."""
-	return to_amount(settings.sondervorauszahlung(year)) if settings.has_dauerfrist(year) else ZERO
+	"""The Sondervorauszahlung of the year in the VAT Return Settings, in a year whose tax regime in ERP-Germany has the
+	Dauerfristverlängerung on its first day; nothing where it has none or is unknown, which the return reports."""
+	regime = company_identity.regime(settings.company, company_identity.year_day(year))
+	return to_amount(settings.sondervorauszahlung(year)) if regime and regime.permanent_extension else ZERO
 
 
 def payment_lines(
@@ -212,19 +215,16 @@ def payment_lines(
 	]
 
 
-def company(name: str) -> bridge.Company:
-	"""Section A of the form: the name of the company, the W-IdNr., phone and email of the VAT Return Settings, and
-	the Art des Unternehmens and the address of the Annual Filing Settings, where the company has them."""
-	settings = settings_of(name)
-	contact = (
-		frappe.db.get_value(SETTINGS_DOCTYPE, name, ["wid_nr", "phone", "email"], as_dict=True)
-		or frappe._dict()
-	)
+def company(name: str, year: int) -> bridge.Company:
+	"""Section A of the form: the name of the company, phone and email of the VAT Return Settings, and the W-IdNr. on
+	the last day of the year, the Art des Unternehmens and the address for tax returns from the identity of the company
+	in ERP-Germany (steuerbote/steuerbote/company_identity.py)."""
+	contact = frappe.db.get_value(SETTINGS_DOCTYPE, name, ["phone", "email"], as_dict=True) or frappe._dict()
 	return bridge.Company(
 		name=frappe.db.get_value("Company", name, "company_name") or name,
-		wid_nr=contact.wid_nr,
-		business_purpose=settings.business_purpose if settings else None,
-		address=settings.get_address() if settings else None,
+		wid_nr=company_identity.economic_id(name, date(year, 12, 31)),
+		business_purpose=company_identity.texts(name)["business_purpose"],
+		address=company_identity.address(name),
 		phone=contact.phone,
 		email=contact.email,
 	)
