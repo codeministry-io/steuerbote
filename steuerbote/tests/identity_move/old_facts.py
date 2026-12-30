@@ -9,8 +9,8 @@ small business in 2027 and not in 2026; the first company has the Dauerfristverl
 Sondervorauszahlung, as the seed gives it, and none in 2027. The shareholder of the company of the income taxes gets a
 Steuernummer and an Identifikationsnummer, its Betriebsstätte a Hebenummer. Three companies come with it: one that
 filed only Voranmeldungen and never stated its Kleinunternehmer status (its regime stays unknown after the move), one
-founded on 1 May of the year that files monthly from May with the Dauerfristverlängerung and a draft Voranmeldung for
-May, and a holding whose VAT Return Settings name only the Bundesland and whose Annual Filing Settings hold its
+founded on 1 July of the year that files monthly from July, where a change of the filing period may start, with the
+Dauerfristverlängerung and a draft Voranmeldung for July, and a holding whose VAT Return Settings name only the Bundesland and whose Annual Filing Settings hold its
 Steuernummer for Körperschaft- and Gewerbesteuer. Every company with VAT Return Settings but the first of these three
 states its status for the year and the next. A change of the tax office cannot be expressed in 0.16.3, which held one
 Steuernummer per kind without validity. Every number is invented.
@@ -31,7 +31,7 @@ SHAREHOLDER_IDNR = "11234567890"
 HEBENUMMER = "4711"
 NO_STATUS_COMPANY = "Steuerbote E2E Ohne Status GmbH"
 FOUNDED_COMPANY = "Steuerbote E2E Gründung GmbH"
-FOUNDED_ON = f"{data.YEAR}-05-01"
+FOUNDED_ON = f"{data.YEAR}-07-01"
 HOLDING_COMPANY = "Steuerbote E2E Holding GmbH"
 
 
@@ -67,7 +67,7 @@ def founded_in_the_year() -> None:
 	make_company(FOUNDED_COMPANY, "STE2F")
 	frappe.db.set_value("Company", FOUNDED_COMPANY, "date_of_establishment", FOUNDED_ON)
 	if not frappe.db.exists("VAT Return Settings", FOUNDED_COMPANY):
-		make_settings(FOUNDED_COMPANY, [(data.YEAR, "monthly", 5)], [(data.YEAR, True, "0.00")])
+		make_settings(FOUNDED_COMPANY, [(data.YEAR, "monthly", 7)], [(data.YEAR, True, "0.00")])
 	if not frappe.db.exists("VAT Return", {"company": FOUNDED_COMPANY}):
 		frappe.get_doc(
 			{
@@ -75,7 +75,7 @@ def founded_in_the_year() -> None:
 				"company": FOUNDED_COMPANY,
 				"year": data.YEAR,
 				"rhythm": "monthly",
-				"period_index": 5,
+				"period_index": 7,
 			}
 		).insert(ignore_permissions=True)
 
