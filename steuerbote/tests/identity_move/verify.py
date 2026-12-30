@@ -9,6 +9,7 @@ Every failed expectation is named; the run raises after all of them, naming fiel
 from datetime import date
 
 import frappe
+from frappe.utils import getdate
 
 from steuerbote.tests.e2e import data
 from steuerbote.tests.identity_move import old_facts
@@ -255,11 +256,12 @@ def unknown_regime_holds() -> list[str]:
 def holding() -> list[str]:
 	company = frappe.get_doc("Company", old_facts.HOLDING_COMPANY)
 	numbers = [
-		(row.scope, row.number, row.elster_number, row.state)
+		(row.scope, row.number, row.elster_number, row.state, row.valid_from)
 		for row in company.tax_registrations
 		if row.kind == "Tax Number"
 	]
 	problems: list[str] = []
+	# The Date of Establishment is the first day, also where it lies before anything Steuerbote held.
 	_expect(
 		problems,
 		f"{company.name}: Steuernummer for the income taxes without a VAT number",
@@ -270,6 +272,7 @@ def holding() -> list[str]:
 				old_facts.INCOME_TAX_NUMBER,
 				old_facts.INCOME_ELSTER_TAX_NUMBER,
 				"Bayern",
+				getdate(old_facts.HOLDING_ESTABLISHED),
 			)
 		],
 	)

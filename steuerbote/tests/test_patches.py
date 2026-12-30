@@ -487,6 +487,21 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		self.assertEqual(deadlines.waiting_notes(MOVE_COMPANY), ())
 		self.assertFalse(identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY)).urgent)
 
+	def test_many_waiting_companies_are_named_once(self):
+		"""With several companies skipped, the step of a waiting company names its own reasons once and the others in
+		one note, each company once."""
+		self.addCleanup(identity_upgrade._store_not_moved, {})
+		others = ["Steuerbote Test Zweite GmbH", "Steuerbote Test Dritte GmbH"]
+		identity_upgrade._store_not_moved(
+			{MOVE_COMPANY: ["refused", "refused"], **{other: ["refused"] for other in others}}
+		)
+		result = identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY))
+		own, rest = result.notes
+		self.assertEqual(own.values, (MOVE_COMPANY, "refused"))
+		self.assertEqual(rest.values, (", ".join(sorted(others)),))
+		other = identity_upgrade.check_setup(frappe._dict(company=others[0]))
+		self.assertEqual([note.values[-1].count(MOVE_COMPANY) for note in other.notes[1:]], [1])
+
 	def test_runs_after_the_model_sync_and_not_after_migrate(self):
 		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
 		self.assertNotIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))

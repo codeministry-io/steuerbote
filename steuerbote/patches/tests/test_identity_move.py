@@ -138,7 +138,10 @@ class RegistrationsTest(TestCase):
 	def test_one_steuernummer_goes_under_all_taxes_with_the_w_idnr(self):
 		found = plan(old(), Target())
 		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
-		self.assertIn("derived, not copied: valid from 1 January", VALID_FROM_DERIVED.text("Muster GmbH"))
+		self.assertIn(
+			"derived, not copied: valid from the Date of Establishment",
+			VALID_FROM_DERIVED.text("Muster GmbH"),
+		)
 		rows = found.rows["tax_registrations"]
 		self.assertEqual(
 			rows,
@@ -333,9 +336,12 @@ class HelpersTest(TestCase):
 		self.assertEqual(move.first_day([2027, None, 2025], 2024), date(2025, 1, 1))
 		self.assertEqual(move.first_day([], 2024), date(2024, 1, 1))
 
-	def test_the_first_day_of_a_company_founded_later_is_its_date_of_establishment(self):
+	def test_the_date_of_establishment_is_the_first_day_whenever_it_is_set(self):
+		"""One rule for the derived first day of every app's data move: the Date of Establishment where set, also when
+		it is earlier than the first record, else 1 January of the year of the earliest record."""
 		self.assertEqual(move.first_day([2026], 2026, date(2026, 5, 12)), date(2026, 5, 12))
-		self.assertEqual(move.first_day([2026], 2026, date(2019, 3, 1)), date(2026, 1, 1))
+		self.assertEqual(move.first_day([2026], 2026, date(2019, 3, 1)), date(2019, 3, 1))
+		self.assertEqual(move.first_day([2026], 2026, None), date(2026, 1, 1))
 
 	def test_notes_name_no_value(self):
 		self.assertEqual(
