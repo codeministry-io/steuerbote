@@ -9,6 +9,7 @@ from steuerbote.patches.identity_move import (
 	DERIVED,
 	NOT_AN_OPTION,
 	TO_RECORD,
+	VAT_ID_KEPT,
 	Note,
 	Old,
 	Target,
@@ -101,7 +102,7 @@ class FieldsTest(TestCase):
 		self.assertNotIn("tax_id", found.fields)
 		self.assertEqual(
 			found.notes,
-			[Note(CONFLICT, "registered_office"), Note(CONFLICT, "tax_id"), VALID_FROM_DERIVED],
+			[Note(CONFLICT, "registered_office"), Note(VAT_ID_KEPT, "tax_id"), VALID_FROM_DERIVED],
 		)
 
 	def test_a_register_court_that_the_select_lacks_is_named_not_written(self):
@@ -339,3 +340,87 @@ class HelpersTest(TestCase):
 			"Kleinunternehmer status for the year, so its regime stays unknown and each filing of the year says so.",
 		)
 		self.assertIn("by hand", Note(NOT_AN_OPTION, "register_court").text("Muster GmbH"))
+
+
+class OwnVatIdTest(TestCase):
+	def test_a_different_own_vat_id_stays_readable_and_the_note_says_what_stops(self):
+		found = plan(old(), Target(fields={"tax_id": "123/456/78901"}))
+		self.assertNotIn("tax_id", found.fields)
+		self.assertIn(Note(VAT_ID_KEPT, "tax_id"), found.notes)
+		text = Note(VAT_ID_KEPT, "tax_id").text("Muster GmbH")
+		self.assertIn("Zusammenfassende Meldung", text)
+		self.assertIn("database column ust_idnr of the VAT Return Settings", text)
+		self.assertNotIn("DE123456788", text)
+
+	def test_it_goes_to_the_vat_id_registration_once_erp_germany_offers_one(self):
+		found = plan(old(), Target(fields={"tax_id": "123/456/78901"}, vat_id_registration=True))
+		rows = [row for row in found.rows["tax_registrations"] if row["kind"] == "VAT ID"]
+		self.assertEqual(rows, [{"kind": "VAT ID", "number": "DE123456788", "valid_from": DAY}])
+		self.assertNotIn(Note(VAT_ID_KEPT, "tax_id"), found.notes)
+
+	def test_a_vat_id_registration_the_company_has_is_kept_or_a_conflict(self):
+		same = [{"kind": "VAT ID", "number": "de123456788"}]
+		other = [{"kind": "VAT ID", "number": "DE999999999"}]
+		for present, conflict in ((same, False), (other, True)):
+			target = Target(
+				fields={"tax_id": "123/456/78901"},
+				tables={"tax_registrations": present},
+				vat_id_registration=True,
+			)
+			found = plan(old(), target)
+			with self.subTest(conflict=conflict):
+				self.assertNotIn("VAT ID", [row["kind"] for row in found.rows.get("tax_registrations", [])])
+				self.assertEqual(Note(CONFLICT, "tax_registrations") in found.notes, conflict)
+
+
+INCOME = {**ANNUAL, "income_tax_number": "181/815/08155", "elster_income_tax_number": "9181081508155"}
+
+
+class IncomeOnlyTest(TestCase):
+	def test_the_number_for_the_income_taxes_counts_without_a_vat_number(self):
+		vat = {**VAT, "tax_number": None, "elster_tax_number": None, "wid_nr": None}
+		rows = plan(old(vat=vat, annual=INCOME), Target()).rows["tax_registrations"]
+		self.assertEqual(
+			[(row["scope"], row["state"], row["number"]) for row in rows],
+			[("Income and Trade Taxes", "Bayern", "181/815/08155")],
+		)
+
+	def test_without_vat_settings_the_bundesland_comes_from_the_13_digit_form(self):
+		found = plan(old(vat=None, annual=INCOME, income_state="Bayern"), Target())
+		(row,) = found.rows["tax_registrations"]
+		self.assertEqual((row["scope"], row["state"]), ("Income and Trade Taxes", "Bayern"))
+		self.assertIn(Note(DERIVED, "tax_registrations", detail=move.STATE_FROM_ELSTER), found.notes)
+
+
+class FilingYearsTest(TestCase):
+	def test_a_year_of_filings_without_a_status_is_to_be_recorded_and_comes_first(self):
+		found = plan(old(filing_years=[2026, 2027]), Target(fields={"registered_office": "Beispielstadt"}))
+		self.assertNotIn("tax_regimes", found.rows)
+		notes = move.ordered(found.notes)
+		self.assertEqual(
+			notes[:2],
+			[
+				Note(TO_RECORD, "tax_regimes", 2026, move.SMALL_BUSINESS_ROW),
+				Note(TO_RECORD, "tax_regimes", 2027, move.SMALL_BUSINESS_ROW),
+			],
+		)
+		self.assertTrue(all(note.kind != TO_RECORD for note in notes[2:]))
+
+	def test_a_year_of_filings_with_its_status_gets_its_row(self):
+		found = plan(old(filing_years=[2026], years=[{"year": 2026, "kleinunternehmer": 0}]), Target())
+		self.assertEqual([row["from_date"] for row in found.rows["tax_regimes"]], [date(2026, 1, 1)])
+
+
+class RefusalTest(TestCase):
+	def test_names_table_and_row_never_the_value(self):
+		self.assertEqual(
+			move.refusal("Muster GmbH", "Shareholders", 2, "tax_id_number.form"),
+			"Muster GmbH: ERP-Germany refuses a value that is no steuerliche Identifikationsnummer in row 2 of "
+			"Shareholders; enter it on the tab Legal and Tax of the company by hand.",
+		)
+		self.assertIn(
+			"Tax Registrations;", move.refusal("Muster GmbH", "Tax Registrations", None, "vat_id.form")
+		)
+		self.assertIn(
+			"(tax_number.new)", move.refusal("Muster GmbH", "Tax Registrations", 1, "tax_number.new")
+		)
