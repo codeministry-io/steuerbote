@@ -31,9 +31,9 @@ from steuerbote.ustva.obligations import PeriodRegime
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
 
-COMPANY = "Steuerbote Test Identität GmbH"
+COMPANY = "Steuerbote Test Identität Umsatzsteuer GmbH"
 STATES_COMPANY = "Steuerbote Test Bundesländer GmbH"
-ACCOUNTANT = "steuerbote-identitaet-buchhaltung@example.com"
+ACCOUNTANT = "steuerbote-identitaet-ust-buchhaltung@example.com"
 AFTER_2026 = "2027-01-04 09:00:00"
 ERIC_CHECK = "steuerbote.steuerbote.doctype.vat_return.transmission_adapter.steuernummer_valid"
 
@@ -68,7 +68,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		make_company(COMPANY, "STID")
+		make_company(COMPANY, "STIU")
 		cls.account = {
 			number: make_account(COMPANY, number, name, root_type)
 			for number, (name, root_type) in ACCOUNTS.items()
