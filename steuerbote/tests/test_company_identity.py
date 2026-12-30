@@ -270,24 +270,26 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		set_identity(COMPANY, tax_id=None)
 		self.assertIsNone(own_vat_id(COMPANY))
 
-	def test_the_antrag_records_the_extension_through_erp_germany_once_it_offers_the_function(self):
-		"""Seam RECORD_TAX_REGIME: with ERP-Germany's write function for sister apps the extension goes into the tax
-		regime from 1 January of the year on, past the user's permission on Company and with the filing as the reason;
-		without the function nothing is written."""
+	def test_the_antrag_records_the_extension_of_its_year_through_erp_germany(self):
+		"""ERP-Germany's write function for sister apps takes the extension for the calendar year, past the user's
+		permission on Company and with the filing and its day as the reason; an ERP-Germany without the function writes
+		nothing."""
 		import erp_germany.identity
 
-		self.assertFalse(hasattr(erp_germany.identity, company_identity.RECORD_TAX_REGIME))
-		self.assertEqual(
-			company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), company_identity.UNAVAILABLE
-		)
-		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True) as record:
+		self.assertTrue(hasattr(erp_germany.identity, company_identity.RECORD_TAX_REGIME))
+		with patch.object(company_identity, "_function", side_effect=AttributeError):
+			self.assertEqual(
+				company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"),
+				company_identity.UNAVAILABLE,
+			)
+		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME) as record:
 			self.assertEqual(
 				company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), company_identity.RECORDED
 			)
 		record.assert_called_once_with(
 			COMPANY,
 			date(2027, 1, 1),
-			None,
+			date(2027, 12, 31),
 			permanent_extension=True,
 			reason="DFV-2027-00001",
 			ignore_permissions=True,
@@ -298,22 +300,16 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		and rolled back to a savepoint, so the Antrag is filed either way."""
 		import erp_germany.identity
 
-		class Refused(Exception):
-			def __init__(self, code: str) -> None:
-				super().__init__(code)
-				self.code = code
-
 		for code in (company_identity.UNKNOWN_DAYS, company_identity.COMPANY_NOT_SAVED, "tax_regime.nothing"):
 			refusing = patch.object(
 				erp_germany.identity,
 				company_identity.RECORD_TAX_REGIME,
-				create=True,
-				side_effect=Refused(code),
+				side_effect=erp_germany.identity.TaxRegimeRefused(code, "refused"),
 			)
 			with self.subTest(code=code), refusing:
 				self.assertEqual(company_identity.record_extension(COMPANY, 2027, "DFV-2027-00001"), code)
 		broken = patch.object(
-			erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True, side_effect=KeyError("x")
+			erp_germany.identity, company_identity.RECORD_TAX_REGIME, side_effect=KeyError("x")
 		)
 		with broken:
 			self.assertEqual(

@@ -406,7 +406,7 @@ class TestRequireErpGermanyWithTheIdentity(IntegrationTestCase):
 				requirement.execute()
 			sentence = echo.call_args.args[0]
 			self.assertIn(state, sentence)
-			self.assertIn("0a7237057d519a80a8a95cf2ccaf32653eb5b1b4", sentence)
+			self.assertIn("362ba3940f002c32ce66f2e0590e71226483bf28", sentence)
 			self.assertIn("nothing has changed on the site", sentence)
 
 
@@ -451,10 +451,10 @@ class TestIdentityUpgrade(IntegrationTestCase):
 	def test_asks_erp_germany_to_create_its_fields_where_it_offers_the_function(self):
 		ensure = patch("frappe.get_attr", return_value=lambda: None)
 		with ensure as get_attr:
-			identity_upgrade._ensure_identity_fields()
+			identity_upgrade._ensure_identity_schema()
 		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_FIELDS)
-		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_fields")):
-			identity_upgrade._ensure_identity_fields()
+		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_schema")):
+			identity_upgrade._ensure_identity_schema()
 
 	def test_names_a_refused_value_by_table_and_row_never_the_value(self):
 		found = identity_move.Plan(

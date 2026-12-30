@@ -55,12 +55,11 @@ LEGAL_FORMS = {"GmbH": rules.LegalForm.GMBH, "UG (haftungsbeschränkt)": rules.L
 # The function a managing director signs the Jahresabschluss with, in the words of the German document, where the
 # officer row of ERP-Germany has no title of its own.
 DIRECTOR_FUNCTION = "Geschäftsführer"
-# Seam: the optional title of an officer row ("Geschäftsführerin"), which ERP-Germany adds; until the pinned ERP-Germany
-# has the field, a row holds no value under it and DIRECTOR_FUNCTION applies.
+# The optional title of an officer row of ERP-Germany, such as „Geschäftsführerin“; without one DIRECTOR_FUNCTION applies.
 OFFICER_TITLE = "officer_title"
-# Seam: ERP-Germany's write function for sister apps, with which filing the Antrag on form USt 1 H records the
-# Dauerfristverlängerung in the tax regime; until the pinned ERP-Germany has it, the Antrag shows a message instead.
-# Its refusals carry a code that starts with "tax_regime." (TaxRegimeRefused).
+# ERP-Germany's write function for sister apps, with which filing the Antrag on form USt 1 H records the
+# Dauerfristverlängerung in the tax regime; its refusals carry a code that starts with "tax_regime." (TaxRegimeRefused).
+# Where the installed ERP-Germany lacks it, the Antrag shows a message instead.
 RECORD_TAX_REGIME = "record_tax_regime"
 
 MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
@@ -337,11 +336,12 @@ RECORD_SAVEPOINT = "steuerbote_record_extension"
 
 
 def record_extension(company: str, year: int, reason: str) -> str:
-	"""Record the Dauerfristverlängerung from 1 January of the year on, until it is given up or revoked (§ 46 UStDV), in
-	the tax regime of the company through ERP-Germany's write function for sister apps (seam RECORD_TAX_REGIME):
-	record_tax_regime(company, from_date, to_date=None, *, permanent_extension=True, reason, ignore_permissions=True).
-	The filed Antrag is the fact, so the function writes past the user's permission on Company; ``reason`` names the
-	filing and its day for the comment ERP-Germany leaves on the company. Returns RECORDED, UNAVAILABLE while the
+	"""Record the Dauerfristverlängerung for the calendar year of the Antrag in the tax regime of the company through
+	ERP-Germany's write function for sister apps: record_tax_regime(company, 1 January, 31 December,
+	permanent_extension=True, reason, ignore_permissions=True). The year, not an open end: the regime holds a row per
+	year, and an open record would cover years nobody has recorded yet, which ERP-Germany refuses. The filed Antrag is
+	the fact, so the function writes past the user's permission on Company; ``reason`` names the filing and its day,
+	nothing else, for the comment ERP-Germany leaves on the company. Returns RECORDED, UNAVAILABLE while the
 	pinned ERP-Germany lacks the function, the code of a refusal (TaxRegimeRefused), or NOT_RECORDED for any other
 	failure. Nothing of it reaches the caller as an error, and the call runs in a savepoint that a failure rolls back:
 	the Antrag is filed either way. A failure is logged with the company, the year and the code, never a value."""
@@ -354,7 +354,7 @@ def record_extension(company: str, year: int, reason: str) -> str:
 		record(
 			company,
 			date(year, 1, 1),
-			None,
+			date(year, 12, 31),
 			permanent_extension=True,
 			reason=reason,
 			ignore_permissions=True,
@@ -638,21 +638,26 @@ def _shareholder_tax_number(row) -> str | None:
 	return elster
 
 
-# One small function per table that a filing reads over a span of time. ERP-Germany is to offer range functions for
-# them; until the pinned version has them, each reads the child table of the Company document, the other interface
-# ERP-Germany names.
+# One small function per table that a filing reads over a span of time, each through the range function of
+# ERP-Germany; the filings read every row (EVER) and apply the span of their period themselves. The rows come back
+# numbered in the order of their first day, as the messages of the rules name them.
+EVER = (date(1900, 1, 1), date(2999, 12, 31))
+
+
+def _numbered(rows: list[dict]) -> list:
+	return [frappe._dict(row, idx=number) for number, row in enumerate(rows, 1)]
 
 
 def _officer_rows(company: str) -> list:
-	return _rows(company, "officers")
+	return _numbered(_function(IDENTITY, "officers_between")(company, *EVER))
 
 
 def _shareholder_rows(company: str) -> list:
-	return _rows(company, "shareholders")
+	return _numbered(_function(IDENTITY, "shareholders_between")(company, *EVER, ignore_permissions=True))
 
 
 def _establishment_rows(company: str) -> list:
-	return _rows(company, "establishments")
+	return _numbered(_function(IDENTITY, "establishments_between")(company, *EVER, ignore_permissions=True))
 
 
 def _rows(company: str, table: str) -> list:

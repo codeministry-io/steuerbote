@@ -9,7 +9,7 @@ the model sync.
 
 Order. The patch require_erp_germany_with_the_identity stops bench migrate before anything changes where ERP-Germany
 or its identity is missing. after_migrate then requires every field and table it writes. Where they are missing it
-asks ERP-Germany to create them through its documented function ensure_identity_fields, where the installed version
+asks ERP-Germany to create them through its function erp_germany.install.ensure_identity_schema, where the installed version
 has it; where ERP-Germany runs its after_migrate after this app's (it comes later in the installed apps), the move
 waits for the next bench migrate and changes nothing; where it ran before and the fields are still missing, the
 installed ERP-Germany is too old, and bench migrate stops with what it needs. A marker in the defaults of the site
@@ -97,10 +97,10 @@ CHILD_DOCTYPES = (
 # The documents whose years are years of filings, whose tax regime the filings need.
 FILING_DOCUMENTS = ("VAT Return", "Recapitulative Statement", "VAT Return Extension")
 MARKER = "steuerbote_identity_moved"
-ENSURE_IDENTITY_FIELDS = "erp_germany.identity.ensure_identity_fields"
+ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
 MINIMUM = (
-	"ERP-Germany with the legal and tax identity of a company (main at 0a7237057d519a80a8a95cf2ccaf32653eb5b1b4 or a "
+	"ERP-Germany with the legal and tax identity of a company (main at 362ba3940f002c32ce66f2e0590e71226483bf28 or a "
 	"release that contains it)"
 )
 TOO_OLD = (
@@ -126,7 +126,7 @@ def after_migrate() -> None:
 		frappe.db.set_default(MARKER, "1")
 		return
 	if not identity_ready():
-		_ensure_identity_fields()
+		_ensure_identity_schema()
 	if not identity_ready():
 		if _owner_runs_later():
 			click.echo(NEXT_MIGRATE)
@@ -153,10 +153,11 @@ def identity_ready() -> bool:
 	)
 
 
-def _ensure_identity_fields() -> None:
-	"""ERP-Germany's documented function that creates its fields now, where the installed version has it."""
+def _ensure_identity_schema() -> None:
+	"""ERP-Germany's function that creates the fields and tables of the identity now (ensure_identity_schema, in review
+	at ERP-Germany), where the installed version has it."""
 	try:
-		ensure = frappe.get_attr(ENSURE_IDENTITY_FIELDS)
+		ensure = frappe.get_attr(ENSURE_IDENTITY_SCHEMA)
 	except AttributeError, ImportError:
 		return
 	ensure()

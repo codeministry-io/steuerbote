@@ -11,7 +11,13 @@ import frappe
 from steuerbote import identity_upgrade
 
 # What the identity of ERP-Germany offers, looked up by name; a version without the identity lacks them.
-FUNCTIONS = ("erp_germany.identity.tax_regimes", "erp_germany.tax_ids.validate")
+FUNCTIONS = (
+	"erp_germany.identity.tax_regimes",
+	"erp_germany.identity.officers_between",
+	"erp_germany.identity.shareholders_between",
+	"erp_germany.identity.establishments_between",
+	"erp_germany.tax_ids.validate",
+)
 MISSING = (
 	"Steuerbote now reads the legal and tax identity of a company from ERP-Germany, which this site {state}. Install or "
 	"update {minimum} (bench get-app, then bench --site <site> install-app erp_germany where it is not installed) and "
