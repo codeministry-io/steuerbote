@@ -676,7 +676,9 @@ class TestStatementTransmission(Transmitting, IntegrationTestCase):
 						patch("frappe.enqueue") as enqueue,
 						self.assertRaisesRegex(
 							frappe.ValidationError,
-							re.escape(f"Enter the own USt-IdNr. of {COMPANY} in the field VAT ID"),
+							re.escape(
+								f"Enter the own USt-IdNr. of {COMPANY} as a tax registration of the kind VAT ID"
+							),
 						),
 					):
 						doc.transmit("validate")

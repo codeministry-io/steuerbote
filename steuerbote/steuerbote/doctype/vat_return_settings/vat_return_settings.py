@@ -261,10 +261,14 @@ def vat_id_in_doubt(company: str) -> bool:
 	"""Whether the own USt-IdNr. an operator entered in Steuerbote 0.16 differs from the one ERP-Germany gives today. The
 	move writes the entered number into a VAT ID registration, and then the two agree; they differ only where the move
 	reported a conflict (the company named another one). While they differ, own_vat_id gives none."""
-	entered = identity_upgrade.old_entered_vat_id(company)
+	entered = _compact_vat_id(identity_upgrade.old_entered_vat_id(company))
 	if not entered:
 		return False
-	return entered != "".join(cstr(company_identity.vat_id(company, getdate())).split()).upper()
+	return entered != _compact_vat_id(company_identity.vat_id(company, getdate()))
+
+
+def _compact_vat_id(value: object) -> str:
+	return "".join(cstr(value).split()).upper()
 
 
 def steuerbote_own_vat_id(company: str) -> str | None:
