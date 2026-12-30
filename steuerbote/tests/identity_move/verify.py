@@ -50,8 +50,29 @@ GONE_FIELDS = {
 GONE_DOCTYPES = ("Annual Filing Director", "Annual Filing Shareholder", "Annual Filing Establishment")
 
 
+# The tax regime each company must hold after the move, written down here rather than derived by the rules of the
+# move: year -> (small business, Dauerfristverlängerung); a company or year not named has no row.
+REGIMES = {
+	data.COMPANY: {data.YEAR: (0, 1), data.YEAR + 1: (0, 0)},
+	data.SENT_COMPANY: {data.YEAR: (0, 1)},
+	data.ACCOUNTS_COMPANY: {data.YEAR: (0, 0), data.YEAR + 1: (1, 0)},
+	old_facts.NO_STATUS_COMPANY: {},
+	old_facts.FOUNDED_COMPANY: {data.YEAR: (0, 1)},
+	old_facts.HOLDING_COMPANY: {data.YEAR: (0, 0), data.YEAR + 1: (0, 0)},
+}
+
+
 def run() -> None:
-	problems = [*old_fields_gone(), *income_tax_company(), *accounts_company(), *first_company()]
+	problems = [
+		*old_fields_gone(),
+		*income_tax_company(),
+		*accounts_company(),
+		*first_company(),
+		*regimes(),
+		*unknown_regime_holds(),
+		*holding(),
+		*founded(),
+	]
 	if problems:
 		raise AssertionError("The move of the identity left: " + "; ".join(problems))
 
@@ -109,22 +130,31 @@ def income_tax_company() -> list[str]:
 	):
 		_expect(problems, f"{company.name}: {fieldname}", company.get(fieldname), expected)
 	shareholders = [
-		(row.shareholder_name, row.street, row.postal_code, row.town) for row in company.shareholders
+		(row.shareholder_name, row.street, row.postal_code, row.town, row.tax_number_state)
+		for row in company.shareholders
 	]
 	_expect(
 		problems,
 		f"{company.name}: shareholders",
 		shareholders,
-		[("Max Mustermann", "Musterstraße 2", "12345", "Musterstadt")],
+		[("Max Mustermann", "Musterstraße 2", "12345", "Musterstadt", "Bayern")],
+	)
+	numbers = [(row.tax_number, row.tax_id_number) for row in company.shareholders]
+	_expect(
+		problems,
+		f"{company.name}: numbers of the shareholder",
+		numbers,
+		[(old_facts.SHAREHOLDER_TAX_NUMBER, old_facts.SHAREHOLDER_IDNR)],
 	)
 	establishments = [
-		(row.municipality, row.municipality_key, row.from_date) for row in company.establishments
+		(row.municipality, row.municipality_key, row.trade_tax_number, row.from_date)
+		for row in company.establishments
 	]
 	_expect(
 		problems,
 		f"{company.name}: establishments",
 		establishments,
-		[("Musterstadt", "09999999", date(2020, 1, 1))],
+		[("Musterstadt", "09999999", old_facts.HEBENUMMER, date(2020, 1, 1))],
 	)
 	return problems
 
@@ -176,5 +206,76 @@ def first_company() -> list[str]:
 		f"{company.name}: Sondervorauszahlung",
 		[float(amount) for amount in sondervorauszahlung],
 		[1100.0],
+	)
+	return problems
+
+
+def regimes() -> list[str]:
+	problems: list[str] = []
+	for company, expected in REGIMES.items():
+		rows = frappe.get_doc("Company", company).tax_regimes
+		found = {
+			row.from_date.year: (int(row.small_business), int(row.permanent_extension))
+			for row in rows
+			if row.vat_taxation == "Agreed Consideration"
+		}
+		_expect(problems, f"{company}: tax regime by year", found, expected)
+		_expect(problems, f"{company}: rows of the tax regime", len(rows), len(expected))
+	return problems
+
+
+def unknown_regime_holds() -> list[str]:
+	"""The company that never stated its status files no Voranmeldung on an assumed regime: its regime is unknown, and
+	a return of the year holds with BESTEUERUNG-UNBEKANNT."""
+	from steuerbote.steuerbote.doctype.vat_return.vat_return import period_regime
+	from steuerbote.ustva import Period
+	from steuerbote.ustva.obligations import regime_hints
+
+	period = Period.quarter(data.YEAR, 1)
+	regime = period_regime(old_facts.NO_STATUS_COMPANY, period)
+	problems: list[str] = []
+	_expect(problems, f"{old_facts.NO_STATUS_COMPANY}: regime of the first quarter", regime, None)
+	codes = [str(hint.code) for hint in regime_hints(period, regime)]
+	_expect(problems, f"{old_facts.NO_STATUS_COMPANY}: hints of a return", codes, ["BESTEUERUNG-UNBEKANNT"])
+	return problems
+
+
+def holding() -> list[str]:
+	company = frappe.get_doc("Company", old_facts.HOLDING_COMPANY)
+	numbers = [
+		(row.scope, row.number, row.elster_number, row.state)
+		for row in company.tax_registrations
+		if row.kind == "Tax Number"
+	]
+	problems: list[str] = []
+	_expect(
+		problems,
+		f"{company.name}: Steuernummer for the income taxes without a VAT number",
+		numbers,
+		[
+			(
+				"Income and Trade Taxes",
+				old_facts.INCOME_TAX_NUMBER,
+				old_facts.INCOME_ELSTER_TAX_NUMBER,
+				"Bayern",
+			)
+		],
+	)
+	return problems
+
+
+def founded() -> list[str]:
+	company = frappe.get_doc("Company", old_facts.FOUNDED_COMPANY)
+	numbers = [
+		(row.scope, row.number, row.valid_from)
+		for row in company.tax_registrations
+		if row.kind == "Tax Number"
+	]
+	problems: list[str] = []
+	_expect(
+		problems,
+		f"{company.name}: Steuernummer",
+		numbers,
+		[("All Taxes", old_facts.VAT_TAX_NUMBER, date(data.YEAR, 1, 1))],
 	)
 	return problems

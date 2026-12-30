@@ -3,7 +3,8 @@
 	bench --site <site> execute steuerbote.tests.identity_move.capture.run --kwargs "{'path': '<file>'}"
 
 For each document that goes to ELSTER: the envelope header of a Prüfen in the simulation and its Nutzdaten, or the
-class of the error that stops them; for each Jahresabschluss the data of the Offenlegung (address, register,
+class and the message of the error that stops them; for each draft the status and the codes of the hints and findings
+of a fresh Berechnen, rolled back, and what its check before a transmission says; for each Jahresabschluss the data of the Offenlegung (address, register,
 signatures) and its XBRL where the site can write it; for each draft VAT Return the deadline that saving it computes;
 for each company its small-business status and its Dauerfristverlängerung on 1 January of 2025 to 2028, read from the
 old tables before the move as the move reads them (a year is known where the Annual Filing Years hold it and the
@@ -14,6 +15,7 @@ same one. Nothing is kept: the run ends with a rollback.
 
 import dataclasses
 import json
+import re
 import sys
 from contextlib import ExitStack
 from datetime import date, datetime
@@ -76,17 +78,69 @@ def capture() -> dict:
 				for name in frappe.get_all("Annual Accounts", pluck="name", order_by="name")
 			}
 		)
+		calculations = {
+			f"{doctype}/{name}": calculated(doctype, name)
+			for doctype in (*TRANSMITTED, "Annual Accounts")
+			if frappe.db.exists("DocType", doctype)
+			for name in frappe.get_all(doctype, filters={"docstatus": 0}, pluck="name", order_by="name")
+		}
 	deadlines = {
 		name: deadline(name)
 		for name in frappe.get_all("VAT Return", filters={"docstatus": 0}, pluck="name", order_by="name")
 	}
 	companies = {name: facts(name) for name in frappe.get_all("Company", pluck="name", order_by="name")}
-	return {"documents": documents, "deadlines": deadlines, "companies": companies}
+	return {
+		"documents": documents,
+		"calculations": calculations,
+		"deadlines": deadlines,
+		"companies": companies,
+	}
 
 
 def _failure(error: Exception) -> dict:
 	frappe.local.message_log = []
-	return {"error": type(error).__name__, "message": str(error)}
+	return {"error": type(error).__name__, "message": normalized(str(error))}
+
+
+def normalized(text: str) -> str:
+	"""A message without markup and with single blanks, as both runs write it."""
+	return " ".join(re.sub(r"<[^>]+>", " ", text).split())
+
+
+def calculated(doctype: str, name: str) -> dict:
+	"""Berechnen of a draft and the check before a transmission, rolled back: the status and the codes of the hints and
+	findings, or the error of each."""
+	frappe.db.savepoint("capture_calculation")
+	try:
+		doc = frappe.get_doc(doctype, name)
+		try:
+			doc.calculate()
+			doc.reload()
+			found = {"status": doc.get("status"), "codes": codes(doc)}
+		except Exception as error:
+			found = _failure(error)
+		check = getattr(doc, "check_transmittable", None)
+		if check is not None:
+			try:
+				check()
+				found["transmittable"] = "ok"
+			except Exception as error:
+				found["transmittable"] = _failure(error)
+		return found
+	finally:
+		frappe.db.rollback(save_point="capture_calculation")
+
+
+def codes(doc) -> dict:
+	"""The codes of the rows of the tables of hints and findings, or the text of findings kept as text."""
+	found = {}
+	for fieldname in ("hints", "findings"):
+		value = doc.get(fieldname)
+		if isinstance(value, list):
+			found[fieldname] = sorted(str(row.get("code") or "") for row in value)
+		elif value:
+			found[fieldname] = normalized(str(value))
+	return found
 
 
 def transmitted(doc) -> dict:

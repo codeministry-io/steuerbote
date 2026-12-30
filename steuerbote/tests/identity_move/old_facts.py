@@ -6,27 +6,95 @@ It runs on the code of 0.16.3 only, which still has these fields: the company of
 Settings with a Steuernummer and a W-IdNr. and, in its Annual Filing Settings, a Steuernummer for Körperschaft- and
 Gewerbesteuer at another Finanzamt, so that its Erklärungen go under that one; the company of the Jahresabschluss is a
 small business in 2027 and not in 2026; the first company has the Dauerfristverlängerung in 2026 with its
-Sondervorauszahlung, as the seed gives it, and none in 2027, and states for both years that it is no small business.
-Every number is invented.
+Sondervorauszahlung, as the seed gives it, and none in 2027. The shareholder of the company of the income taxes gets a
+Steuernummer and an Identifikationsnummer, its Betriebsstätte a Hebenummer. Three companies come with it: one that
+filed only Voranmeldungen and never stated its Kleinunternehmer status (its regime stays unknown after the move), one
+founded on 1 May of the year that files monthly from May with the Dauerfristverlängerung and a draft Voranmeldung for
+May, and a holding whose VAT Return Settings name only the Bundesland and whose Annual Filing Settings hold its
+Steuernummer for Körperschaft- and Gewerbesteuer. Every company with VAT Return Settings but the first of these three
+states its status for the year and the next. A change of the tax office cannot be expressed in 0.16.3, which held one
+Steuernummer per kind without validity. Every number is invented.
 """
 
 import frappe
 
 from steuerbote.tests.e2e import data
+from steuerbote.tests.helpers import make_company, make_settings
 
 VAT_TAX_NUMBER = "123/456/78901"
 INCOME_TAX_NUMBER = "181/815/08155"
 INCOME_ELSTER_TAX_NUMBER = "9181081508155"
 WID_NR = "DE123456788-00001"
 SMALL_BUSINESS_YEAR = data.YEAR + 1
+SHAREHOLDER_TAX_NUMBER = "123/456/78903"
+SHAREHOLDER_IDNR = "11234567890"
+HEBENUMMER = "4711"
+NO_STATUS_COMPANY = "Steuerbote E2E Ohne Status GmbH"
+FOUNDED_COMPANY = "Steuerbote E2E Gründung GmbH"
+FOUNDED_ON = f"{data.YEAR}-05-01"
+HOLDING_COMPANY = "Steuerbote E2E Holding GmbH"
 
 
 def run() -> None:
 	income_tax_numbers()
+	shareholder_numbers()
 	small_business()
 	no_extension_next_year()
-	status_of_the_first_company()
+	without_status()
+	founded_in_the_year()
+	holding()
+	status_of_the_companies()
 	frappe.db.commit()
+
+
+def shareholder_numbers() -> None:
+	settings = frappe.get_doc("Annual Filing Settings", data.INCOME_TAX_COMPANY)
+	shareholder = settings.shareholders[0]
+	shareholder.tax_number_state = "Bayern"
+	shareholder.tax_number = SHAREHOLDER_TAX_NUMBER
+	shareholder.idnr = SHAREHOLDER_IDNR
+	settings.establishments[0].hebenummer = HEBENUMMER
+	settings.save(ignore_permissions=True)
+
+
+def without_status() -> None:
+	make_company(NO_STATUS_COMPANY, "STE2O")
+	if not frappe.db.exists("VAT Return Settings", NO_STATUS_COMPANY):
+		make_settings(NO_STATUS_COMPANY, [(data.YEAR, "quarterly", 1)])
+
+
+def founded_in_the_year() -> None:
+	make_company(FOUNDED_COMPANY, "STE2F")
+	frappe.db.set_value("Company", FOUNDED_COMPANY, "date_of_establishment", FOUNDED_ON)
+	if not frappe.db.exists("VAT Return Settings", FOUNDED_COMPANY):
+		make_settings(FOUNDED_COMPANY, [(data.YEAR, "monthly", 5)], [(data.YEAR, True, "0.00")])
+	if not frappe.db.exists("VAT Return", {"company": FOUNDED_COMPANY}):
+		frappe.get_doc(
+			{
+				"doctype": "VAT Return",
+				"company": FOUNDED_COMPANY,
+				"year": data.YEAR,
+				"rhythm": "monthly",
+				"period_index": 5,
+			}
+		).insert(ignore_permissions=True)
+
+
+def holding() -> None:
+	make_company(HOLDING_COMPANY, "STE2H")
+	if not frappe.db.exists("VAT Return Settings", HOLDING_COMPANY):
+		frappe.get_doc(
+			{"doctype": "VAT Return Settings", "company": HOLDING_COMPANY, "state": "Bayern"}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+	if not frappe.db.exists("Annual Filing Settings", HOLDING_COMPANY):
+		frappe.get_doc(
+			{
+				"doctype": "Annual Filing Settings",
+				"company": HOLDING_COMPANY,
+				"legal_form": "GmbH",
+				"income_tax_number": INCOME_TAX_NUMBER,
+			}
+		).insert(ignore_permissions=True)
 
 
 def income_tax_numbers() -> None:
@@ -70,14 +138,12 @@ def no_extension_next_year() -> None:
 	settings.save(ignore_permissions=True)
 
 
-def status_of_the_first_company() -> None:
-	"""Each company with rows of the Dauerfristverlängerung, the first and the one of the sent drafts, states its
-	Kleinunternehmer status for their years and the year after, so that the move can write their regime; without it,
-	they would stay unknown, as the move leaves a year without its status."""
-	companies = frappe.get_all(
-		"VAT Return Prepayment", filters={"parenttype": "VAT Return Settings"}, pluck="parent", distinct=True
-	)
-	for company in sorted(set(companies)):
+def status_of_the_companies() -> None:
+	"""Each company with VAT Return Settings but the one without status states its Kleinunternehmer status for the
+	years of its Dauerfristverlängerung, the year and the next, so that the move can write their regime; without it,
+	they stay unknown, as the move leaves a year without its status."""
+	companies = frappe.get_all("VAT Return Settings", pluck="name")
+	for company in sorted(set(companies) - {NO_STATUS_COMPANY}):
 		years = frappe.get_all(
 			"VAT Return Prepayment",
 			filters={"parenttype": "VAT Return Settings", "parent": company},

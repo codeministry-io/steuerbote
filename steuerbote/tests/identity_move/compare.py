@@ -2,37 +2,45 @@
 
 	python -m steuerbote.tests.identity_move.compare <before.json> <after.json>
 
-A document built before must give the same envelope header and Nutzdaten after, one that failed before must fail
-after; the data of each Jahresabschluss, the deadline of each draft VAT Return and the facts of each company must be
-equal. Each difference is named by its document and key, never by its values, which hold Steuernummern. The exit code
-is 1 on a difference or when nothing was built before, which would prove nothing.
+A document built before must give the same envelope header and Nutzdaten after, one that failed before must fail after
+with the same error and message; a fresh Berechnen of each draft must give the same status and codes of hints and
+findings, and the check before a transmission the same outcome; the data of each Jahresabschluss and the deadline of
+each draft VAT Return must be equal. The facts of the companies are not compared here: verify.py checks them against
+values written down there. Each difference is named by its document and key, never by its values, which hold
+Steuernummern. The exit code is 1 on a difference or when nothing was built before, which would prove nothing.
 """
 
 import json
 import sys
 from pathlib import Path
 
+SECTIONS = ("documents", "calculations", "deadlines")
+
 
 def differences(before: dict, after: dict) -> tuple[list[str], int]:
 	found, built = [], 0
-	for section in ("documents", "deadlines", "companies"):
+	for section in SECTIONS:
 		old, new = before.get(section, {}), after.get(section, {})
 		for key in sorted(set(old) | set(new)):
 			name = f"{section}/{key}"
 			if key not in new or key not in old:
 				found.append(f"{name}: only {'before' if key in old else 'after'}")
 				continue
-			parts = old[key] if section == "documents" else {"value": old[key]}
-			changed = new[key] if section == "documents" else {"value": new[key]}
+			parts = old[key] if section != "deadlines" else {"value": old[key]}
+			changed = new[key] if section != "deadlines" else {"value": new[key]}
 			if "error" in parts or "error" in changed:
 				if parts.get("error") != changed.get("error"):
 					found.append(f"{name}: built {'after' if 'error' in parts else 'before'} only")
+				elif parts.get("message") != changed.get("message"):
+					found.append(f"{name}: message")
 				continue
 			for part in sorted(set(parts) | set(changed)):
 				old_part, new_part = parts.get(part), changed.get(part)
 				if isinstance(old_part, dict) and "error" in old_part:
-					if not (isinstance(new_part, dict) and new_part.get("error") == old_part["error"]):
+					if not isinstance(new_part, dict) or new_part.get("error") != old_part["error"]:
 						found.append(f"{name}: {part} built after only")
+					elif new_part.get("message") != old_part.get("message"):
+						found.append(f"{name}: {part} message")
 				elif old_part != new_part:
 					found.append(f"{name}: {part}")
 				elif section == "documents":
