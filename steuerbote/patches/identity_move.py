@@ -10,9 +10,9 @@ write and the notes for the operator:
   are a conflict, and nothing is added.
 - The Steuernummer of the VAT Return Settings goes under all taxes, unless the Annual Filing Settings hold another one
   for Körperschaft- and Gewerbesteuer: then one row for the Umsatzsteuer and one for the income taxes, in the
-  Bundesland of the VAT Return Settings. The old fields had no validity, so each registration is valid from 1 January
-  of the first year Steuerbote holds anything of the company, or from its date of establishment where that is
-  later: a derived value, which a note names.
+  Bundesland of the VAT Return Settings. The old fields had no validity, so each registration is valid from the
+  company's date of establishment (or of incorporation), else from 1 January of the first year Steuerbote holds
+  anything of the company: a derived value, which a note names.
 - The tax regime gets a row per calendar year only where the old data says all of it. The small-business status
   comes from the row of the year in the Annual Filing Years; a year without one gets no row, so the regime stays
   unknown, and a note lists the year as to be recorded. The Dauerfristverlängerung comes from the row of the year of
@@ -166,11 +166,14 @@ class Plan:
 
 
 def first_day(years: Iterable[int | None], creation_year: int, established: date | None = None) -> date:
-	"""1 January of the first year Steuerbote holds anything of the company, else of the year the company was made; its
-	date of establishment where that is later."""
+	"""The derived first day of the rows the move writes, by the rule every app's data move follows: the company's Date
+	of Establishment (or of incorporation) where set, also when it is earlier than anything Steuerbote holds; else
+	1 January of the first year Steuerbote holds anything of the company, else of the year the company was made. Never
+	the day of the migration."""
+	if established is not None:
+		return established
 	found = [year for year in years if year]
-	day = date(min(found) if found else creation_year, 1, 1)
-	return established if established is not None and established > day else day
+	return date(min(found) if found else creation_year, 1, 1)
 
 
 def split_town(text: object) -> tuple[str, str]:
@@ -348,7 +351,10 @@ def _registration_elster(row: Row, vat: Row, annual: Row) -> str:
 	return _compact(vat.get("elster_tax_number"))
 
 
-VALID_FROM = "valid from 1 January of the first year Steuerbote holds anything of the company"
+VALID_FROM = (
+	"valid from the Date of Establishment of the company, or without one from 1 January of the first year Steuerbote "
+	"holds anything of it"
+)
 STATE_FROM_ELSTER = "the Bundesland of the Steuernummer for KSt and GewSt from its 13-digit form"
 EXTENSION_FROM_NO_ROW = "no Dauerfristverlängerung, since Steuerbote held no row of it for the year"
 TAXATION_WITHOUT_SETTINGS = (

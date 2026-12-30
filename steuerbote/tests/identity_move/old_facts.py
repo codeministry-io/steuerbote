@@ -40,6 +40,7 @@ REFUSED_COMPANY = "Steuerbote E2E Abgelehnt GmbH"
 REFUSED_TAX_NUMBER = "123/000/78901"
 REFUSED_ELSTER_TAX_NUMBER = "9123000078901"
 FOUNDED_COMPANY = "Steuerbote E2E Gründung GmbH"
+HOLDING_ESTABLISHED = "2019-03-01"
 FOUNDED_ON = f"{data.YEAR}-07-01"
 HOLDING_COMPANY = "Steuerbote E2E Holding GmbH"
 
@@ -117,6 +118,7 @@ def founded_in_the_year() -> None:
 
 def holding() -> None:
 	make_company(HOLDING_COMPANY, "STE2H")
+	frappe.db.set_value("Company", HOLDING_COMPANY, "date_of_establishment", HOLDING_ESTABLISHED)
 	if not frappe.db.exists("VAT Return Settings", HOLDING_COMPANY):
 		frappe.get_doc(
 			{"doctype": "VAT Return Settings", "company": HOLDING_COMPANY, "state": "Bayern"}
