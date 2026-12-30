@@ -152,6 +152,21 @@ def years_without_regime(company: str, year: int) -> list[int]:
 	]
 
 
+# From this month on the regime of the next year is asked for, so that its gap shows before its first Voranmeldung.
+NEXT_YEAR_FROM_MONTH = 11
+
+
+def regime_gaps(company: str, today: date) -> list[tuple[int, date]]:
+	"""The years whose tax regime is unknown on a day, each with its first such day: those of years_without_regime up
+	to the current year, and from 1 November the next year, whose Voranmeldungen are otherwise held from 1 January."""
+	years = years_without_regime(company, today.year)
+	if today.month >= NEXT_YEAR_FROM_MONTH:
+		next_year = today.year + 1
+		if company_identity.year_regime(company, next_year).status is company_identity.YearStatus.UNKNOWN:
+			years.append(next_year)
+	return [(year, company_identity.year_regime(company, year).unknown_day) for year in years]
+
+
 def extensions_not_recorded(company: str, year: int) -> list[tuple[str, int]]:
 	"""The filed Anträge auf Dauerfristverlängerung of the year and the years before whose extension the tax regime of
 	the company does not show on the first day of the first Voranmeldungszeitraum of their year, as ERP-Germany refused
@@ -488,7 +503,7 @@ RECIPIENTS_SET = (
 	"The reminder goes to {0} every day while a deadline is not filed, from {1} days before it is due."
 )
 NO_VAT_RETURN_STATED = "The Annual Filing Settings state that {0} owes no Umsatzsteuererklärung for {1}: {2}. This is the statement of the company, made with its Steuerberatung; Steuerbote does not judge the status for VAT."
-REGIME_UNKNOWN = "The tax regime of {0} has no row for {1}, so its deadlines are those without the Dauerfristverlängerung and Steuerbote assumes neither the small-business status nor the extension. Enter the year in the table Tax Regime on the tab Legal and Tax of the company."
+REGIME_UNKNOWN = "The tax regime of {0} has no row for {1} from {2} on, so its deadlines are those without the Dauerfristverlängerung, its Voranmeldungen are held, and Steuerbote assumes neither the small-business status nor the extension. Enter a row from {2} in the table Tax Regime on the tab Legal and Tax of the company, with the small-business status, the taxation and the Dauerfristverlängerung; a row without an end date holds until it is changed."
 EXTENSION_NOT_RECORDED = "{1} is filed for {0} with the Antrag auf Dauerfristverlängerung for {2}, but the tax regime of the company does not show the extension from 1 January {2} on. Record it in the table Tax Regime on the tab Legal and Tax of the company; until then the deadlines are those the regime gives."
 SETUP_MESSAGES = (
 	HOLIDAY_LIST_SET,
@@ -515,8 +530,8 @@ def check_setup(context: Any) -> StepResult:
 	else:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
-	for unknown in years_without_regime(company, year):
-		notes.append(StepNote(REGIME_UNKNOWN, (company, unknown), open=True))
+	for unknown, day in regime_gaps(company, getdate(context.today)):
+		notes.append(StepNote(REGIME_UNKNOWN, (company, unknown, formatdate(day)), open=True))
 	for name, filed_year in extensions_not_recorded(company, year):
 		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
@@ -664,7 +679,16 @@ def reminder_message(company: str, items: list[Deadline], today: date) -> str:
 		lang=language,
 	).format(report)
 	table = f"<table {TABLE_ATTRIBUTES}><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
-	return f"<p>{escape_html(intro)}</p>{table}<p>{outro}</p>"
+	gaps = "".join(f"<p>{escape_html(text)}</p>" for text in regime_gap_texts(company, today, language))
+	return f"<p>{escape_html(intro)}</p>{table}{gaps}<p>{outro}</p>"
+
+
+def regime_gap_texts(company: str, today: date, language: str) -> list[str]:
+	"""The years of regime_gaps as the reminder names them, so that a gap is closed before its Voranmeldungen are held."""
+	return [
+		_(REGIME_UNKNOWN, lang=language).format(company, year, formatdate(day, EMAIL_DATE_FORMAT))
+		for year, day in regime_gaps(company, today)
+	]
 
 
 def reminder_text(company: str, items: list[Deadline], today: date) -> str:
@@ -685,6 +709,7 @@ def reminder_text(company: str, items: list[Deadline], today: date) -> str:
 		if note:
 			lines.append(f"{labels['note']}: {note}")
 		blocks.append("\n".join(lines))
+	blocks.extend(regime_gap_texts(company, today, language))
 	blocks.append(
 		_(
 			"The report {0} shows every deadline. This reminder comes every day until a deadline is filed; its recipients and its days of notice are set in the VAT Return Settings.",

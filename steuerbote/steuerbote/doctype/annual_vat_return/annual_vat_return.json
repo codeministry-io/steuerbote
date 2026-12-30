@@ -470,7 +470,7 @@
    "label": "Offset Requested or Refund Assigned (Kz 129)"
   },
   {
-   "description": "Line 18: the day the company switched from the Kleinunternehmer-Regelung to the Regelbesteuerung in the year, the day Kz 70 of the Voranmeldung of that period names; Calculate gives a hint where they differ.",
+   "description": "The day the company switched from the Kleinunternehmer-Regelung to the Regelbesteuerung in the year (USt 2 A 2026 line 18, 2025 line 16). Calculate fills in the day of the switch the tax regime of the company knows and refuses another; it gives a hint where Kz 70 of the Voranmeldung of that period names another day.",
    "fieldname": "kz136",
    "fieldtype": "Date",
    "label": "Date of the Switch from the Kleinunternehmer-Regelung (Kz 136)"
@@ -704,7 +704,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-25 20:30:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "Annual VAT Return",

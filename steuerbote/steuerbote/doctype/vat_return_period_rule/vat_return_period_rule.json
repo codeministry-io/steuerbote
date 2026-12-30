@@ -28,7 +28,7 @@
   },
   {
    "default": "1",
-   "description": "1, 4, 7 or 10: a change starts with a Kalendervierteljahr.",
+   "description": "1, 4, 7 or 10: a change starts with a Kalendervierteljahr. The first rule of a company starts in the month its activity begins.",
    "fieldname": "valid_from_month",
    "fieldtype": "Int",
    "in_list_view": 1,
@@ -39,7 +39,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-18 02:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return Period Rule",

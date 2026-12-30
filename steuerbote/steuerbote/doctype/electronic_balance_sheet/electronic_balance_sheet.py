@@ -651,6 +651,7 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 			else ebilanz_sources.previous_fiscal_year(self.company, getdate(self.from_date)),
 			generated=getdate(),
 			stichtag=getdate(self.from_date if self._opening else self.to_date),
+			tax_number=self.shown_tax_number(),
 		)
 
 	def _first_year(self) -> bool:

@@ -591,6 +591,10 @@ class RecapitulativeStatement(Filing, Confirming, Transmittable, Document):
 				indicator="orange",
 			)
 
+	def goes_to_another_authority(self) -> bool:
+		"""The Zusammenfassende Meldung goes to the BZSt, under the USt-IdNr."""
+		return True
+
 	def datenart(self) -> eric_datenart.Datenart:
 		"""The Datenart ZMDO, which has no year."""
 		return eric_datenart.ZMDO

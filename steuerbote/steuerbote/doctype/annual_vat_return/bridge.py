@@ -138,7 +138,7 @@ FLAGS = MappingProxyType(
 	}
 )
 # Kz 500 in line 23, its text, the reason of line 104, and Kz 136, the day of the switch from the
-# Kleinunternehmer-Regelung in line 18.
+# Kleinunternehmer-Regelung.
 TEXTS = MappingProxyType(
 	{"kz500": "E3002201", "kz500_text": "E3002202", "change_reason": "E3008402", "kz136": "E3001601"}
 )
@@ -692,7 +692,7 @@ def start_findings(year: int, books_start: date | None) -> tuple[Finding, ...]:
 
 
 def switch_findings(year: int, switch: date | None, kz136: date | None) -> tuple[Finding, ...]:
-	"""A hint when Kz 136 of the return, line 18, names another day of the switch from the Kleinunternehmer-Regelung
+	"""A hint when Kz 136 of the return names another day of the switch from the Kleinunternehmer-Regelung
 	than Kz 70 of the filed Voranmeldungen, which names it for the Voranmeldung (USt 1 E 2026, Zeile 12)."""
 	if switch is None or switch == kz136:
 		return ()

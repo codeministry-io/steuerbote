@@ -141,7 +141,9 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			journal_entries = reconciliation.journal_entries(year, named, mapping, vouchers)
 		year_regime = company_identity.year_regime(self.company, year)
 		kleinunternehmer = year_regime.status is company_identity.YearStatus.SMALL
+		kz136 = switch_day_of(year_regime, getdate(self.kz136) if self.kz136 else None)
 		values: dict[str, Any] = {
+			"kz136": kz136,
 			"soll_voranmeldungen": found_soll.voranmeldungen,
 			"soll_credited": found_soll.credited,
 			"sondervorauszahlung": found_soll.sondervorauszahlung,
@@ -164,9 +166,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 				(
 					*bridge.start_findings(year, prior_filings.books_start(self.company)),
 					*bridge.own_findings(result, annual_split, kleinunternehmer),
-					*regime_findings(
-						self.company, year, year_regime, getdate(self.kz136) if self.kz136 else None
-					),
+					*regime_findings(self.company, year, year_regime, kz136),
 					*bridge.release_findings(released, year),
 					*bridge.prior_payment_findings(paid_before, year),
 					*result.findings,
@@ -176,7 +176,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 					*bridge.switch_findings(
 						year,
 						ustjahr_sources.switch_to_regelbesteuerung(self.company, year),
-						getdate(self.kz136) if self.kz136 else None,
+						kz136,
 					),
 				),
 				_,
@@ -483,13 +483,24 @@ def _released(
 PARTLY_SMALL_BUSINESS = (
 	"The tax regime of {0} makes it a Kleinunternehmer in {1} until the day before {2} and taxes it in the regular way "
 	"from {2}: since 2025 the status ends with the turnover that exceeds 100,000 euros (§ 19 Absatz 1 Satz 1 UStG), "
-	"the release from the Umsatzsteuererklärung (§ 19 Absatz 1 Satz 2 UStG) does not hold for the year, and line 18 "
-	"of USt 2 A states the day of the switch in Kz 136."
+	"the release from the Umsatzsteuererklärung (§ 19 Absatz 1 Satz 2 UStG) does not hold for the year, and Kz 136 of "
+	"USt 2 A states the day of the switch."
 )
 KZ136_NOT_THE_SWITCH = (
 	"Kz 136 of the return states {0} as the day of the switch from the Kleinunternehmer-Regelung, but the tax regime of "
-	"the company switches on {1}."
+	"the company switches on {1}. Correct Kz 136, or correct the tax regime on the tab Legal and Tax of the company if "
+	"its day is wrong."
 )
+
+
+def switch_day_of(regime: company_identity.YearRegime, kz136: date | None) -> date | None:
+	"""Kz 136 as the return files it: the day entered, else, in a year partly of a Kleinunternehmer, the day of the
+	switch the tax regime knows; regime_findings refuses an entered day that differs from it."""
+	if kz136 is None and regime.status is company_identity.YearStatus.PARTLY:
+		return regime.switch_day
+	return kz136
+
+
 MESSAGES = (PARTLY_SMALL_BUSINESS, KZ136_NOT_THE_SWITCH)
 
 
@@ -499,7 +510,8 @@ def regime_findings(
 	"""What the tax regime of the year says to the return: an error where a day of it is unknown, since the return
 	does not assume whether the company is a Kleinunternehmer, and where it taxes by received consideration, which the
 	return does not compute (Kz 133 states vereinbarte Entgelte); a hint for a year partly of a Kleinunternehmer, for
-	which the return is owed with the day of the switch in Kz 136, and a hint where Kz 136 states another day."""
+	which the return is owed with the day of the switch in Kz 136, and an error where Kz 136 is empty or states another
+	day than the regime: the user corrects the regime, never contradicts it silently."""
 	if regime.status is company_identity.YearStatus.UNKNOWN:
 		return (
 			form.Finding(
@@ -533,7 +545,7 @@ def regime_findings(
 			stated = f"{kz136:%d.%m.%Y}" if kz136 else "-"
 			found.append(
 				form.Finding(
-					"SB-KZ136-BESTEUERUNG", form.Severity.HINT, KZ136_NOT_THE_SWITCH, (stated, switch)
+					"SB-KZ136-BESTEUERUNG", form.Severity.ERROR, KZ136_NOT_THE_SWITCH, (stated, switch)
 				)
 			)
 	return tuple(found)

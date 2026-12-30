@@ -192,12 +192,13 @@ def master_data(
 	previous_fiscal_year: tuple[date, date] | None,
 	generated: date,
 	stichtag: date,
+	tax_number: company_identity.TaxNumber | None,
 ) -> MasterData:
 	"""The GCD of the company from its identity in ERP-Germany: its name, the address with the house number and its
-	suffix, the Steuernummer for the income taxes in the 13 digits of ELSTER, the Gegenstand des Unternehmens and the
-	shareholders on the Bilanzstichtag; the Status des Berichts of the document, erstmalig without one."""
+	suffix, the Gegenstand des Unternehmens and the shareholders on the Bilanzstichtag; the Status des Berichts of the
+	document, erstmalig without one. ``tax_number`` is the Steuernummer the document goes under, the same as envelope
+	and header carry (AnnualFiling.shown_tax_number), so that the GCD never names another Finanzamt."""
 	address = company_identity.address(company)
-	tax_number = company_identity.tax_number(company, stichtag, company_identity.Scope.INCOME)
 	return MasterData(
 		name=frappe.db.get_value("Company", company, "company_name") or company,
 		street=address.street or "",

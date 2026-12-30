@@ -38,7 +38,7 @@ from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
 from frappe.recorder import do_not_record
-from frappe.utils import cast, cint, escape_html, now_datetime, strip_html
+from frappe.utils import cast, cint, escape_html, getdate, now_datetime, strip_html, today
 from frappe.utils.background_jobs import is_job_enqueued
 
 import steuerbote
@@ -122,9 +122,26 @@ class Transmittable:
 		return vat_return_tax_number(self.company, company_identity.filing_day(self))
 
 	def sent_tax_number(self) -> str | None:
-		"""The 13-digit Steuernummer the accepted Senden of the document carried, as its record keeps it."""
-		sent = self.accepted_send()
-		return frappe.db.get_value(TRANSMISSION, sent.name, "steuernummer") or None if sent else None
+		"""The 13-digit Steuernummer the filing of the document carried, as its record keeps it: the accepted Senden,
+		or the filing outside Steuerbote with the number of the day it was handed in."""
+		filed = next((row for row in self.filings() if row.status == SUCCEEDED), None)
+		return frappe.db.get_value(TRANSMISSION, filed.name, "steuernummer") or None if filed else None
+
+	def goes_to_another_authority(self) -> bool:
+		"""Whether the document goes to an authority other than the Finanzamt and so carries no Steuernummer; the
+		Zusammenfassende Meldung, which goes to the BZSt, says so."""
+		return False
+
+	def filed_outside_tax_number(self, filed_on) -> str | None:
+		"""The 13-digit Steuernummer of a filing outside Steuerbote, such as the file for Mein ELSTER, handed in on
+		``filed_on`` (company_identity.filed_tax_number); None for a Datenart that goes to another authority."""
+		if self.goes_to_another_authority():
+			return None
+		scope = self.tax_scope() if callable(getattr(self, "tax_scope", None)) else company_identity.Scope.VAT
+		found = company_identity.filed_tax_number(
+			self.company, company_identity.filing_day(self), getdate(filed_on or today()), scope
+		)
+		return found.elster if found else None
 
 	def nutzdaten_datenlieferant(self) -> str | None:
 		"""The DatenLieferant of the NutzdatenHeader, which the envelope carries for a Datenart that names one; the
@@ -380,6 +397,9 @@ class Transmittable:
 					"filed_via": filed_via,
 					"transferticket": transferticket,
 					"filed_on": filed_on,
+					"steuernummer": self.filed_outside_tax_number(filed_on)
+					if operation == EXTERN and status == SUCCEEDED
+					else None,
 				}
 			)
 		)

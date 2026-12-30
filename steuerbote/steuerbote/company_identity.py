@@ -47,6 +47,7 @@ ECONOMIC_ID = "Economic ID"
 VAT_ID = "VAT ID"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
+ALL_TAXES = "All Taxes"
 RECEIVED = "Received Consideration"
 MANAGING_DIRECTOR = "Managing Director"
 GERMANY = "Germany"
@@ -66,8 +67,9 @@ MAINTAIN = "Maintain it on the tab Legal and Tax of the company {0}."
 NO_TAX_NUMBER = "The company {0} has no Steuernummer for {1} on {2}."
 REGIME_UNKNOWN = (
 	"The tax regime of {0} on {1} is unknown, so Steuerbote does not assume whether the company is a small business, "
-	"taxes by received consideration or has the Dauerfristverlängerung. Maintain it in the table Tax Regime on the tab "
-	"Legal and Tax of the company {0}."
+	"taxes by received consideration or has the Dauerfristverlängerung. Enter a row from {1} in the table Tax Regime on "
+	"the tab Legal and Tax of the company {0}, with the small-business status, the taxation and the "
+	"Dauerfristverlängerung; a row without an end date holds until it is changed."
 )
 RECEIVED_CONSIDERATION = (
 	"{0} taxes by received consideration (§ 20 UStG) on {1}, as its tax regime says; Steuerbote computes the "
@@ -197,6 +199,12 @@ def sending_tax_number(company: str, period_day: date, scope: Scope) -> TaxNumbe
 	return tax_number(company, getdate(), scope) or of_period
 
 
+def filed_tax_number(company: str, period_day: date, filed_on: date, scope: Scope) -> TaxNumber | None:
+	"""The Steuernummer a filing handed in another way on ``filed_on`` went under, as sending_tax_number reasons: the
+	one registered that day, else the one of the period; None where the company had neither."""
+	return tax_number(company, getdate(filed_on), scope) or tax_number(company, period_day, scope)
+
+
 def sending_economic_id(company: str, period_day: date) -> str | None:
 	"""The W-IdNr. a filing carries: the one registered on the day it is sent, else the one of the period."""
 	return economic_id(company, getdate()) or economic_id(company, period_day)
@@ -250,7 +258,7 @@ def filing_tax_number(doc, scope: Scope) -> TaxNumber | None:
 
 
 def _sent_tax_number(company: str, elster: str) -> TaxNumber:
-	"""A Steuernummer a Senden carried, with the form of the notice and the Finanzamt of the registration that holds it."""
+	"""A Steuernummer a filing carried, with the form of the notice and the Finanzamt of the registration that holds it."""
 	row = next(
 		(
 			row
@@ -337,9 +345,10 @@ RECORD_SAVEPOINT = "steuerbote_record_extension"
 
 def record_extension(company: str, year: int, reason: str) -> str:
 	"""Record the Dauerfristverlängerung for the calendar year of the Antrag in the tax regime of the company through
-	ERP-Germany's write function for sister apps: record_tax_regime(company, 1 January, 31 December,
-	permanent_extension=True, reason, ignore_permissions=True). The year, not an open end: the regime holds a row per
-	year, and an open record would cover years nobody has recorded yet, which ERP-Germany refuses. The filed Antrag is
+	ERP-Germany's write function for sister apps: record_tax_regime(company, extension_day, 31 December,
+	permanent_extension=True, reason, ignore_permissions=True). From extension_day, so that a founding year records no
+	day before the company began, for which no regime exists; to 31 December, not an open end, since an open record
+	would cover years nobody has recorded yet, which ERP-Germany refuses. The filed Antrag is
 	the fact, so the function writes past the user's permission on Company; ``reason`` names the filing and its day,
 	nothing else, for the comment ERP-Germany leaves on the company. Returns RECORDED, UNAVAILABLE while the
 	pinned ERP-Germany lacks the function, the code of a refusal (TaxRegimeRefused), or NOT_RECORDED for any other
@@ -353,7 +362,7 @@ def record_extension(company: str, year: int, reason: str) -> str:
 	try:
 		record(
 			company,
-			date(year, 1, 1),
+			extension_day(company, year),
 			date(year, 12, 31),
 			permanent_extension=True,
 			reason=reason,
@@ -411,14 +420,15 @@ class YearRegime:
 	received_day: date | None = None
 
 
-def year_regime_of(periods: tuple[RegimePeriod, ...], year: int, first_ever: date | None) -> YearRegime:
-	"""The regime of the year from the rows that cover any of its days; ``first_ever`` is the first day of the earliest
-	row the company has at all: the days of the year before it are before the company had a regime, as in its founding
-	year, and do not count. Every other day must be covered, or the year is unknown."""
+def year_regime_of(periods: tuple[RegimePeriod, ...], year: int, began: date | None) -> YearRegime:
+	"""The regime of the year from the rows that cover any of its days. The days count from the later of 1 January and
+	``began``, the Date of Establishment of the company, so that a founding year counts from the day the company began;
+	every counted day must be covered, or the year is unknown. Nobody's regime is assumed: without a Date of
+	Establishment the days before the first row are unknown, and a year before the company began is unknown too."""
 	start, end = date(year, 1, 1), date(year, 12, 31)
-	if first_ever is None or first_ever > end:
+	if began is not None and began > end:
 		return YearRegime(YearStatus.UNKNOWN, unknown_day=start)
-	day = max(start, first_ever)
+	day = max(start, began) if began is not None else start
 	rows = sorted(
 		(period for period in periods if period.covers(day) or day <= period.first <= end),
 		key=lambda p: p.first,
@@ -447,24 +457,40 @@ def year_regime_of(periods: tuple[RegimePeriod, ...], year: int, first_ever: dat
 
 
 def year_regime(company: str, year: int) -> YearRegime:
-	"""The regime of the calendar year of the company (year_regime_of), read with erp_germany.identity.tax_regimes."""
+	"""The regime of the calendar year of the company (year_regime_of), read with erp_germany.identity.tax_regimes,
+	counted from its Date of Establishment."""
 	periods = regimes(company, date(year, 1, 1), date(year, 12, 31))
-	earliest = regimes(company, date(1900, 1, 1), date(year, 12, 31))
-	return year_regime_of(periods, year, earliest[0].first if earliest else None)
+	began = frappe.db.get_value("Company", company, "date_of_establishment")
+	return year_regime_of(periods, year, getdate(began) if began else None)
 
 
 def extension_day(company: str, year: int) -> date:
-	"""The day a question of the Dauerfristverlängerung of a year asks about: the first day of the first
-	Voranmeldungszeitraum the VAT Return Settings set in the year, as in a founding year, else 1 January. The Antrag
-	(USt 1 H) is filed by the deadline of that Voranmeldung (§ 46, § 48 Abs. 1 UStDV)."""
+	"""The day a question of the Dauerfristverlängerung of a year asks about: the first day of the year on which the
+	company files Voranmeldungen, the latest of the start of the first Voranmeldungszeitraum the VAT Return Settings
+	set in the year, the first day of the company's earliest Steuernummer for the Umsatzsteuer and its Date of
+	Establishment, so that a founding year asks about the day the company began (a quarter from April for a company
+	founded on 12 May asks about 12 May); 1 January otherwise. The Antrag (USt 1 H) is filed by the deadline of that
+	Voranmeldung (§ 46, § 48 Abs. 1 UStDV)."""
 	from steuerbote.deadlines.obligations import first_voranmeldungszeitraum
 
+	days = [date(year, 1, 1)]
 	if frappe.db.exists("VAT Return Settings", company):
 		rules_of_settings = frappe.get_doc("VAT Return Settings", company).get_period_rules()
 		first = first_voranmeldungszeitraum(rules_of_settings, year)
 		if first is not None:
-			return first.start
-	return date(year, 1, 1)
+			days.append(first.start)
+	registered = [
+		getdate(row.valid_from)
+		for row in _rows(company, "tax_registrations")
+		if row.kind == TAX_NUMBER and row.scope in (VAT, ALL_TAXES) and row.valid_from
+	]
+	if registered:
+		days.append(min(registered))
+	began = frappe.db.get_value("Company", company, "date_of_establishment")
+	if began:
+		days.append(getdate(began))
+	latest = max(days)
+	return latest if latest.year == year else date(year, 1, 1)
 
 
 # Legal identity

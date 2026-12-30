@@ -212,9 +212,12 @@ class VATReturnSettings(Document):
 			return rules.sondervorauszahlung(self.get_prepayments(), year)
 
 	def get_period_rules(self) -> list[rules.PeriodRule]:
+		"""The rows as rules; the earliest is the first rule of the company, which may start in any month."""
+		starts = [(cint(row.year), cint(row.valid_from_month)) for row in self.period_rules]
+		first = min(starts, default=None)
 		return [
-			rules.PeriodRule(cint(row.year), row.rhythm, cint(row.valid_from_month))
-			for row in self.period_rules
+			rules.PeriodRule(cint(row.year), row.rhythm, cint(row.valid_from_month), first=start == first)
+			for row, start in zip(self.period_rules, starts, strict=True)
 		]
 
 	def get_zm_rules(self) -> list[ZmRule]:

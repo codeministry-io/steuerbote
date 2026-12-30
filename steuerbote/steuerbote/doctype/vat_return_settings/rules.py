@@ -40,6 +40,7 @@ QUARTER_START_MONTHS = (1, 4, 7, 10)
 NOT_A_YEAR = "{0} is not a four-digit year."
 NOT_A_FILING_PERIOD = "{0} is not a filing period: choose monthly, quarterly or none."
 NOT_A_QUARTER_START = "The filing period of {0} can only change in month 1, 4, 7 or 10, not in month {1}."
+NOT_A_MONTH = "{1} is not a month of {0}: the first filing period of a company starts in month 1 to 12."
 DUPLICATE_RULE = "The filing period of {0} from month {1} is entered twice."
 NO_VORANMELDUNG_DUE = "No Voranmeldung is due for month {1} of {0}."
 NO_RULE_YET = (
@@ -51,6 +52,7 @@ MESSAGES = (
 	NOT_A_YEAR,
 	NOT_A_FILING_PERIOD,
 	NOT_A_QUARTER_START,
+	NOT_A_MONTH,
 	DUPLICATE_RULE,
 	NO_VORANMELDUNG_DUE,
 	NO_RULE_YET,
@@ -82,16 +84,22 @@ class FilingRhythm(Enum):
 
 @dataclass(frozen=True, slots=True)
 class PeriodRule:
-	"""From ``valid_from_month`` of ``year`` on, the company files in ``rhythm``."""
+	"""From ``valid_from_month`` of ``year`` on, the company files in ``rhythm``. A change starts with a
+	Kalendervierteljahr; the ``first`` rule of a company starts in the month its Voranmeldungen begin, which is the month
+	it takes up its activity (§ 18 Abs. 2 Satz 4 UStG, Abschnitt 18.7 Abs. 1 UStAE), so any month."""
 
 	year: int
 	rhythm: FilingRhythm
 	valid_from_month: int = 1
+	first: bool = False
 
 	def __post_init__(self) -> None:
 		_require_year(self.year)
 		object.__setattr__(self, "rhythm", _filing_rhythm(self.rhythm))
-		if not _is_int(self.valid_from_month) or self.valid_from_month not in QUARTER_START_MONTHS:
+		if self.first:
+			if not _is_int(self.valid_from_month) or not 1 <= self.valid_from_month <= 12:
+				raise SettingsError(NOT_A_MONTH, self.year, self.valid_from_month)
+		elif not _is_int(self.valid_from_month) or self.valid_from_month not in QUARTER_START_MONTHS:
 			raise SettingsError(NOT_A_QUARTER_START, self.year, self.valid_from_month)
 
 	@property
