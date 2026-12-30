@@ -126,8 +126,8 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 				{"year": 2028, "rhythm": "none", "valid_from_month": 1},
 			],
 			prepayments=[
-				{"year": 2026, "dauerfristverlaengerung": 1, "sondervorauszahlung": 1234.56},
-				{"year": 2027, "dauerfristverlaengerung": 0},
+				{"year": 2026, "sondervorauszahlung": 1234.56},
+				{"year": 2027},
 			],
 		).insert()
 		settings = frappe.get_doc("VAT Return Settings", COMPANY)
