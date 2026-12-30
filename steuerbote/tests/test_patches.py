@@ -452,7 +452,7 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		ensure = patch("frappe.get_attr", return_value=lambda: None)
 		with ensure as get_attr:
 			identity_upgrade._ensure_identity_schema()
-		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_FIELDS)
+		get_attr.assert_called_once_with(identity_upgrade.ENSURE_IDENTITY_SCHEMA)
 		with patch("frappe.get_attr", side_effect=AttributeError("ensure_identity_schema")):
 			identity_upgrade._ensure_identity_schema()
 

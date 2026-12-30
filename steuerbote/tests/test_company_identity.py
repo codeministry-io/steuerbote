@@ -148,7 +148,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "has no Steuernummer for VAT"):
 			company_identity.required_tax_number(COMPANY, date(2019, 12, 31), Scope.VAT)
 
-	def test_the_transmission_goes_to_the_finanzamt_of_the_last_day_of_the_period(self):
+	def test_the_day_of_a_filing_is_the_last_day_of_its_period_and_the_sending_day_picks_the_number(self):
 		self.restore_identity()
 		set_identity(
 			COMPANY,
@@ -161,8 +161,11 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		extension = frappe._dict(company=COMPANY, year=2027)
 		self.assertEqual(filing_day(june), date(2026, 6, 30))
 		self.assertEqual(filing_day(extension), date(2027, 1, 1))
-		self.assertEqual(vat_return_tax_number(COMPANY, filing_day(june)), "9123045678901")
-		self.assertEqual(vat_return_tax_number(COMPANY, filing_day(extension)), "9181081508155")
+		with self.freeze_time("2026-06-30 09:00:00"):
+			self.assertEqual(vat_return_tax_number(COMPANY, filing_day(june)), "9123045678901")
+		with self.freeze_time("2027-01-04 09:00:00"):
+			self.assertEqual(vat_return_tax_number(COMPANY, filing_day(june)), "9181081508155")
+			self.assertEqual(vat_return_tax_number(COMPANY, filing_day(extension)), "9181081508155")
 
 	def test_a_filing_reads_the_steuernummer_for_a_user_who_may_not_see_it(self):
 		"""An Accounts User may make a Voranmeldung but not read permission level 1 of Company: what builds the filing
@@ -389,27 +392,27 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		)
 
 	def test_the_dauerfristverlaengerung_of_a_founding_year_asks_its_first_voranmeldungszeitraum(self):
-		"""A company founded on 1 May with its Steuernummer and regime from then on: the form of the year asks about 1 May,
+		"""A company founded on 1 July with its Steuernummer and regime from then on: the form of the year asks about 1 July,
 		not 1 January, as 0.16.3 filed it."""
 		self.restore_identity()
 		founded = make_company("Steuerbote Test Gründung GmbH", "STGR")
 		self.addCleanup(frappe.delete_doc_if_exists, "VAT Return Settings", founded)
-		make_settings(founded, [(2026, "monthly", 5)])
+		make_settings(founded, [(2026, "monthly", 7)])
 		set_identity(
 			founded,
-			tax_registrations=[tax_number_row(valid_from="2026-05-01")],
+			tax_registrations=[tax_number_row(valid_from="2026-07-01")],
 			tax_regimes=[
 				{
-					"from_date": "2026-05-01",
+					"from_date": "2026-07-01",
 					"small_business": 0,
 					"vat_taxation": "Agreed Consideration",
 					"permanent_extension": 0,
 				}
 			],
 		)
-		self.assertEqual(company_identity.extension_day(founded, 2026), date(2026, 5, 1))
+		self.assertEqual(company_identity.extension_day(founded, 2026), date(2026, 7, 1))
 		self.assertEqual(company_identity.extension_day(founded, 2027), date(2027, 1, 1))
-		extension = frappe._dict(company=founded, year=2026, identity_day=lambda: date(2026, 5, 1))
+		extension = frappe._dict(company=founded, year=2026, identity_day=lambda: date(2026, 7, 1))
 		self.assertEqual(vat_return_tax_number(founded, filing_day(extension)), "9123045678901")
 
 	def test_a_filing_sent_after_a_change_of_office_goes_to_the_new_office(self):

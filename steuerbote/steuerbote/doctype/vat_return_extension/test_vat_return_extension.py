@@ -134,6 +134,8 @@ def prepayments(company: str) -> list[tuple[int, Decimal]]:
 
 
 NOT_IN_REGIME = "does not show the extension for that year yet"
+RECORDED_IN_REGIME = "The Dauerfristverlängerung for 2028 is recorded in the tax regime"
+REGIME_FIELDS = ("from_date", "to_date", "small_business", "vat_taxation", "permanent_extension")
 
 
 class TestVATReturnExtension(IntegrationTestCase):
@@ -558,22 +560,29 @@ class TestVATReturnExtension(IntegrationTestCase):
 			(doc.base_rows, money(doc.sondervorauszahlung), doc.status), ([], money(0), "Berechnet")
 		)
 
-	def test_the_filed_antrag_leaves_the_regime_to_the_user_and_says_where_to_enter_it(self):
-		"""Steuerbote never writes the tax regime of the company: an Antrag of a year whose regime lacks the extension
-		says so, one whose regime has it says nothing, and neither writes a row without a Sondervorauszahlung."""
+	def test_the_filed_antrag_records_the_extension_of_its_year_in_the_regime(self):
+		"""An Antrag of a year whose regime lacks the extension records it for that calendar year through ERP-Germany,
+		says so, and writes no row of the Sondervorauszahlung without one."""
+		regimes = [
+			{field: row.get(field) for field in REGIME_FIELDS}
+			for row in frappe.get_doc("Company", QUARTERLY_COMPANY).tax_regimes
+		]
+		self.addCleanup(set_identity, QUARTERLY_COMPANY, tax_regimes=regimes)
+		# The test companies have no chart of accounts, which saving a Company otherwise completes.
+		self.addCleanup(setattr, frappe.local.flags, "ignore_chart_of_accounts", False)
+		frappe.local.flags.ignore_chart_of_accounts = True
 		frappe.clear_messages()
 		doc = self.calculated(
 			QUARTERLY_COMPANY, 2028, antrag=1, first_month=1, remarks="Vordruck 2028 in Mein ELSTER von Hand"
 		)
 		doc.mark_filed_outside(filed_via="mein_elster")
 		self.assertEqual(prepayments(QUARTERLY_COMPANY), [])
-		self.assertIn(NOT_IN_REGIME, str(frappe.message_log))
-		self.assertIn("tab Legal and Tax of the company", str(frappe.message_log))
-		self.assertFalse(
-			frappe.get_attr("erp_germany.identity.tax_regime")(QUARTERLY_COMPANY, date(2028, 1, 1))[
-				"permanent_extension"
-			]
-		)
+		self.assertIn(RECORDED_IN_REGIME, str(frappe.message_log))
+		self.assertNotIn(NOT_IN_REGIME, str(frappe.message_log))
+		regime = frappe.get_attr("erp_germany.identity.tax_regime")
+		self.assertTrue(regime(QUARTERLY_COMPANY, date(2028, 1, 1))["permanent_extension"])
+		self.assertTrue(regime(QUARTERLY_COMPANY, date(2028, 12, 31))["permanent_extension"])
+		self.assertFalse(regime(QUARTERLY_COMPANY, date(2027, 12, 31))["permanent_extension"])
 		doc.reload()
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be corrected"):
 			doc.cancel()
