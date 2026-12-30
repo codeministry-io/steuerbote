@@ -27,6 +27,7 @@ IGNORE_TEST_RECORD_DEPENDENCIES = ["Company"]
 
 COMPANY = "Steuerbote Test Identität GmbH"
 ACCOUNTANT = "steuerbote-identitaet-buchhaltung@example.com"
+OUTSIDER = "steuerbote-identitaet-vertrieb@example.com"
 MAINTAIN = "tab Legal and Tax of the company"
 SHAREHOLDER = {
 	"shareholder_name": "Erika Mustermann",
@@ -232,20 +233,30 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 			company_identity.required_tax_number(COMPANY, date(1999, 12, 31), Scope.INCOME)
 		self.assertIn(MAINTAIN, str(raised.exception))
 
-	def test_a_print_shows_the_steuernummer_only_to_a_user_who_may_read_it(self):
-		doc = frappe._dict(company=COMPANY, to_date="2026-12-31", year=2026)
-		self.assertEqual(
-			company_identity.steuerbote_tax_number(doc, "Income and Trade Taxes"),
-			{"number": "124/456/78902", "elster": "9124045678902", "tax_office": "Finanzamt Musterstadt"},
+	def test_the_printout_of_a_filing_shows_its_steuernummer_to_whoever_may_read_the_filing(self):
+		"""The printout is the filing as sent: an Accounts User, who may read the Körperschaftsteuererklärung but not
+		permission level 1 of Company, sees the Steuernummer it goes under; a user who may not read the filing sees
+		none, and neither sees it outside a filing (tax_number_for_display)."""
+		doc = frappe._dict(
+			doctype="Corporate Income Tax Return", company=COMPANY, to_date="2026-12-31", year=2026
 		)
+		expected = {
+			"number": "124/456/78902",
+			"elster": "9124045678902",
+			"tax_office": "Finanzamt Musterstadt",
+		}
+		self.assertEqual(company_identity.steuerbote_tax_number(doc, "Income and Trade Taxes"), expected)
 		self.assertEqual(company_identity.steuerbote_tax_number(frappe._dict(company=COMPANY), "VAT"), {})
 		make_user(ACCOUNTANT, "Accounts User")
 		with self.set_user(ACCOUNTANT):
-			self.assertEqual(company_identity.steuerbote_tax_number(doc, "VAT"), {})
+			self.assertEqual(company_identity.steuerbote_tax_number(doc, "Income and Trade Taxes"), expected)
 			self.assertIsNone(company_identity.tax_number_for_display(COMPANY, date(2026, 12, 31), Scope.VAT))
 			self.assertEqual(
 				company_identity.tax_number(COMPANY, date(2026, 12, 31), Scope.VAT).elster, ELSTER_TAX_NUMBER
 			)
+		make_user(OUTSIDER, "Sales User")
+		with self.set_user(OUTSIDER):
+			self.assertEqual(company_identity.steuerbote_tax_number(doc, "Income and Trade Taxes"), {})
 
 	def test_the_regime_of_a_year_is_known_or_unknown_but_never_assumed(self):
 		known = company_identity.regime(COMPANY, company_identity.year_day(2026))
@@ -256,7 +267,7 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 		self.assertTrue(company_identity.regime(COMPANY, date(2027, 1, 1)).small_business)
 		self.assertTrue(company_identity.regime(COMPANY, date(2028, 1, 1)).received_consideration)
 		self.assertIsNone(company_identity.regime(COMPANY, date(2029, 1, 1)))
-		periods = company_identity.regimes(COMPANY)
+		periods = company_identity.regimes(COMPANY, date(2019, 1, 1), date(2029, 12, 31))
 		self.assertIsNone(company_identity.regime_on(periods, date(2019, 12, 31)))
 		self.assertTrue(company_identity.regime_on(periods, date(2027, 6, 30)).small_business)
 

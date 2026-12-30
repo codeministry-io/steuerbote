@@ -6,8 +6,9 @@ For each document that goes to ELSTER: the envelope header of a Prüfen in the s
 class of the error that stops them; for each Jahresabschluss the data of the Offenlegung (address, register,
 signatures) and its XBRL where the site can write it; for each draft VAT Return the deadline that saving it computes;
 for each company its small-business status and its Dauerfristverlängerung on 1 January of 2025 to 2028, read from the
-old tables before the move (a year without a row in either table is unknown, one with a row in the other table holds
-the value the move writes) and from ERP-Germany after it. The day the files carry is pinned, so both runs write the
+old tables before the move as the move reads them (a year is known where the Annual Filing Years hold it and the
+Dauerfristverlängerung is in its row or, without one, not carried from an earlier year with it; any other year is
+unknown) and from ERP-Germany after it. The day the files carry is pinned, so both runs write the
 same one. Nothing is kept: the run ends with a rollback.
 """
 
@@ -148,12 +149,19 @@ def old_facts(company: str) -> dict:
 	}
 	found = {}
 	for year in YEARS:
-		known = year in small or year in extended
+		carried = _carried(extended, year)
+		known = year in small and (year in extended or not carried)
 		found[str(year)] = {
-			"small_business": small.get(year, False) if known else None,
+			"small_business": small[year] if known else None,
 			"permanent_extension": extended.get(year, False) if known else None,
 		}
 	return found
+
+
+def _carried(extended: dict[int, bool], year: int) -> bool:
+	"""Whether the latest earlier row of the Dauerfristverlängerung had it: 0.16 then called the year not recorded."""
+	earlier = [found for found in extended if found < year]
+	return bool(earlier) and extended[max(earlier)]
 
 
 def new_facts(company: str) -> dict:

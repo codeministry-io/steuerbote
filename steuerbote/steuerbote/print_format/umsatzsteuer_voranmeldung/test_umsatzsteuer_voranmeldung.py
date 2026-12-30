@@ -105,18 +105,17 @@ class TestUmsatzsteuerVoranmeldung(IntegrationTestCase):
 		):
 			self.assertIn(expected, text)
 
-	def test_the_print_shows_the_steuernummer_only_to_a_user_who_may_read_it(self):
-		"""The print shows the data to a user, so it reads the Steuernummer with the permissions of the user: an
-		Accounts User without permission level 1 of Company gets the form without it."""
+	def test_the_print_shows_the_steuernummer_of_the_filing_to_whoever_may_read_the_return(self):
+		"""The print is the Voranmeldung as it is sent: an Accounts User, who may read the return but not permission
+		level 1 of Company, gets the form with the Steuernummer and the Finanzamt it goes to."""
 		doc = self.calculated_return(3)
 		make_user(ACCOUNTANT, "Accounts User")
 		with self.set_user(ACCOUNTANT):
 			text = cells(self.printed(doc))
 		self.assertIn("Voranmeldungszeitraum | März 2026 |", text)
-		self.assertIn("Steuernummer | |", text)
-		self.assertNotIn("123/456/78901", text)
-		self.assertNotIn("9123045678901", text)
-		self.assertNotIn("Finanzamt Musterstadt", text)
+		self.assertIn("Steuernummer | 123/456/78901 |", text)
+		self.assertIn("Steuernummer im ELSTER-Format | 9123045678901 |", text)
+		self.assertIn("Finanzamt Musterstadt", text)
 
 	def test_the_header_keeps_to_classes_the_print_stylesheet_leaves_alone(self):
 		markup = self.printed(self.calculated_return(3))

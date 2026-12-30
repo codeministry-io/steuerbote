@@ -198,7 +198,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		self.assertEqual(
 			[
 				(period.first, period.last, period.regime.permanent_extension)
-				for period in company_identity.regimes(COMPANY)
+				for period in company_identity.regimes(COMPANY, date(2025, 1, 1), date(2027, 6, 30))
 			],
 			[(date(2026, 1, 1), date(2026, 12, 31), True), (date(2027, 1, 1), date(2027, 12, 31), False)],
 		)
@@ -270,3 +270,42 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		self.assertIsNone(own_vat_id(COMPANY))
 		set_identity(COMPANY, tax_id=None)
 		self.assertIsNone(own_vat_id(COMPANY))
+
+	def test_the_antrag_records_the_extension_through_erp_germany_once_it_offers_the_function(self):
+		"""Seam RECORD_TAX_REGIME: with ERP-Germany's write function for sister apps the extension of the year goes into
+		the tax regime; without it nothing is written and the Antrag says where to enter it."""
+		import erp_germany.identity
+
+		self.assertFalse(hasattr(erp_germany.identity, company_identity.RECORD_TAX_REGIME))
+		self.assertFalse(company_identity.record_extension(COMPANY, 2027))
+		with patch.object(erp_germany.identity, company_identity.RECORD_TAX_REGIME, create=True) as record:
+			self.assertTrue(company_identity.record_extension(COMPANY, 2027))
+		record.assert_called_once_with(
+			COMPANY, from_date=date(2027, 1, 1), to_date=date(2027, 12, 31), permanent_extension=True
+		)
+
+	def test_a_managing_director_signs_with_the_title_of_the_officer_row_once_erp_germany_has_it(self):
+		"""Seam OFFICER_TITLE: a title on the officer row, such as Geschäftsführerin, is the function the Jahresabschluss
+		proposes; without one it is Geschäftsführer, and either stays editable on the document."""
+		rows = [
+			frappe._dict(
+				idx=1,
+				officer_name="Erika Mustermann",
+				role="Managing Director",
+				from_date="2026-01-01",
+				signs_annual_accounts=1,
+				title="Geschäftsführerin",
+			),
+			frappe._dict(
+				idx=2,
+				officer_name="Max Mustermann",
+				role="Managing Director",
+				from_date="2026-01-01",
+				signs_annual_accounts=1,
+			),
+		]
+		with patch.object(company_identity, "_officer_rows", return_value=rows):
+			self.assertEqual(
+				[director.role for director in company_identity.directors(COMPANY)],
+				["Geschäftsführerin", "Geschäftsführer"],
+			)

@@ -4,7 +4,16 @@ from datetime import date
 from unittest import TestCase
 
 from steuerbote.patches import identity_move as move
-from steuerbote.patches.identity_move import ASSUMED, CONFLICT, NOT_AN_OPTION, Note, Old, Target, plan
+from steuerbote.patches.identity_move import (
+	CONFLICT,
+	DERIVED,
+	NOT_AN_OPTION,
+	TO_RECORD,
+	Note,
+	Old,
+	Target,
+	plan,
+)
 
 DAY = date(2026, 1, 1)
 VAT = {
@@ -62,6 +71,9 @@ def old(**values) -> Old:
 	return Old(**{"vat": VAT, "annual": ANNUAL, "first_day": DAY, **values})
 
 
+VALID_FROM_DERIVED = Note(DERIVED, "tax_registrations", detail=move.VALID_FROM)
+
+
 class FieldsTest(TestCase):
 	def test_writes_the_legal_identity_and_the_address_to_empty_fields(self):
 		found = plan(old(), Target())
@@ -73,7 +85,7 @@ class FieldsTest(TestCase):
 		self.assertEqual(found.fields["filing_country"], "Germany")
 		self.assertEqual(found.fields["tax_id"], "DE123456788")
 		self.assertNotIn("filing_address_supplement", found.fields)
-		self.assertEqual(found.notes, [])
+		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
 
 	def test_keeps_what_the_company_holds_and_names_only_a_different_value(self):
 		target = Target(
@@ -87,7 +99,10 @@ class FieldsTest(TestCase):
 		self.assertNotIn("business_purpose", found.fields)
 		self.assertNotIn("registered_office", found.fields)
 		self.assertNotIn("tax_id", found.fields)
-		self.assertEqual(found.notes, [Note(CONFLICT, "registered_office"), Note(CONFLICT, "tax_id")])
+		self.assertEqual(
+			found.notes,
+			[Note(CONFLICT, "registered_office"), Note(CONFLICT, "tax_id"), VALID_FROM_DERIVED],
+		)
 
 	def test_a_register_court_that_the_select_lacks_is_named_not_written(self):
 		found = plan(old(), Target(register_courts=("Berlin (Charlottenburg)",)))
@@ -103,7 +118,7 @@ class FieldsTest(TestCase):
 	def test_the_same_vat_id_is_no_conflict(self):
 		found = plan(old(), Target(fields={"tax_id": "de 123456788"}))
 		self.assertNotIn("tax_id", found.fields)
-		self.assertEqual(found.notes, [])
+		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
 
 	def test_another_legal_form_stays_as_it_is(self):
 		self.assertEqual(
@@ -118,7 +133,10 @@ class FieldsTest(TestCase):
 
 class RegistrationsTest(TestCase):
 	def test_one_steuernummer_goes_under_all_taxes_with_the_w_idnr(self):
-		rows = plan(old(), Target()).rows["tax_registrations"]
+		found = plan(old(), Target())
+		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
+		self.assertIn("derived, not copied: valid from 1 January", VALID_FROM_DERIVED.text("Muster GmbH"))
+		rows = found.rows["tax_registrations"]
 		self.assertEqual(
 			rows,
 			[
@@ -160,6 +178,12 @@ class RegistrationsTest(TestCase):
 		self.assertNotIn("tax_registrations", found.rows)
 		self.assertEqual(found.notes, [])
 
+	def test_the_w_idnr_alone_gets_its_derived_validity(self):
+		present = [{"kind": "Tax Number", "scope": "All Taxes", "elster_number": "9123045678901"}]
+		found = plan(old(), Target(tables={"tax_registrations": present}))
+		self.assertEqual([row["kind"] for row in found.rows["tax_registrations"]], ["Economic ID"])
+		self.assertEqual(found.notes, [VALID_FROM_DERIVED])
+
 	def test_other_registrations_of_the_company_are_a_conflict(self):
 		present = [
 			{"kind": "Tax Number", "scope": "VAT", "elster_number": "9181081508155"},
@@ -175,11 +199,17 @@ class RegistrationsTest(TestCase):
 
 
 class RegimesTest(TestCase):
-	def test_a_row_per_year_of_either_table(self):
-		years = [{"year": 2026, "kleinunternehmer": 0}, {"year": 2027, "kleinunternehmer": 1}]
+	def test_a_row_per_year_the_old_data_says_all_of(self):
+		"""2026: both tables have the year. 2027: the Kleinunternehmer status only; no row of the Dauerfristverlängerung
+		after a year with it, which 0.16 called not recorded. 2028: no row of the Dauerfristverlängerung after a year
+		without it, read as none (derived). 2025: the Dauerfristverlängerung only, no status: to be recorded."""
+		years = [
+			{"year": 2026, "kleinunternehmer": 0},
+			{"year": 2028, "kleinunternehmer": 1},
+		]
 		prepayments = [
 			{"year": 2025, "dauerfristverlaengerung": 1},
-			{"year": 2026, "dauerfristverlaengerung": 1},
+			{"year": 2026, "dauerfristverlaengerung": 0},
 		]
 		found = plan(old(years=years, prepayments=prepayments), Target())
 		rows = found.rows["tax_regimes"]
@@ -188,14 +218,39 @@ class RegimesTest(TestCase):
 				(row["from_date"], row["to_date"], row["small_business"], row["permanent_extension"])
 				for row in rows
 			],
-			[
-				(date(2025, 1, 1), date(2025, 12, 31), 0, 1),
-				(date(2026, 1, 1), date(2026, 12, 31), 0, 1),
-				(date(2027, 1, 1), date(2027, 12, 31), 1, 0),
-			],
+			[(date(2026, 1, 1), date(2026, 12, 31), 0, 0), (date(2028, 1, 1), date(2028, 12, 31), 1, 0)],
 		)
 		self.assertEqual({row["vat_taxation"] for row in rows}, {"Agreed Consideration"})
-		self.assertEqual(found.notes, [Note(ASSUMED, "tax_regimes", 2025)])
+		self.assertEqual(
+			[note for note in found.notes if note.target == "tax_regimes"],
+			[
+				Note(TO_RECORD, "tax_regimes", 2025, move.SMALL_BUSINESS_ROW),
+				Note(DERIVED, "tax_regimes", 2028, move.EXTENSION_FROM_NO_ROW),
+			],
+		)
+
+	def test_a_year_after_an_extension_without_its_row_is_to_be_recorded(self):
+		years = [{"year": 2026, "kleinunternehmer": 0}, {"year": 2027, "kleinunternehmer": 0}]
+		prepayments = [{"year": 2026, "dauerfristverlaengerung": 1}]
+		found = plan(old(years=years, prepayments=prepayments), Target())
+		self.assertEqual([row["from_date"] for row in found.rows["tax_regimes"]], [date(2026, 1, 1)])
+		self.assertIn(Note(TO_RECORD, "tax_regimes", 2027, move.EXTENSION_ROW), found.notes)
+		self.assertIn("to be recorded on the company", found.notes[-1].text("Muster GmbH"))
+
+	def test_without_vat_settings_the_taxation_is_derived(self):
+		found = plan(old(vat=None, years=[{"year": 2026, "kleinunternehmer": 0}]), Target())
+		self.assertEqual(
+			[note for note in found.notes if note.target == "tax_regimes"],
+			[
+				Note(DERIVED, "tax_regimes", 2026, move.EXTENSION_FROM_NO_ROW),
+				Note(DERIVED, "tax_regimes", 2026, move.TAXATION_WITHOUT_SETTINGS),
+			],
+		)
+
+	def test_no_row_where_only_unknown_years_remain(self):
+		found = plan(old(prepayments=[{"year": 2026, "dauerfristverlaengerung": 1}]), Target())
+		self.assertNotIn("tax_regimes", found.rows)
+		self.assertIn(Note(TO_RECORD, "tax_regimes", 2026, move.SMALL_BUSINESS_ROW), found.notes)
 
 	def test_no_rows_without_years(self):
 		self.assertNotIn("tax_regimes", plan(old(), Target()).rows)
@@ -210,7 +265,8 @@ class RegimesTest(TestCase):
 		found = plan(old(years=years), Target(tables={"tax_regimes": present}))
 		self.assertNotIn("tax_regimes", found.rows)
 		self.assertEqual(
-			found.notes, [Note(CONFLICT, "tax_regimes", 2027), Note(CONFLICT, "tax_regimes", 2028)]
+			[note for note in found.notes if note.target == "tax_regimes"],
+			[Note(CONFLICT, "tax_regimes", 2027), Note(CONFLICT, "tax_regimes", 2028)],
 		)
 
 	def test_a_year_no_row_of_the_company_covers_is_a_conflict(self):
@@ -218,7 +274,10 @@ class RegimesTest(TestCase):
 		found = plan(
 			old(years=[{"year": 2026, "kleinunternehmer": 0}]), Target(tables={"tax_regimes": present})
 		)
-		self.assertEqual(found.notes, [Note(CONFLICT, "tax_regimes", 2026)])
+		self.assertEqual(
+			[note for note in found.notes if note.target == "tax_regimes"],
+			[Note(CONFLICT, "tax_regimes", 2026)],
+		)
 
 
 class PeopleTest(TestCase):
@@ -255,7 +314,7 @@ class PeopleTest(TestCase):
 		)
 		self.assertNotIn("officers", found.rows)
 		self.assertNotIn("shareholders", found.rows)
-		self.assertEqual(found.notes, [Note(CONFLICT, "shareholders")])
+		self.assertEqual(found.notes, [VALID_FROM_DERIVED, Note(CONFLICT, "shareholders")])
 
 
 class HelpersTest(TestCase):
@@ -275,7 +334,8 @@ class HelpersTest(TestCase):
 			"Muster GmbH: tax_id holds other values than Steuerbote held; the company keeps its own.",
 		)
 		self.assertEqual(
-			Note(ASSUMED, "tax_regimes", 2025).text("Muster GmbH"),
-			"Muster GmbH: tax_regimes (2025) written as no small business, since Steuerbote held no row of the year.",
+			Note(TO_RECORD, "tax_regimes", 2025, move.SMALL_BUSINESS_ROW).text("Muster GmbH"),
+			"Muster GmbH: tax_regimes (2025) to be recorded on the company: Steuerbote held no row of the "
+			"Kleinunternehmer status for the year, so its regime stays unknown and each filing of the year says so.",
 		)
 		self.assertIn("by hand", Note(NOT_AN_OPTION, "register_court").text("Muster GmbH"))

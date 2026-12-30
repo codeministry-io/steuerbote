@@ -6,7 +6,8 @@ It runs on the code of 0.16.3 only, which still has these fields: the company of
 Settings with a Steuernummer and a W-IdNr. and, in its Annual Filing Settings, a Steuernummer for Körperschaft- and
 Gewerbesteuer at another Finanzamt, so that its Erklärungen go under that one; the company of the Jahresabschluss is a
 small business in 2027 and not in 2026; the first company has the Dauerfristverlängerung in 2026 with its
-Sondervorauszahlung, as the seed gives it, and none in 2027. Every number is invented.
+Sondervorauszahlung, as the seed gives it, and none in 2027, and states for both years that it is no small business.
+Every number is invented.
 """
 
 import frappe
@@ -24,6 +25,7 @@ def run() -> None:
 	income_tax_numbers()
 	small_business()
 	no_extension_next_year()
+	status_of_the_first_company()
 	frappe.db.commit()
 
 
@@ -65,4 +67,20 @@ def no_extension_next_year() -> None:
 	settings = frappe.get_doc("VAT Return Settings", data.COMPANY)
 	if not any(row.year == data.YEAR + 1 for row in settings.prepayments):
 		settings.append("prepayments", {"year": data.YEAR + 1, "dauerfristverlaengerung": 0})
+	settings.save(ignore_permissions=True)
+
+
+def status_of_the_first_company() -> None:
+	"""The first company states its Kleinunternehmer status for the years of its Dauerfristverlängerung, so that the move
+	can write their regime; without it, they would stay unknown, as the move leaves a year without its status."""
+	company = data.COMPANY
+	if frappe.db.exists("Annual Filing Settings", company):
+		settings = frappe.get_doc("Annual Filing Settings", company)
+	else:
+		settings = frappe.get_doc(
+			{"doctype": "Annual Filing Settings", "company": company, "legal_form": "GmbH"}
+		)
+	for year in (data.YEAR, data.YEAR + 1):
+		if not any(row.year == year for row in settings.years):
+			settings.append("years", {"year": year, "kleinunternehmer": 0})
 	settings.save(ignore_permissions=True)
