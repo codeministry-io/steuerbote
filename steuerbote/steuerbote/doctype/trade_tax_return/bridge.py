@@ -132,7 +132,7 @@ SEVERAL_ESTABLISHMENTS_TEXT = (
 	"The Annual Filing Settings name {0} Betriebsstätten in {1}. Steuerbote files the Gewerbesteuererklärung of one "
 	"Betriebsstätte in one Gemeinde; a Zerlegung (GewSt 1 D) it does not compute."
 )
-DETAILS_MISSING_TEXT = "The Annual Filing Settings of {0} lack what GewSt 1 A needs: {1}."
+DETAILS_MISSING_TEXT = "The legal and tax identity of {0} on the tab Legal and Tax of the company lacks what GewSt 1 A needs: {1}."
 NOT_CORRECTED = (
 	"The Gewerbesteuererklärung takes no correction and no line by hand: line 39 follows from the "
 	"Körperschaftsteuererklärung and the other lines come from the Income Tax Mapping, so correct them there."

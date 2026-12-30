@@ -57,7 +57,8 @@
   "column_break_further",
   "supplementary_code",
   "kz500_begruendung",
-  "remarks"
+  "remarks",
+  "export_steuernummer"
  ],
  "fields": [
   {
@@ -430,6 +431,16 @@
    "fieldname": "remarks",
    "fieldtype": "Small Text",
    "label": "Remarks"
+  },
+  {
+   "description": "The 13-digit Steuernummer the exported file carried when it was built, which a filing outside Steuerbote keeps.",
+   "fieldname": "export_steuernummer",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Steuernummer of the Export File",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
   }
  ],
  "is_submittable": 1,
@@ -439,7 +450,7 @@
    "link_fieldname": "vat_return"
   }
  ],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-30 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Steuerbote",
  "name": "VAT Return",

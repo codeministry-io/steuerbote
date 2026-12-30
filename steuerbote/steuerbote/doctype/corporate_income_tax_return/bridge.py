@@ -346,7 +346,7 @@ PROVISIONAL_TEXT = (
 NO_SETTINGS_TEXT = (
 	"The company has no Annual Filing Settings, which give the Rechtsform, the seats and the shareholders."
 )
-DETAILS_MISSING_TEXT = "The Annual Filing Settings of {0} lack what the return needs: {1}."
+DETAILS_MISSING_TEXT = "The legal and tax identity of {0} on the tab Legal and Tax of the company lacks what the return needs: {1}."
 SHARES_TEXT = (
 	"On {0} the shareholders of the Annual Filing Settings hold {1}; KSt 1 needs 99 to 100 % on every day of the "
 	"Wirtschaftsjahr (rule 8931029)."

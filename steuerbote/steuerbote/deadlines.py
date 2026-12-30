@@ -531,7 +531,8 @@ def check_setup(context: Any) -> StepResult:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
 	for unknown, day in regime_gaps(company, getdate(context.today)):
-		notes.append(StepNote(REGIME_UNKNOWN, (company, unknown, formatdate(day)), open=True))
+		template, values = regime_gap_note(company, unknown, day, formatdate)
+		notes.append(StepNote(template, values, open=True))
 	for name, filed_year in extensions_not_recorded(company, year):
 		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
@@ -685,10 +686,23 @@ def reminder_message(company: str, items: list[Deadline], today: date) -> str:
 
 def regime_gap_texts(company: str, today: date, language: str) -> list[str]:
 	"""The years of regime_gaps as the reminder names them, so that a gap is closed before its Voranmeldungen are held."""
-	return [
-		_(REGIME_UNKNOWN, lang=language).format(company, year, formatdate(day, EMAIL_DATE_FORMAT))
-		for year, day in regime_gaps(company, today)
-	]
+	texts = []
+	for year, day in regime_gaps(company, today):
+		template, values = regime_gap_note(
+			company, year, day, lambda value: formatdate(value, EMAIL_DATE_FORMAT)
+		)
+		texts.append(_(template, lang=language).format(*values))
+	return texts
+
+
+def regime_gap_note(company: str, year: int, day: date, show: Callable[[date], str]) -> tuple[str, tuple]:
+	"""What to enter for a gap of regime_gaps: a row from its first day, or, where the year is unknown from 1 January
+	only because the company has no Date of Establishment, that date (company_identity.REGIME_BEFORE_FIRST_ROW), since
+	a row from 1 January would state a regime for days before the company may have existed."""
+	found = company_identity.year_regime(company, year)
+	if found.needs_establishment:
+		return company_identity.REGIME_BEFORE_FIRST_ROW, (company, year, show(found.first_row_day))
+	return REGIME_UNKNOWN, (company, year, show(day))
 
 
 def reminder_text(company: str, items: list[Deadline], today: date) -> str:

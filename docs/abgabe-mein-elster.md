@@ -16,7 +16,7 @@ Ohne eigene Hersteller-ID geht eine Umsatzsteuer-Voranmeldung nicht über ERiC a
 1. Die Umsatzsteuer-Voranmeldung öffnen und „Berechnen“.
 2. Kennzahlen prüfen, Korrekturen mit Begründung eintragen und die Kennzeichen setzen (Kz 10, 22, 26 und 29). Wer Kz 500 wählt, trägt die Begründung zu Kz 500 ein: Pflicht, höchstens 180 Zeichen in einer Zeile. Wechselt das Unternehmen von der Kleinunternehmer-Regelung zur Regelbesteuerung, steht der Tag des Wechsels in „Datum des Wechsels zur Regelbesteuerung (Kz 70)“, nur in den Fällen, die die Anleitung zu Zeile 12 nennt.
 3. Speichern.
-4. „XML für Mein ELSTER“ klicken. Steuerbote baut die Datei aus der gespeicherten Meldung, hängt sie privat an die Meldung und öffnet sie zum Herunterladen.
+4. „XML für Mein ELSTER“ klicken. Steuerbote baut die Datei aus der gespeicherten Meldung, hängt sie privat an die Meldung und öffnet sie zum Herunterladen. Die Steuernummer, die die Datei trägt, hält der Entwurf im verborgenen Feld „Steuernummer der exportierten Datei“ (`export_steuernummer`) fest; der Vermerk „In Mein ELSTER abgegeben“ behält sie, auch wenn die Meldung erst nach einem Umzug abgegeben wird.
 
 Die Datei heißt `UStVA_<Jahr>_<Zeitraum>.xml`, etwa `UStVA_2026_10.xml` für Oktober 2026 oder `UStVA_2026_41.xml` für das I. Kalendervierteljahr 2026, eine berichtigte Anmeldung `UStVA_2026_10_berichtigt.xml`. ELSTER schreibt keinen Namen vor. Liegt auf dem Server schon eine Datei dieses Namens mit anderem Inhalt, hängt Frappe sechs Zeichen an den Namen. Jeder Klick baut die Datei aus den aktuellen Werten; dieselbe Datei hängt nur einmal an der Meldung. Als Erstellungsdatum trägt sie den Tag, an dem sie entsteht.
 

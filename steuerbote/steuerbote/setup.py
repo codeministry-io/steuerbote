@@ -49,7 +49,11 @@ from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.bridge import statutory_tax_of
-from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import own_vat_id
+from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
+	FOUNDING_YEARS_MONTHLY,
+	founding_years_values,
+	own_vat_id,
+)
 from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
@@ -516,6 +520,13 @@ def propose_filing_period(context: SetupContext) -> StepResult:
 	company, year = context.company, context.today.year
 	settings = frappe.get_doc(SETTINGS, company)
 	if settings.period_rules:
+		warning = founding_years_values(company, settings.get_period_rules())
+		if warning:
+			return StepResult(
+				Outcome.UNDECIDED,
+				(Note(PERIODS_EXIST), Note(FOUNDING_YEARS_MONTHLY, warning, open=True)),
+				(SETTINGS, settings.name),
+			)
 		return StepResult(Outcome.SKIPPED, (Note(PERIODS_EXIST),), (SETTINGS, settings.name))
 	began = dauerfrist_sources.date_of_establishment(company)
 	tax, no_tax, from_prior = None, None, False

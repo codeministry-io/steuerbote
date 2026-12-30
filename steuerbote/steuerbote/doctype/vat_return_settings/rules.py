@@ -39,7 +39,11 @@ QUARTER_START_MONTHS = (1, 4, 7, 10)
 
 NOT_A_YEAR = "{0} is not a four-digit year."
 NOT_A_FILING_PERIOD = "{0} is not a filing period: choose monthly, quarterly or none."
-NOT_A_QUARTER_START = "The filing period of {0} can only change in month 1, 4, 7 or 10, not in month {1}."
+NOT_A_QUARTER_START = (
+	"The filing period of {0} can only change in month 1, 4, 7 or 10, not in month {1}. Only the first rule of a "
+	"company that begins in {0}, as its Date of Establishment says, or that has filed nothing in Steuerbote before, "
+	"starts in the month its activity begins."
+)
 NOT_A_MONTH = "{1} is not a month of {0}: the first filing period of a company starts in month 1 to 12."
 DUPLICATE_RULE = "The filing period of {0} from month {1} is entered twice."
 NO_VORANMELDUNG_DUE = "No Voranmeldung is due for month {1} of {0}."
@@ -119,6 +123,13 @@ class Prepayment:
 		amount = require_decimal(self.sondervorauszahlung)
 		if not amount.is_finite() or amount != amount.quantize(CENT):
 			raise SettingsError(NOT_IN_CENTS, self.year, amount)
+
+
+def begins_its_activity(rule_year: int, established: int | None, filed_before: bool) -> bool:
+	"""Whether the first rule of a company may start in any month: it starts in the year of the company's Date of
+	Establishment, or the company has filed no Voranmeldung in Steuerbote before that year. Without this, deleting the
+	older rows would let a change start outside a Kalendervierteljahr."""
+	return rule_year == established or not filed_before
 
 
 def rhythm_for(rules: Iterable[PeriodRule], year: int, month: int) -> Rhythm:

@@ -78,7 +78,24 @@ SHAREHOLDER_TAX_NUMBER = (
 	"Row {0} of the shareholders: the Steuernummer fits neither the form of the notice of its Bundesland nor the "
 	"13-digit form."
 )
-MESSAGES = (MAINTAIN, NO_TAX_NUMBER, REGIME_UNKNOWN, RECEIVED_CONSIDERATION, SHAREHOLDER_TAX_NUMBER)
+ADDRESS_WITHOUT_COUNTRY = (
+	"The address for tax returns has a street or a town but no country, and Steuerbote does not assume Germany: the "
+	"forms write a foreign address in other fields."
+)
+REGIME_BEFORE_FIRST_ROW = (
+	"The tax regime of {0} begins in {1} on {2}, and the company has no Date of Establishment, so Steuerbote does not "
+	"know whether it existed before. Enter its Date of Establishment on the company, or a row of the tax regime from "
+	"1 January {1} on the tab Legal and Tax if the company existed then."
+)
+MESSAGES = (
+	MAINTAIN,
+	NO_TAX_NUMBER,
+	REGIME_UNKNOWN,
+	REGIME_BEFORE_FIRST_ROW,
+	ADDRESS_WITHOUT_COUNTRY,
+	RECEIVED_CONSIDERATION,
+	SHAREHOLDER_TAX_NUMBER,
+)
 
 # The texts of the identity that go into the forms, with the label of their field on the company and their length in
 # the forms (annual_filing_settings/rules.py).
@@ -412,12 +429,20 @@ class YearStatus(StrEnum):
 @dataclass(frozen=True, slots=True)
 class YearRegime:
 	"""The regime of a year: its status, the first day the status changes within it (the day of the switch, Kz 136 of
-	USt 2 A), the first unknown day, and the first day taxed by received consideration."""
+	USt 2 A), the first unknown day, and the first day taxed by received consideration. ``first_row_day`` is the first
+	day of the first row of the year where the year is unknown from 1 January only because the company has no Date of
+	Establishment: it may not have existed before, so the advice is the Date of Establishment, not a row from 1 January.
+	"""
 
 	status: YearStatus
 	switch_day: date | None = None
 	unknown_day: date | None = None
 	received_day: date | None = None
+	first_row_day: date | None = None
+
+	@property
+	def needs_establishment(self) -> bool:
+		return self.first_row_day is not None
 
 
 def year_regime_of(periods: tuple[RegimePeriod, ...], year: int, began: date | None) -> YearRegime:
@@ -438,7 +463,9 @@ def year_regime_of(periods: tuple[RegimePeriod, ...], year: int, began: date | N
 	while day <= end:
 		row = next((period for period in rows if period.covers(day)), None)
 		if row is None:
-			return YearRegime(YearStatus.UNKNOWN, unknown_day=day)
+			later = [period.first for period in rows if period.first > day]
+			first_row_day = min(later) if began is None and day == start and later else None
+			return YearRegime(YearStatus.UNKNOWN, unknown_day=day, first_row_day=first_row_day)
 		statuses.append((day, row.regime.small_business))
 		if row.regime.received_consideration and received_day is None:
 			received_day = day
@@ -554,6 +581,9 @@ def address(company: str) -> rules.Address:
 	with identity_errors(company):
 		for fieldname, (label, length) in ADDRESS_TEXTS.items():
 			rules.elster_text(_text(identity.get(fieldname)), _(label), length)
+		country = _text(identity.get("filing_country"))
+		if not country and (_text(identity.get("filing_street")) or _text(identity.get("filing_town"))):
+			raise rules.SettingsError(ADDRESS_WITHOUT_COUNTRY)
 		return rules.Address(
 			street=_text(identity.get("filing_street")),
 			house_number=_text(identity.get("filing_house_number")),
@@ -561,7 +591,7 @@ def address(company: str) -> rules.Address:
 			supplement=_text(identity.get("filing_address_supplement")),
 			postal_code=_text(identity.get("filing_postal_code")),
 			city=_text(identity.get("filing_town")),
-			country=_text(identity.get("filing_country")) or GERMANY,
+			country=country or GERMANY,
 		)
 
 

@@ -520,6 +520,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			voranmeldung = bridge.voranmeldung(saved, period, saved._reported_before())
 			filer = filer_of(saved.company, period.end, settings_for(saved.company))
 			content = ustva_xml.to_import_file(filer, voranmeldung, getdate())
+		saved.remember_export_tax_number(filer.steuernummer)
 		return saved._attach(ustva_xml.import_file_name(voranmeldung), content)
 
 	@frappe.whitelist(methods=["POST"])

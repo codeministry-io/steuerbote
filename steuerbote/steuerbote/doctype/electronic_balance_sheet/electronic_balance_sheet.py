@@ -386,6 +386,7 @@ class ElectronicBalanceSheet(AnnualFiling, Transmittable, Document):
 		saved = frappe.get_doc(self.doctype, self.name)
 		saved.require_fit_for_export()
 		ebilanz = saved.stored_ebilanz()
+		saved.remember_export_tax_number(ebilanz.master.steuernummer)
 		return saved._attach(saved._file_name(), ebilanz.xml())
 
 	def stored_ebilanz(self) -> EBilanz:

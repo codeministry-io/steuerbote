@@ -512,6 +512,15 @@ def regime_findings(
 	return does not compute (Kz 133 states vereinbarte Entgelte); a hint for a year partly of a Kleinunternehmer, for
 	which the return is owed with the day of the switch in Kz 136, and an error where Kz 136 is empty or states another
 	day than the regime: the user corrects the regime, never contradicts it silently."""
+	if regime.needs_establishment:
+		return (
+			form.Finding(
+				"SB-BESTEUERUNG-UNBEKANNT",
+				form.Severity.ERROR,
+				company_identity.REGIME_BEFORE_FIRST_ROW,
+				(company, year, f"{regime.first_row_day:%d.%m.%Y}"),
+			),
+		)
 	if regime.status is company_identity.YearStatus.UNKNOWN:
 		return (
 			form.Finding(

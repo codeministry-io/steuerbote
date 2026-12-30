@@ -86,7 +86,9 @@ STASH_LIMIT = 10
 STASH_SECONDS = secrets.TTL_SECONDS
 # What a document that ELSTER has, or may have, still changes: its remarks, which are Steuerbote's own and go into no
 # Nutzdaten.
-CHANGEABLE_AFTER_SENDING = frozenset({"remarks"})
+# The remarks, and the Steuernummer of an exported file, which building the file writes.
+EXPORT_TAX_NUMBER = "export_steuernummer"
+CHANGEABLE_AFTER_SENDING = frozenset({"remarks", EXPORT_TAX_NUMBER})
 
 
 class Transmittable:
@@ -132,11 +134,21 @@ class Transmittable:
 		Zusammenfassende Meldung, which goes to the BZSt, says so."""
 		return False
 
+	def remember_export_tax_number(self, elster: str | None) -> None:
+		"""Keep the 13-digit Steuernummer an exported file of the draft carries, as the file was built; a filing outside
+		Steuerbote with that file goes under it."""
+		if self.docstatus == 0 and self.meta.has_field(EXPORT_TAX_NUMBER):
+			self.db_set(EXPORT_TAX_NUMBER, elster or None, update_modified=False)
+
 	def filed_outside_tax_number(self, filed_on) -> str | None:
-		"""The 13-digit Steuernummer of a filing outside Steuerbote, such as the file for Mein ELSTER, handed in on
-		``filed_on`` (company_identity.filed_tax_number); None for a Datenart that goes to another authority."""
+		"""The 13-digit Steuernummer of a filing outside Steuerbote: the one its exported file carried when it was
+		built, else the one of the day it was handed in (company_identity.filed_tax_number); None for a Datenart that
+		goes to another authority."""
 		if self.goes_to_another_authority():
 			return None
+		exported = self.get(EXPORT_TAX_NUMBER) if self.meta.has_field(EXPORT_TAX_NUMBER) else None
+		if exported:
+			return exported
 		scope = self.tax_scope() if callable(getattr(self, "tax_scope", None)) else company_identity.Scope.VAT
 		found = company_identity.filed_tax_number(
 			self.company, company_identity.filing_day(self), getdate(filed_on or today()), scope

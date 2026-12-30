@@ -36,12 +36,18 @@ Finanzamt sets the Voranmeldungszeitraum in the end, so the setup names its prop
 module is pure Python and never imports Frappe.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from enum import Enum
 
-from steuerbote.steuerbote.doctype.vat_return_settings.rules import FilingRhythm
+from steuerbote.steuerbote.doctype.vat_return_settings.rules import (
+	FilingRhythm,
+	PeriodRule,
+	SettingsError,
+	rhythm_for,
+)
 from steuerbote.ustva.rounding import require_decimal
 
 MONTHLY_ABOVE = Decimal("9000")
@@ -113,3 +119,25 @@ def _started(year: int, began: date) -> Proposal:
 	if year > LAST_YEAR_OF_SATZ_6:
 		return Proposal(FilingRhythm.MONTHLY, Reason.STARTED)
 	return Proposal(None, Reason.STARTED_THIS_YEAR if began.year == year else Reason.STARTED_LAST_YEAR)
+
+
+def quarterly_in_founding_years(rules: Iterable[PeriodRule], began: date | None) -> list[int]:
+	"""The years after 2026 in which a company files quarterly although it began in that year or the year before, for
+	which Satz 4 makes the month the Voranmeldungszeitraum again (the exception of Satz 6 ended with 2026). A warning,
+	not an error: the Finanzamt may have set something else."""
+	if began is None:
+		return []
+	rules = tuple(rules)
+	years = []
+	for year in (began.year, began.year + 1):
+		if year <= LAST_YEAR_OF_SATZ_6:
+			continue
+		for month in range(began.month if year == began.year else 1, 13):
+			try:
+				found = rhythm_for(rules, year, month)
+			except SettingsError:
+				continue
+			if found.value == FilingRhythm.QUARTERLY.value:
+				years.append(year)
+				break
+	return years

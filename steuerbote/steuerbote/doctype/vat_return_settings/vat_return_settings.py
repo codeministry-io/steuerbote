@@ -6,11 +6,11 @@ import frappe
 from frappe import _
 from frappe.contacts.doctype.address.address import get_default_address
 from frappe.model.document import Document
-from frappe.utils import cint, cstr, escape_html, flt, getdate
+from frappe.utils import cint, cstr, escape_html, flt, formatdate, getdate
 
 from steuerbote import identity_upgrade, prior_filings
 from steuerbote.elster import ustva_xml, zm_xml
-from steuerbote.setup import start
+from steuerbote.setup import rhythm, start
 from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
@@ -28,7 +28,12 @@ VAT_ID_IN_DOUBT = (
 	"Enter the right one as a tax registration of the kind VAT ID on the tab Legal and Tax of the company, or confirm "
 	"the Tax ID with „Keep the Tax ID“ under Automatic VAT ID Check in Steuerbote einrichten."
 )
-MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, VAT_ID_IN_DOUBT)
+FOUNDING_YEARS_MONTHLY = (
+	"{0} began on {1}, and from 2027 the month is the Voranmeldungszeitraum in the year a company begins and the next "
+	"(§ 18 Absatz 2 Satz 4 UStG; the exception of Satz 6 ended with 2026), but the settings give the quarter in {2}. "
+	"Keep it only if the Finanzamt set it."
+)
+MESSAGES = (SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST, VAT_ID_IN_DOUBT, FOUNDING_YEARS_MONTHLY)
 
 
 class VATReturnSettings(Document):
@@ -94,8 +99,20 @@ class VATReturnSettings(Document):
 			rules.check_prepayments(self.get_prepayments())
 			rules.check_zm_rules(self.get_zm_rules())
 		self.check_sondervorauszahlungen()
+		self.check_founding_years()
 		self.check_books_start()
 		self.check_reminder()
+
+	def check_founding_years(self) -> None:
+		"""A warning where a company that began after 2026 files quarterly in its first two years (founding_years_values);
+		the save goes through, since the Finanzamt may have set the quarter."""
+		values = founding_years_values(self.company, self.get_period_rules())
+		if values:
+			frappe.msgprint(
+				_(FOUNDING_YEARS_MONTHLY).format(*values),
+				title=_("Voranmeldungszeitraum"),
+				indicator="orange",
+			)
 
 	def check_sondervorauszahlungen(self) -> None:
 		"""A Sondervorauszahlung comes with the Dauerfristverlängerung of its year (§ 47 Abs. 1 UStDV), which the tax
@@ -219,13 +236,26 @@ class VATReturnSettings(Document):
 			return rules.sondervorauszahlung(self.get_prepayments(), year)
 
 	def get_period_rules(self) -> list[rules.PeriodRule]:
-		"""The rows as rules; the earliest is the first rule of the company, which may start in any month."""
+		"""The rows as rules; the earliest is the first rule of the company, which may start in any month where the
+		company begins its activity in its year (rules.begins_its_activity)."""
 		starts = [(cint(row.year), cint(row.valid_from_month)) for row in self.period_rules]
 		first = min(starts, default=None)
+		if first is not None and not self._begins_its_activity(first[0]):
+			first = None
 		return [
 			rules.PeriodRule(cint(row.year), row.rhythm, cint(row.valid_from_month), first=start == first)
 			for row, start in zip(self.period_rules, starts, strict=True)
 		]
+
+	def _begins_its_activity(self, year: int) -> bool:
+		established = frappe.db.get_value("Company", self.company, "date_of_establishment")
+		filed_before = bool(
+			self.company
+			and frappe.db.exists("VAT Return", {"company": self.company, "year": ["<", year], "docstatus": 1})
+		)
+		return rules.begins_its_activity(
+			year, getdate(established).year if established else None, filed_before
+		)
 
 	def get_zm_rules(self) -> list[ZmRule]:
 		"""The rhythm of the Zusammenfassende Meldung as the rules of steuerbote.zm.rhythm."""
@@ -333,3 +363,12 @@ def xml_errors(title: str) -> Iterator[None]:
 	except ustva_xml.XmlError as error:
 		label = _(error.label) if error.label else ""
 		frappe.throw(_(error.template).format(*error.values, label=label), title=title)
+
+
+def founding_years_values(company: str, period_rules) -> tuple[str, str, str] | None:
+	"""The values of the warning FOUNDING_YEARS_MONTHLY for the years of rhythm.quarterly_in_founding_years, or None."""
+	began = frappe.db.get_value("Company", company, "date_of_establishment") if company else None
+	years = rhythm.quarterly_in_founding_years(period_rules, getdate(began) if began else None)
+	if not years:
+		return None
+	return (company, formatdate(began), ", ".join(str(year) for year in years))
