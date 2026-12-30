@@ -31,7 +31,6 @@ from steuerbote.tests.ebilanz import (
 	MAPPING,
 	PERIOD_CLOSING_VOUCHER,
 	PERIOD_CLOSING_VOUCHER_DOCTYPE,
-	SETTINGS,
 	TAX_BOOK,
 	YEAR,
 	blocking_codes,
@@ -48,7 +47,7 @@ from steuerbote.tests.ebilanz import (
 	set_for_the_test,
 	taxonomy_root,
 )
-from steuerbote.tests.helpers import make_user, set_identity
+from steuerbote.tests.helpers import change_identity, make_user, set_identity
 from steuerbote.tests.transmitting import Transmitting
 from steuerbote.xbrl.tests import real
 
@@ -421,7 +420,7 @@ class TestElectronicBalanceSheet(Transmitting, IntegrationTestCase):
 
 	def test_the_gcd_takes_the_address_of_the_settings(self):
 		"""Leitfaden B.14.3.1.16; rule 170205051 of the Jahresdokumentation 6.9."""
-		set_for_the_test(self, SETTINGS, COMPANY, city=None)
+		change_identity(self, COMPANY, filing_town=None)
 		doc = self.calculated()
 		self.assertEqual(doc.ready, 0)
 		self.assertIn("170205051", blocking_codes(doc))

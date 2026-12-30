@@ -22,9 +22,6 @@ from steuerbote.tests.helpers import (
 	tax_number_row,
 )
 
-# ERPNext's test records for Company expect its setup wizard, which the app's test site never runs.
-IGNORE_TEST_RECORD_DEPENDENCIES = ["Company"]
-
 COMPANY = "Steuerbote Test Identität GmbH"
 ACCOUNTANT = "steuerbote-identitaet-buchhaltung@example.com"
 OUTSIDER = "steuerbote-identitaet-vertrieb@example.com"

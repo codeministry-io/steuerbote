@@ -16,6 +16,8 @@ from frappe.utils import flt, getdate
 
 from steuerbote import income_tax_sources
 from steuerbote.eric.result import Outcome
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.company_identity import Scope
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge as corporate_bridge
 from steuerbote.steuerbote.doctype.trade_tax_return import bridge
 from steuerbote.steuerbote.doctype.trade_tax_return.trade_tax_return import latest_corporate_income_tax_return
@@ -449,7 +451,7 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 		)
 		self.assertNotIn("error", [row.severity for row in transmission.messages])
 		_, nutzdaten, header, *_ = run.call_args.args
-		elster_tax_number = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		elster_tax_number = company_identity.tax_number(COMPANY, getdate(doc.to_date), Scope.INCOME).elster
 		self.assertEqual((header.datenart_version, header.empfaenger), ("GewSt_2026", elster_tax_number[:4]))
 		for element in (
 			f"<E4000101>{COMPANY}</E4000101>",

@@ -19,6 +19,8 @@ from frappe.utils import flt, getdate
 from steuerbote.elster.tests import eric_schema
 from steuerbote.eric.fake import DOCUMENTATION_VARIABLE
 from steuerbote.eric.result import Outcome
+from steuerbote.steuerbote import company_identity
+from steuerbote.steuerbote.company_identity import Scope
 from steuerbote.steuerbote.doctype.corporate_income_tax_return import bridge
 from steuerbote.tests import income_tax
 from steuerbote.tests.helpers import (
@@ -804,7 +806,7 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		self.assertNotIn("error", [row.severity for row in transmission.messages])
 		self.assertIn("SIM-001", self.codes(transmission))
 		_, nutzdaten, header, *_ = run.call_args.args
-		elster_tax_number = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		elster_tax_number = company_identity.tax_number(COMPANY, getdate(doc.to_date), Scope.INCOME).elster
 		self.assertEqual((header.datenart_version, header.empfaenger), ("KSt_30_2026", elster_tax_number[:4]))
 		for element in (
 			f"<E8000101>{COMPANY}</E8000101>",

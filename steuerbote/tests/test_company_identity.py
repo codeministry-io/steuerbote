@@ -29,8 +29,6 @@ from steuerbote.tests.helpers import (
 from steuerbote.ustva import Period
 from steuerbote.ustva.obligations import PeriodRegime
 
-IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "DocType"]
-
 COMPANY = "Steuerbote Test Identität Umsatzsteuer GmbH"
 STATES_COMPANY = "Steuerbote Test Bundesländer GmbH"
 ACCOUNTANT = "steuerbote-identitaet-ust-buchhaltung@example.com"

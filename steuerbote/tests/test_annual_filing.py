@@ -16,6 +16,7 @@ from frappe.utils import add_days, flt, getdate, today
 
 from steuerbote import __version__
 from steuerbote.jahresmeldung import corrections, lifecycle, overrides
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_vat_return.bridge import UNTEXTED_RULE
 from steuerbote.tests import annual_document
 from steuerbote.tests.annual_document import (
@@ -596,7 +597,7 @@ class TestPrint(AnnualFilingTestCase):
 
 	def test_the_head_names_company_steuernummer_year_due_date_and_document(self):
 		doc = self.calculated()
-		elster = frappe.db.get_value("VAT Return Settings", COMPANY, "elster_tax_number")
+		elster = company_identity.tax_number(COMPANY, getdate(doc.to_date), doc.tax_scope()).elster
 		text = self.printed(doc)
 		for expected in (
 			f"Unternehmen | {COMPANY} |",

@@ -213,7 +213,7 @@ class TestExtensionTransmission(Transmitting, IntegrationTestCase):
 		self.assertIn("<Kz09>12345</Kz09>", run["nutzdaten"])
 		self.assertEqual(fake.detections[0][:3], (ustva(2026), Operation.SEND, "12345"))
 		self.assertEqual(self.attachment(transmission, "protocol_pdf").get_content(), PROTOCOL)
-		self.assertIn((2026, 1, money(4000)), prepayments(COMPANY))
+		self.assertIn((2026, money(4000)), prepayments(COMPANY))
 		with self.assertRaises(secrets.SecretsExpired):
 			self.handed_over(transmission.name, doc)
 		printed = cells(frappe.get_print(DOCTYPE, doc.name, print_format=PRINT_FORMAT, no_letterhead=1))
