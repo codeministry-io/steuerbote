@@ -129,9 +129,33 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 	)
 
 
+def years_without_regime(company: str, year: int) -> list[int]:
+	"""The years from the first of the company's Voranmeldungen and rules of the Voranmeldungszeitraum through ``year``
+	with a day of unknown tax regime (company_identity.year_regime), the current year among them, so that none is filed
+	on an assumed regime."""
+	years = {year}
+	for doctype in (VAT_RETURN, VAT_RETURN_EXTENSION):
+		years.update(
+			cint(found) for found in frappe.get_all(doctype, filters={"company": company}, pluck="year")
+		)
+	years.update(
+		cint(found)
+		for found in frappe.get_all(
+			"VAT Return Period Rule", filters={"parenttype": SETTINGS, "parent": company}, pluck="year"
+		)
+	)
+	first = min(found for found in years if found)
+	return [
+		found
+		for found in range(first, year + 1)
+		if company_identity.year_regime(company, found).status is company_identity.YearStatus.UNKNOWN
+	]
+
+
 def extensions_not_recorded(company: str, year: int) -> list[tuple[str, int]]:
 	"""The filed Anträge auf Dauerfristverlängerung of the year and the years before whose extension the tax regime of
-	the company does not show on 1 January of their year, as ERP-Germany refused to record it or could not yet."""
+	the company does not show on the first day of the first Voranmeldungszeitraum of their year, as ERP-Germany refused
+	to record it or could not yet."""
 	filed = frappe.get_all(
 		VAT_RETURN_EXTENSION,
 		filters={"company": company, "docstatus": 1, "year": ["<=", year]},
@@ -491,8 +515,8 @@ def check_setup(context: Any) -> StepResult:
 	else:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
-	if company_identity.year_regime(company, year).status is company_identity.YearStatus.UNKNOWN:
-		notes.append(StepNote(REGIME_UNKNOWN, (company, year), open=True))
+	for unknown in years_without_regime(company, year):
+		notes.append(StepNote(REGIME_UNKNOWN, (company, unknown), open=True))
 	for name, filed_year in extensions_not_recorded(company, year):
 		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))
 	invalid = invalid_recipients(settings.deadline_recipients)
