@@ -288,7 +288,7 @@ In den Einstellungen Umsatzsteuer-Voranmeldung des Unternehmens stehen dazu:
 
 | Feld | Inhalt |
 |---|---|
-| USt-IdNr. | die eigene deutsche USt-IdNr., DE und neun Ziffern; mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Bleibt das Feld leer, übernimmt Steuerbote beim Speichern das Feld „Steuernummer“ (`tax_id`) des Unternehmens, wenn es eine deutsche USt-IdNr. enthält. |
+| USt-IdNr. | kein Feld der Einstellungen: Die eigene USt-IdNr. ist das Feld `tax_id` des Unternehmens von ERPNext („Steuernummer“, nach dem Schritt „Beschriftung der USt-IdNr.“ „USt-IdNr.“), wenn es eine deutsche USt-IdNr. mit passender Prüfziffer hält (`own_vat_id` in `vat_return_settings/vat_return_settings.py`, geprüft mit `erp_germany.tax_ids`); mit ihr fragt Steuerbote das BZSt nach den USt-IdNrn. der Kunden, und die ZM über ERiC nennt mit ihr das Unternehmen. Ohne sie lehnen Senden und Prüfen die ZM mit einer Meldung ab, die das Feld nennt. |
 | Teilnehmernummer beim BZSt | nur für die ZM über ERiC und nur, wenn das BZSt dem Unternehmen einmal eine vergeben hat: sieben oder acht Ziffern ab 0300000. Leer schreibt die ZM `1111111`, siehe [Was die Nutzdaten enthalten](#was-die-nutzdaten-enthalten). |
 | Abgaberhythmus der Zusammenfassenden Meldung | Tabelle „Regel zur Zusammenfassenden Meldung“ mit Jahr, Gültig ab Monat, Abgaberhythmus (monatlich, vierteljährlich oder jährlich), Sonstige Leistungen monatlich und Grund. Jede Regel gilt bis zur nächsten, wie unter [Abgaberhythmus](#abgaberhythmus) beschrieben; der Kern prüft die Regeln beim Speichern. |
 

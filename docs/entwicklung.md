@@ -25,7 +25,6 @@ steuerbote/                    Repository
 │   │   ├── documentation.py   liest diese Dateien aus der entpackten ERiC-Dokumentation
 │   │   └── tests/             Unit-Tests des Kerns
 │   ├── elster/                ELSTER, reines Python ohne Frappe-Import
-│   │   ├── steuernummer.py    Steuernummer im 13-stelligen ELSTER-Format
 │   │   ├── ustva_xml.py       Voranmeldung als XML: Datei für Mein ELSTER, Nutzdaten für ERiC
 │   │   ├── ust1h_xml.py       Vordruck USt 1 H als XML: Nutzdaten für ERiC in beiden Kontexten
 │   │   ├── zm_xml.py          Zusammenfassende Meldung als XML: Nutzdaten der Datenart ZMDO für ERiC
@@ -85,6 +84,7 @@ steuerbote/                    Repository
 │   ├── steuerbote/            Frappe-Modul „Steuerbote“, siehe Architektur
 │   │   ├── page/              Seite „Steuerbote einrichten“; setup.py daneben führt ihre Schritte aus
 │   │   ├── annual_filing.py   Grundlage der Belege der Jahresmeldungen (AnnualFiling), siehe Jahresmeldungen
+│   │   ├── company_identity.py  liest die rechtliche und steuerliche Identität des Unternehmens aus ERP-Germany
 │   │   ├── deadlines.py       liest Einstellungen, Belege, Feiertage und Hauptbuch für die Fristen und schickt die Erinnerung
 │   │   ├── doctype/           Einstellungen, Kontenzuordnung, Umsatzsteuer-Voranmeldung, Zusammenfassende Meldung, Dauerfristverlängerung, USt-IdNr.-Bestätigung, ELSTER-Übermittlung und Fristerinnerung, dazu Einstellungen Jahresmeldungen, Kontenzuordnung Ertragsteuern, Bilanzzuordnung, Umsatzsteuererklärung, Körperschaft- und Gewerbesteuererklärung, E-Bilanz und Jahresabschluss, alle samt Tabellen; elster_transmission/transmission.py übermittelt jeden Beleg, der über ERiC geht
 │   │   ├── report/            Berichte „UStVA Kennzahlen“ mit den Belegen hinter jeder Kennzahl, „Offene Fristen“, „Ertragsteuer-Kontennachweis“ und „E-Bilanz Positionen“
@@ -112,7 +112,7 @@ Die Kerne unter `steuerbote/ustva`, `steuerbote/zm`, `steuerbote/vatid`, `steuer
 
 ## Einrichtung
 
-Du brauchst Python 3.14 und eine Bench mit Frappe und ERPNext 16, dazu eine Site, auf der ERPNext installiert ist.
+Du brauchst Python 3.14 und eine Bench mit Frappe und ERPNext 16 und der App ERP-Germany (`erp_germany`), die Steuerbote voraussetzt, dazu eine Site, auf der ERPNext installiert ist.
 
 1. Klone deinen Fork und hol die App in die Bench:
 
@@ -122,6 +122,8 @@ Du brauchst Python 3.14 und eine Bench mit Frappe und ERPNext 16, dazu eine Site
    bench get-app --soft-link ~/src/steuerbote
    bench --site <site> install-app steuerbote
    ```
+
+   ERP-Germany liegt im Ordner `erp_germany` seines Repositories `encircle360-oss/erp-germany`; `bench get-app` nimmt eine App nur aus der Wurzel eines Repositories. Kopiere den Ordner deshalb vorher in ein eigenes Repository und hol es von dort, wie es die CI tut (`bench get-app erp_germany <Ordner>`). `install-app steuerbote` installiert ERP-Germany dann zuerst, denn `required_apps` nennt es; ohne die App in der Bench bricht es ab.
 
    Mit `--soft-link` verlinkt bench den Checkout nach `apps/steuerbote`. Änderungen im Checkout gelten damit sofort in der Bench. Ohne die Option klont bench den Checkout nach `apps/` (Remote `upstream`), so wie es die CI mit `bench get-app steuerbote "$GITHUB_WORKSPACE"` macht.
 
@@ -215,7 +217,7 @@ Die Hersteller-ID nimmt das Skript nur aus der Umgebung; es gibt sie nicht aus u
 
 ### Frappe-Tests
 
-Auf einer Site mit ERPNext und Steuerbote:
+Auf einer Site mit ERPNext, ERP-Germany und Steuerbote:
 
 ```bash
 bench --site <site> set-config allow_tests true
@@ -224,7 +226,7 @@ bench --site <site> run-tests --app steuerbote
 
 Die Tests schreiben in die Datenbank der Site. Nimm dafür eine eigene Testsite, nie eine Site mit echten Daten.
 
-Der Frappe-Runner durchsucht die ganze App nach Dateien `test_*.py`. Die Tests des Kerns sind `unittest.TestCase`-Klassen, deshalb laufen sie bei `run-tests` ebenfalls mit. Die Frappe-Tests unter `steuerbote/tests` erben von `IntegrationTestCase` aus `frappe.tests`.
+Der Frappe-Runner durchsucht die ganze App nach Dateien `test_*.py`. Die Tests des Kerns sind `unittest.TestCase`-Klassen, deshalb laufen sie bei `run-tests` ebenfalls mit. Die Frappe-Tests unter `steuerbote/tests` erben von `IntegrationTestCase` aus `frappe.tests`. Die Identität eines Testunternehmens schreiben sie mit den Hilfen in `steuerbote/tests/helpers.py` in die Felder von ERP-Germany: `set_identity` für Felder und Kindtabellen des Unternehmens, `tax_number_row` für eine erfundene Steuernummer, `regime_rows` für die Besteuerung je Kalenderjahr; `make_settings` legt mit den Einstellungen eine Steuernummer für alle Steuern und die Besteuerung der Jahre 2020 bis 2030 an.
 
 ### Browsertests
 
@@ -290,13 +292,15 @@ Dabei gilt:
 
 ## CI
 
-Alle drei Workflows laufen bei Pull Requests, bei Pushes auf `main` und von Hand, Security zusätzlich jeden Montag um 04:17 UTC. Sie lesen den Inhalt des Repositories nur (`contents: read`), lediglich CodeQL darf zusätzlich Sicherheitsbefunde schreiben. Ausgecheckt wird ohne gespeicherte Zugangsdaten (`persist-credentials: false`). Am Pull Request stehen damit elf Prüfungen: die zehn Jobs der Workflows und das Ergebnis von CodeQL im Code Scanning von GitHub. Ein Pull Request wird erst gemergt, wenn alle elf grün sind.
+Alle drei Workflows laufen bei Pull Requests, bei Pushes auf `main` und von Hand, Security zusätzlich jeden Montag um 04:17 UTC. Sie lesen den Inhalt des Repositories nur (`contents: read`), lediglich CodeQL darf zusätzlich Sicherheitsbefunde schreiben. Ausgecheckt wird ohne gespeicherte Zugangsdaten (`persist-credentials: false`). Am Pull Request stehen damit dreizehn Prüfungen: die zwölf Jobs der Workflows und das Ergebnis von CodeQL im Code Scanning von GitHub. Ein Pull Request wird erst gemergt, wenn alle dreizehn grün sind.
 
 | Workflow | Job | Was er tut |
 |---|---|---|
 | Tests | Core (without bench) | lädt die ERiC-Dokumentation 45.2.6.0 und die HGB-Taxonomie 6.9 und prüft ihre SHA-256-Summen, dann pytest mit Abdeckung, Schematests, den Tests gegen die Taxonomie und der Jahresprüfung aller Datenarten auf Python 3.14, unter 100 % rot; legt `coverage.xml` als Artefakt ab. |
-| Tests | Frappe site (ERPNext v16) | baut mit `frappe-bench` 5.31.1 eine Bench mit Frappe und ERPNext `version-16`, MariaDB 11.8 und Redis als Dienste, installiert ERPNext und Steuerbote auf einer Testsite, lädt die ERiC-Dokumentation und die HGB-Taxonomie für die Schematests und die Tests gegen die Taxonomie und führt `bench run-tests --app steuerbote` aus. Danach baut er die Assets von Frappe, füllt die Testsite mit dem Seed der Browsertests, druckt jedes Druckformat mit wkhtmltopdf als PDF und prüft die Seiten (siehe [Ausdrucke als PDF](#ausdrucke-als-pdf); Artefakt `printouts`), startet Webserver und socket.io und lässt die Browsertests mit Chromium laufen; das Artefakt `browser-tests` hält nach jedem Lauf die Bildschirmfotos von Seitenleiste und Arbeitsbereich, die Bilder des README und der Ausdrucke und die Protokolle des Servers, nach einem Fehlschlag dazu die Bildschirmfotos der Seiten des Tests. |
-| Tests | Printouts (Frappe and ERPNext of the image) | baut eine Bench mit den Releases von Frappe und ERPNext, die das Image einer Site mitbringt (derzeit Frappe v16.68.0 und ERPNext v16.64.1), installiert ERPNext und Steuerbote, füllt die Testsite mit dem Seed und druckt jedes Druckformat mit beiden Generatoren als PDF, mit denselben Prüfungen wie „Frappe site“ (siehe [Ausdrucke als PDF](#ausdrucke-als-pdf); Artefakt `printouts-image`). |
+| Tests | Frappe site (ERPNext v16) | baut mit `frappe-bench` 5.31.1 eine Bench mit Frappe und ERPNext `version-16`, MariaDB 11.8 und Redis als Dienste, installiert ERPNext, ERP-Germany und Steuerbote auf einer Testsite, lädt die ERiC-Dokumentation und die HGB-Taxonomie für die Schematests und die Tests gegen die Taxonomie und führt `bench run-tests --app steuerbote` aus. Danach baut er die Assets von Frappe, füllt die Testsite mit dem Seed der Browsertests, druckt jedes Druckformat mit wkhtmltopdf als PDF und prüft die Seiten (siehe [Ausdrucke als PDF](#ausdrucke-als-pdf); Artefakt `printouts`), startet Webserver und socket.io und lässt die Browsertests mit Chromium laufen; das Artefakt `browser-tests` hält nach jedem Lauf die Bildschirmfotos von Seitenleiste und Arbeitsbereich, die Bilder des README und der Ausdrucke und die Protokolle des Servers, nach einem Fehlschlag dazu die Bildschirmfotos der Seiten des Tests. |
+| Tests | Printouts (Frappe and ERPNext of the image) | baut eine Bench mit den Releases von Frappe und ERPNext, die das Image einer Site mitbringt (derzeit Frappe v16.68.0 und ERPNext v16.64.1), installiert ERPNext, ERP-Germany und Steuerbote, füllt die Testsite mit dem Seed und druckt jedes Druckformat mit beiden Generatoren als PDF, mit denselben Prüfungen wie „Frappe site“ (siehe [Ausdrucke als PDF](#ausdrucke-als-pdf); Artefakt `printouts-image`). |
+| Tests | Move from Steuerbote 0.16.3 (with ERP-Germany) | installiert ERPNext, ERP-Germany und Steuerbote 0.16.3 (Commit `STEUERBOTE_PREVIOUS_COMMIT`), füllt die Site mit dem Seed der Browsertests dieses Stands und den Fakten aus `steuerbote/tests/identity_move/old_facts.py` (ein Kleinunternehmerjahr, eine Dauerfristverlängerung mit Sondervorauszahlung, eine eigene Steuernummer für Körperschaft- und Gewerbesteuer bei einem anderen Finanzamt), hält mit `capture.py` Kopf und Nutzdaten jedes Belegs, der an ELSTER geht, die Daten der Offenlegung jedes Jahresabschlusses, die Fälligkeit jeder Voranmeldung im Entwurf und Kleinunternehmer und Dauerfristverlängerung je Jahr fest, wechselt auf den Code des Pull Requests, führt `bench migrate` mit dem Patch `move_the_identity_to_erp_germany` aus, hält dasselbe noch einmal fest und vergleicht beides mit `compare.py` Byte für Byte; `verify.py` prüft die übernommenen Felder und Zeilen am Unternehmen und dass die alten Felder fort sind. Artefakt `identity-move`. |
+| Tests | Without ERP-Germany | baut eine Bench nur mit ERPNext und Steuerbote und erwartet, dass `install-app steuerbote` scheitert, `erp_germany` nennt und Steuerbote nicht installiert. |
 | Tests | XBRL (Arelle) | lädt die Beispiele der E-Bilanz aus der ERiC-Dokumentation und die HGB-Taxonomie 6.9 und lässt Arelle die 18 Instanzen beider Profile prüfen (`arelle_validation.py`, siehe [XBRL mit Arelle](#xbrl-mit-arelle)), mit eigener Zeitgrenze von 20 Minuten; schlägt er fehl, liegen Instanzen und Protokolle eine Woche im Artefakt `xbrl-instances`, nie eine Datei der Taxonomie. |
 | Linters | pre-commit | alle Hooks auf allen Dateien, ohne `no-commit-to-branch`. |
 | Linters | Frappe semgrep rules | semgrep 1.185.0 mit den Regeln aus `frappe/semgrep-rules` und den Regeln `python/lang/correctness` aus `semgrep/semgrep-rules`, die die Registry als `r/python.lang.correctness` anbietet, beide auf einen Commit gepinnt; jeder Fund macht den Job rot. |
@@ -306,7 +310,7 @@ Alle drei Workflows laufen bei Pull Requests, bei Pushes auf `main` und von Hand
 | Security | CodeQL | statische Analyse des Python-Codes. Läuft nur, solange das Repository öffentlich ist (`if: ${{ !github.event.repository.private }}`), weil CodeQL nur für öffentliche Repositories kostenlos ist. |
 | Code Scanning von GitHub | CodeQL | das Ergebnis der Analyse des Jobs CodeQL am Pull Request: ob der geänderte Code neue Befunde hat. |
 
-Adresse und SHA-256-Summe von ERiC-Dokumentation, HGB-Taxonomie und Zwischenzertifikat stehen einmal für alle Jobs im `env` von `tests.yml`. Das Paket der Taxonomie kommt aus einem Cache, dessen Schlüssel seine SHA-256-Summe trägt (`hgb-taxonomie-6.9-<Summe>`); nur ohne Eintrag lädt ein Job es von esteuer.de und legt es danach in den Cache. Geprüft wird die Summe in jedem Fall vor den Tests. Bei Tests bricht ein neuer Lauf für denselben Pull Request oder Branch den laufenden ab. Dependabot schlägt jede Woche Updates für die GitHub Actions und die pip-Abhängigkeiten vor (`.github/dependabot.yml`).
+Adresse und SHA-256-Summe von ERiC-Dokumentation, HGB-Taxonomie und Zwischenzertifikat stehen einmal für alle Jobs im `env` von `tests.yml`, ebenso Zweig und Commit von ERP-Germany (`ERP_GERMANY_BRANCH`, `ERP_GERMANY_COMMIT`): Jeder Job mit Site checkt ERP-Germany auf diesem Commit aus, prüft ihn, macht aus dem Ordner `erp_germany` ein eigenes Repository und installiert es mit `bench get-app`, wie das Containerfile von ERP-Germany die App aus diesem Ordner installiert. `test_workflows.py` prüft, dass die Checkouts denselben Commit nennen. Das Paket der Taxonomie kommt aus einem Cache, dessen Schlüssel seine SHA-256-Summe trägt (`hgb-taxonomie-6.9-<Summe>`); nur ohne Eintrag lädt ein Job es von esteuer.de und legt es danach in den Cache. Geprüft wird die Summe in jedem Fall vor den Tests. Bei Tests bricht ein neuer Lauf für denselben Pull Request oder Branch den laufenden ab. Dependabot schlägt jede Woche Updates für die GitHub Actions und die pip-Abhängigkeiten vor (`.github/dependabot.yml`).
 
 Das Paket 6.10 kommt ebenso in die drei Jobs, mit `TAXONOMY_6_10` und `TAXONOMY_6_10_SHA256` im `env` von `tests.yml` und einem Cache nach seiner Summe (`hgb-taxonomie-6.10-<Summe>`); Core und Frappe geben es den Tests mit `STEUERBOTE_TAXONOMY_6_10`, und der XBRL-Job lässt Arelle ein zweites Mal gegen 6.10 prüfen, dessen Instanzen und Protokolle das Artefakt `xbrl-instances` unter `xbrl-6.10` hält.
 
