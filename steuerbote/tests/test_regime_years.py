@@ -6,8 +6,11 @@ from unittest.mock import patch
 
 from frappe.tests import IntegrationTestCase
 
+from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.deadlines import (
 	EMAIL_LANGUAGE,
+	REGIME_UNKNOWN,
+	regime_gap_note,
 	regime_gap_texts,
 	regime_gaps,
 	years_without_regime,
@@ -48,3 +51,18 @@ class IntegrationTestRegimeYears(IntegrationTestCase):
 		(text,) = regime_gap_texts(COMPANY, date(2026, 12, 1), EMAIL_LANGUAGE)
 		self.assertIn("2027", text)
 		self.assertIn("01.01.2027", text)
+
+	def test_a_regime_from_july_without_a_date_of_establishment_asks_for_that_date(self):
+		"""A row from 1 January would state a regime for days before the company may have existed."""
+		self.addCleanup(set_identity, COMPANY, tax_regimes=regime_rows())
+		row = regime_rows(first=2027, last=2027)[0] | {"from_date": "2027-07-01"}
+		set_identity(COMPANY, tax_regimes=[row])
+		self.assertEqual(
+			regime_gap_note(COMPANY, 2027, date(2027, 1, 1), str),
+			(company_identity.REGIME_BEFORE_FIRST_ROW, (COMPANY, 2027, "2027-07-01")),
+		)
+		set_identity(COMPANY, tax_regimes=regime_rows(first=2027, last=2027))
+		self.assertEqual(
+			regime_gap_note(COMPANY, 2028, date(2028, 1, 1), str),
+			(REGIME_UNKNOWN, (COMPANY, 2028, "2028-01-01")),
+		)

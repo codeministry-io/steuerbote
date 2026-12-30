@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 import frappe
 from frappe.model.document import Document
@@ -164,6 +165,35 @@ class IntegrationTestVATReturnSettings(IntegrationTestCase):
 					{"year": 2026, "rhythm": "quarterly", "valid_from_month": 8},
 				]
 			).insert()
+
+	def test_a_first_rule_outside_a_quarter_needs_a_company_that_begins(self):
+		"""Deleting older rows does not let a company that filed before start its rules in May: only the year of its
+		Date of Establishment, or a company without an earlier filing, starts its first rule in any month."""
+		rule = [{"year": 2026, "rhythm": "monthly", "valid_from_month": 5}]
+		exists = frappe.db.exists
+		filed = patch.object(
+			frappe.db,
+			"exists",
+			side_effect=lambda doctype, *args, **kwargs: (
+				doctype == "VAT Return" or exists(doctype, *args, **kwargs)
+			),
+		)
+		with filed, self.assertRaisesRegex(frappe.ValidationError, "has filed nothing in Steuerbote before"):
+			self.make_settings(period_rules=rule).validate()
+		self.make_settings(period_rules=rule).validate()
+
+	def test_warns_when_a_company_that_begins_in_2027_files_quarterly(self):
+		"""§ 18 Abs. 2 Satz 4 UStG makes the month the Voranmeldungszeitraum again from 2027 in the year a company begins
+		and the next; the quarter is saved with a warning, since the Finanzamt may have set it."""
+		kept = frappe.db.get_value("Company", COMPANY, "date_of_establishment")
+		self.addCleanup(frappe.db.set_value, "Company", COMPANY, "date_of_establishment", kept)
+		frappe.db.set_value("Company", COMPANY, "date_of_establishment", "2027-05-12")
+		frappe.clear_messages()
+		self.make_settings(
+			period_rules=[{"year": 2027, "rhythm": "quarterly", "valid_from_month": 4}]
+		).validate()
+		self.assertIn("§ 18 Absatz 2 Satz 4 UStG", str(frappe.message_log))
+		self.assertIn("2027, 2028", str(frappe.message_log))
 
 	def test_refuses_two_rules_with_the_same_start(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "of 2026 from month 7 is entered twice"):

@@ -262,3 +262,12 @@ class SettingsErrorTest(TestCase):
 			if name.isupper() and isinstance(value, str) and "{0}" in value
 		]
 		self.assertCountEqual(MESSAGES, templates)
+
+
+class BeginsItsActivityTest(TestCase):
+	def test_the_founding_year_or_no_filing_before_lets_the_first_rule_start_in_any_month(self):
+		self.assertTrue(rules_module.begins_its_activity(2026, 2026, True))
+		self.assertTrue(rules_module.begins_its_activity(2026, None, False))
+		self.assertTrue(rules_module.begins_its_activity(2026, 2019, False))
+		self.assertFalse(rules_module.begins_its_activity(2026, 2019, True))
+		self.assertFalse(rules_module.begins_its_activity(2026, None, True))

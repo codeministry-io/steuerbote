@@ -392,7 +392,7 @@ class ReadinessTest(TestCase):
 		self.assertEqual(
 			(finding.text, finding.reference),
 			(
-				"The Annual Filing Settings of Muster IT GmbH lack what GewSt 1 A needs: Business Purpose.",
+				"The legal and tax identity of Muster IT GmbH on the tab Legal and Tax of the company lacks what GewSt 1 A needs: Business Purpose.",
 				"GewSt 1 A Zeilen 4 und 14",
 			),
 		)

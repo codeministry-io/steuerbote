@@ -392,6 +392,13 @@ class TestTradeTaxReturn(Transmitting, IntegrationTestCase):
 		doc = self.calculated()
 		self.assertIn("GEWST-ANGABEN-FEHLEN", blocking_codes(doc))
 
+	def test_gewst_1_a_without_a_legal_form_is_refused_with_a_sentence(self):
+		self.change_identity(lambda company: company.update({"legal_form": None}))
+		doc = self.calculated()
+		self.assertIn("GEWST-ANGABEN-FEHLEN", blocking_codes(doc))
+		(finding,) = (row for row in doc.findings if row.code == "GEWST-ANGABEN-FEHLEN")
+		self.assertIn("Legal Form", finding.text)
+
 	def test_an_error_of_the_koerperschaftsteuer_holds_the_gewerbesteuer_back_too(self):
 		doc = self.calculated(tables={**income_tax.RETURN_TABLES, "donations": []})
 		self.assertIn("KST-ZUWENDUNGEN-BESTAETIGUNG", blocking_codes(doc))

@@ -729,6 +729,30 @@ class TestVATReturn(IntegrationTestCase):
 			shown = company_identity.filing_tax_number(doc, company_identity.Scope.VAT)
 		self.assertEqual(shown.elster, "9123045678901")
 
+	def test_a_return_filed_with_the_file_keeps_the_steuernummer_the_file_was_built_with(self):
+		"""Built in May and handed in after the move on 1 June, the file carries the old Steuernummer; the filing
+		outside Steuerbote keeps that one, not the one of the day it was handed in."""
+		self.roll_back_afterwards()
+		change_identity(
+			self,
+			COMPANY,
+			tax_registrations=[
+				tax_number_row(valid_to="2026-05-31"),
+				tax_number_row("181/815/08155", valid_from="2026-06-01"),
+			],
+		)
+		doc = self.calculated(3)
+		with (
+			self.freeze_time("2026-05-20 09:00:00"),
+			patch.object(type(doc), "_attach", return_value="/files/x.xml"),
+		):
+			doc.make_import_file()
+		doc.reload()
+		self.assertEqual(doc.export_steuernummer, "9123045678901")
+		with self.freeze_time("2026-06-15 09:00:00"):
+			name = doc.mark_filed_outside(filed_via="mein_elster")
+		self.assertEqual(frappe.db.get_value("ELSTER Transmission", name, "steuernummer"), "9123045678901")
+
 	def test_a_return_sent_through_steuerbote_makes_no_file_for_mein_elster(self):
 		"""ELSTER accepted its Senden, or the outcome is unknown: the Finanzamt has the return or may have it, and
 		the file for Mein ELSTER would file it once more."""

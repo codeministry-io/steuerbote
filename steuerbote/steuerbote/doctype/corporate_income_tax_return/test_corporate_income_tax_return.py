@@ -375,6 +375,15 @@ class TestCorporateIncomeTaxReturn(Transmitting, IntegrationTestCase):
 		(finding,) = (row for row in doc.findings if row.code == "KST-ANGABEN-FEHLEN")
 		self.assertIn("Place of Management, Registered Seat", finding.text)
 
+	def test_kst_1_without_a_legal_form_is_refused_with_a_sentence(self):
+		"""An empty legal form at ERP-Germany gives no Rechtsform for KSt 1 line 9: the return names it as missing
+		instead of filing without it."""
+		self.change_identity(lambda company: company.update({"legal_form": None}))
+		doc = self.calculated()
+		self.assertIn("KST-ANGABEN-FEHLEN", blocking_codes(doc))
+		(finding,) = (row for row in doc.findings if row.code == "KST-ANGABEN-FEHLEN")
+		self.assertIn("Legal Form", finding.text)
+
 	def test_the_shares_add_up_to_99_to_100_percent_on_each_day_of_the_wirtschaftsjahr(self):
 		self.change_identity(lambda company: company.shareholders[0].update({"to_date": "2026-06-30"}))
 		doc = self.calculated()

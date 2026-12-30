@@ -418,6 +418,8 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				self.assertEqual(
 					(found.status, found.unknown_day), (company_identity.YearStatus.UNKNOWN, date(2026, 1, 1))
 				)
+				# Without a Date of Establishment the advice is that date, not a row before the company may have existed.
+				self.assertEqual(found.first_row_day, None if began else date(2026, 7, 1))
 		frappe.db.set_value("Company", COMPANY, "date_of_establishment", "2026-07-01")
 		self.assertEqual(
 			company_identity.year_regime(COMPANY, 2026).status, company_identity.YearStatus.REGULAR

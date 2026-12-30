@@ -151,6 +151,13 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 			},
 		)
 
+	def test_an_address_without_a_country_is_refused_rather_than_taken_for_germany(self):
+		change_identity(self, COMPANY, filing_country=None)
+		with self.assertRaises(frappe.ValidationError) as raised:
+			company_identity.address(COMPANY)
+		self.assertIn("but no country", str(raised.exception))
+		self.assertIn("Legal and Tax of the company", str(raised.exception))
+
 	def test_a_text_too_long_for_elster_is_refused_when_a_filing_reads_it(self):
 		"""ERP-Germany keeps the Gegenstand des Unternehmens as long as the articles say it; GewSt 1 A line 4 takes 25
 		characters (E4000201), so the filing refuses it and names where to shorten it."""
@@ -307,3 +314,18 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 				found = regime_findings(COMPANY, 2026, partly, kz136)
 				self.assertEqual([finding.code for finding in found], codes)
 				self.assertTrue(all(finding.severity.name == "ERROR" for finding in found[1:]))
+
+	def test_a_year_unknown_only_for_want_of_a_date_of_establishment_asks_for_that_date(self):
+		regime = company_identity.YearRegime(
+			company_identity.YearStatus.UNKNOWN, unknown_day=date(2026, 1, 1), first_row_day=date(2026, 7, 1)
+		)
+		(found,) = regime_findings(COMPANY, 2026, regime)
+		self.assertEqual(
+			(found.code, found.template, found.values),
+			(
+				"SB-BESTEUERUNG-UNBEKANNT",
+				company_identity.REGIME_BEFORE_FIRST_ROW,
+				(COMPANY, 2026, "01.07.2026"),
+			),
+		)
+		self.assertIn("Date of Establishment", found.template)

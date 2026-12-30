@@ -2,8 +2,15 @@ from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
-from steuerbote.setup.rhythm import Proposal, Reason, first_month, needs_tax, propose
-from steuerbote.steuerbote.doctype.vat_return_settings.rules import FilingRhythm
+from steuerbote.setup.rhythm import (
+	Proposal,
+	Reason,
+	first_month,
+	needs_tax,
+	propose,
+	quarterly_in_founding_years,
+)
+from steuerbote.steuerbote.doctype.vat_return_settings.rules import FilingRhythm, PeriodRule
 
 MONTHLY = FilingRhythm.MONTHLY
 QUARTERLY = FilingRhythm.QUARTERLY
@@ -90,3 +97,22 @@ class FirstMonthTest(TestCase):
 		for month, first in ((1, 1), (3, 1), (4, 4), (6, 4), (7, 7), (9, 7), (10, 10), (12, 10)):
 			with self.subTest(month=month):
 				self.assertEqual(first_month(2027, date(2027, month, 15)), first)
+
+
+class QuarterlyInFoundingYearsTest(TestCase):
+	"""§ 18 Abs. 2 Satz 4 UStG: from 2027 a company files monthly in the year it begins and the next."""
+
+	def test_names_each_year_after_2026_of_the_beginning_with_a_quarter(self):
+		quarterly = [PeriodRule(2027, "quarterly", 4, first=True)]
+		self.assertEqual(quarterly_in_founding_years(quarterly, date(2027, 5, 12)), [2027, 2028])
+		changed = [PeriodRule(2027, "monthly", 5, first=True), PeriodRule(2028, "quarterly", 1)]
+		self.assertEqual(quarterly_in_founding_years(changed, date(2027, 5, 12)), [2028])
+		monthly = [PeriodRule(2027, "monthly", 5, first=True)]
+		self.assertEqual(quarterly_in_founding_years(monthly, date(2027, 5, 12)), [])
+
+	def test_says_nothing_until_2026_or_without_a_date_of_establishment(self):
+		quarterly = [PeriodRule(2025, "quarterly", 1)]
+		self.assertEqual(quarterly_in_founding_years(quarterly, date(2025, 3, 1)), [])
+		self.assertEqual(quarterly_in_founding_years(quarterly, date(2026, 3, 1)), [2027])
+		self.assertEqual(quarterly_in_founding_years(quarterly, None), [])
+		self.assertEqual(quarterly_in_founding_years([], date(2027, 1, 1)), [])
