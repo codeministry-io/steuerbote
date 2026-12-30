@@ -121,7 +121,7 @@ ENSURE_IDENTITY_SCHEMA = "erp_germany.install.ensure_identity_schema"
 TAX_IDS = "erp_germany.tax_ids"
 DESCRIBE = "erp_germany.identity.describe"
 MINIMUM = (
-	"ERP-Germany with the legal and tax identity of a company (main at 094ac787f73c58843fc70c638847e14f70ec7acd or a "
+	"ERP-Germany with the legal and tax identity of a company (main at 5146c63545c918a242f81c64f08f0180e78a8b88 or a "
 	"release that contains it)"
 )
 TOO_OLD = (
