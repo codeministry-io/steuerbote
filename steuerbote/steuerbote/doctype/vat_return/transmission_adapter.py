@@ -109,19 +109,23 @@ def _steuernummer_runtime() -> RuntimeInfo | None:
 
 
 def check_company_tax_numbers(doc, method: str | None = None) -> None:
-	"""doc_events Company.validate, after ERP-Germany's own, which fills the 13 digits of each Steuernummer: every
-	Steuernummer of the tax registrations that is new or changed goes to ERiC when the company is saved, rather than at
-	the first transmission of a filing."""
+	"""doc_events Company.validate: every Steuernummer of the tax registrations that is new or changed goes to ERiC when
+	the company is saved, rather than at the first transmission of a filing. The 13 digits come from
+	erp_germany.tax_ids, not from the row, because ERP-Germany's own validate may run after this one where it was
+	installed after Steuerbote."""
 	before = doc.get_doc_before_save()
 	known = {
 		row.get("elster_number")
 		for row in (before.get("tax_registrations") or [] if before else [])
 		if row.get("kind") == TAX_NUMBER
 	}
+	convert = frappe.get_attr("erp_germany.tax_ids.elster_tax_number")
 	for row in doc.get("tax_registrations") or []:
-		elster = (row.get("elster_number") or "").strip()
-		if row.get("kind") == TAX_NUMBER and elster and elster not in known:
-			require_valid_steuernummer(elster, (row.get("number") or "").strip())
+		if row.get("kind") != TAX_NUMBER or not (row.get("number") or "").strip():
+			continue
+		elster = convert(row.get("state") or None, row.get("number").strip()) or ""
+		if elster and elster not in known:
+			require_valid_steuernummer(elster, row.get("number").strip())
 
 
 def require_valid_steuernummer(number: str, entered: str) -> None:

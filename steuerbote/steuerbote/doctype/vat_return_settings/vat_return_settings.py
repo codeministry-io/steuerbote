@@ -98,7 +98,7 @@ class VATReturnSettings(Document):
 		for prepayment in self.get_prepayments():
 			if not prepayment.sondervorauszahlung:
 				continue
-			day = company_identity.year_day(prepayment.year)
+			day = company_identity.extension_day(self.company, prepayment.year)
 			regime = company_identity.regime(self.company, day)
 			if regime is None:
 				message = _(company_identity.REGIME_UNKNOWN).format(

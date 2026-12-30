@@ -121,6 +121,11 @@ class Transmittable:
 		VAT on the day of the filing (filing_day)."""
 		return vat_return_tax_number(self.company, company_identity.filing_day(self))
 
+	def sent_tax_number(self) -> str | None:
+		"""The 13-digit Steuernummer the accepted Senden of the document carried, as its record keeps it."""
+		sent = self.accepted_send()
+		return frappe.db.get_value(TRANSMISSION, sent.name, "steuernummer") or None if sent else None
+
 	def nutzdaten_datenlieferant(self) -> str | None:
 		"""The DatenLieferant of the NutzdatenHeader, which the envelope carries for a Datenart that names one; the
 		E-Bilanz does (steuerbote/steuerbote/annual_filing.py), the documents of the UStVA and ZMDO name none."""
@@ -600,6 +605,7 @@ def _call_eric(doc: Document, operation: Operation, transmission: Document):
 	certificate_secret, certificate_password = _take_certificate(doc, transmission)
 	header = envelope_header(doc, settings, operation, simulation)
 	nutzdaten = doc.nutzdaten(header.hersteller_id)
+	transmission.steuernummer = None if doc.datenart().recipient else doc.elster_tax_number()
 	runtime_info = (
 		None if simulation else _installed_runtime(doc, operation, header.hersteller_id, transmission)
 	)
@@ -648,8 +654,9 @@ def finanzamt(doc: Document) -> str:
 
 
 def vat_return_tax_number(company: str, day: date) -> str:
-	"""The 13 digits of the company's Steuernummer for VAT on the day, read for the filing past permission level 1."""
-	return company_identity.required_tax_number(company, day, company_identity.Scope.VAT).elster
+	"""The 13 digits of the Steuernummer for VAT a filing of the period ending on the day goes under: the one
+	registered on the day it is sent (company_identity.sending_tax_number), read past permission level 1."""
+	return company_identity.sending_tax_number(company, day, company_identity.Scope.VAT).elster
 
 
 def _take_certificate(doc: Document, transmission: Document) -> tuple[bytes | None, str | None]:
@@ -709,9 +716,11 @@ def _files_the_document(result) -> bool:
 
 
 def _record_result(transmission: Document, result, nutzdaten: str, kind: Datenart) -> None:
+	sent_number = transmission.get("steuernummer")
 	transmission.reload()
 	transmission.update(
 		{
+			"steuernummer": sent_number,
 			"status": _status(result),
 			"outcome": result.outcome.value,
 			"simulated": int(result.simulated),

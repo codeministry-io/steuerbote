@@ -156,7 +156,7 @@ def switch_to_regelbesteuerung(company: str, year: int) -> date | None:
 def sondervorauszahlung(settings, year: int) -> Decimal:
 	"""The Sondervorauszahlung of the year in the VAT Return Settings, in a year whose tax regime in ERP-Germany has the
 	Dauerfristverlängerung on its first day; nothing where it has none or is unknown, which the return reports."""
-	regime = company_identity.regime(settings.company, company_identity.year_day(year))
+	regime = company_identity.regime(settings.company, company_identity.extension_day(settings.company, year))
 	return to_amount(settings.sondervorauszahlung(year)) if regime and regime.permanent_extension else ZERO
 
 
@@ -222,7 +222,7 @@ def company(name: str, year: int) -> bridge.Company:
 	contact = frappe.db.get_value(SETTINGS_DOCTYPE, name, ["phone", "email"], as_dict=True) or frappe._dict()
 	return bridge.Company(
 		name=frappe.db.get_value("Company", name, "company_name") or name,
-		wid_nr=company_identity.economic_id(name, date(year, 12, 31)),
+		wid_nr=company_identity.sending_economic_id(name, date(year, 12, 31)),
 		business_purpose=company_identity.texts(name)["business_purpose"],
 		address=company_identity.address(name),
 		phone=contact.phone,

@@ -661,10 +661,11 @@ class AnnualFiling(Filing):
 	# Transmittable.
 
 	def elster_tax_number(self) -> str:
-		"""The 13-digit Steuernummer the Erklärung or the E-Bilanz goes under, on the last day of its period: the one of
-		the company's tax registrations for the income taxes for the Körperschaft- and the Gewerbesteuererklärung and
-		the E-Bilanz, for the Umsatzsteuer otherwise, each falling back to the one for all taxes."""
-		return company_identity.required_tax_number(
+		"""The 13-digit Steuernummer the Erklärung or the E-Bilanz goes under (company_identity.sending_tax_number): the
+		one registered on the day it is sent, for the income taxes for the Körperschaft- and the Gewerbesteuererklärung
+		and the E-Bilanz, for the Umsatzsteuer otherwise, each falling back to the one for all taxes; the company must
+		have had one on the last day of its period."""
+		return company_identity.sending_tax_number(
 			self.company, getdate(self.to_date), self.tax_scope()
 		).elster
 

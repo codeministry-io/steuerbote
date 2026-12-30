@@ -642,7 +642,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self._require_explained_differences()
 		with xml_errors(_("ELSTER Transmission")):
 			bridge.check_wid_nr(
-				company_identity.economic_id(self.company, self._chosen_period(cint(self.year)).end),
+				company_identity.sending_economic_id(self.company, self._chosen_period(cint(self.year)).end),
 				cint(self.year),
 			)
 
@@ -981,11 +981,11 @@ def has_dauerfrist(company: str, period: ustva.Period) -> bool:
 
 
 def filer_of(company: str, day: date, settings: Document) -> ustva_xml.Filer:
-	"""The company as a file names it: the Steuernummer for VAT and the W-IdNr. on the day the filing asks about, the
-	last day of the period of a Voranmeldung, and the Datenlieferant of the settings. It builds the filing, so it reads
-	past permission level 1."""
-	number = company_identity.required_tax_number(company, day, company_identity.Scope.VAT)
-	return bridge.filer(settings, number.elster, company_identity.economic_id(company, day))
+	"""The company as a file names it: the Steuernummer for VAT and the W-IdNr. it is sent under
+	(company_identity.sending_tax_number) for the period ending on the day, and the Datenlieferant of the settings. It
+	builds the filing, so it reads past permission level 1."""
+	number = company_identity.sending_tax_number(company, day, company_identity.Scope.VAT)
+	return bridge.filer(settings, number.elster, company_identity.sending_economic_id(company, day))
 
 
 def settings_for(company: str) -> Document:

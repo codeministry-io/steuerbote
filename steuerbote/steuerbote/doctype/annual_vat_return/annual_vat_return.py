@@ -139,9 +139,8 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			)
 			named, vouchers = bridge.journal_entry_lines(lines)
 			journal_entries = reconciliation.journal_entries(year, named, mapping, vouchers)
-		regime_day = company_identity.year_day(year)
-		regime = company_identity.regime(self.company, regime_day)
-		kleinunternehmer = bool(regime and regime.small_business)
+		year_regime = company_identity.year_regime(self.company, year)
+		kleinunternehmer = year_regime.status is company_identity.YearStatus.SMALL
 		values: dict[str, Any] = {
 			"soll_voranmeldungen": found_soll.voranmeldungen,
 			"soll_credited": found_soll.credited,
@@ -165,7 +164,9 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 				(
 					*bridge.start_findings(year, prior_filings.books_start(self.company)),
 					*bridge.own_findings(result, annual_split, kleinunternehmer),
-					*regime_findings(self.company, regime_day, regime),
+					*regime_findings(
+						self.company, year, year_regime, getdate(self.kz136) if self.kz136 else None
+					),
 					*bridge.release_findings(released, year),
 					*bridge.prior_payment_findings(paid_before, year),
 					*result.findings,
@@ -479,28 +480,60 @@ def _released(
 	return replace(result, unmapped=carried.still_blocked(result.unmapped, found)), found
 
 
+PARTLY_SMALL_BUSINESS = (
+	"The tax regime of {0} makes it a Kleinunternehmer in {1} until the day before {2} and taxes it in the regular way "
+	"from {2}: since 2025 the status ends with the turnover that exceeds 100,000 euros (§ 19 Absatz 1 Satz 1 UStG), "
+	"the release from the Umsatzsteuererklärung (§ 19 Absatz 1 Satz 2 UStG) does not hold for the year, and line 18 "
+	"of USt 2 A states the day of the switch in Kz 136."
+)
+KZ136_NOT_THE_SWITCH = (
+	"Kz 136 of the return states {0} as the day of the switch from the Kleinunternehmer-Regelung, but the tax regime of "
+	"the company switches on {1}."
+)
+MESSAGES = (PARTLY_SMALL_BUSINESS, KZ136_NOT_THE_SWITCH)
+
+
 def regime_findings(
-	company: str, day: date, regime: company_identity.Regime | None
+	company: str, year: int, regime: company_identity.YearRegime, kz136: date | None = None
 ) -> tuple[form.Finding, ...]:
-	"""An error where the tax regime of the company on the first day of the year is unknown, since the return does not
-	assume whether the company is a Kleinunternehmer, and where it taxes by received consideration, which the return
-	does not compute (Kz 133 states vereinbarte Entgelte)."""
-	if regime is None:
+	"""What the tax regime of the year says to the return: an error where a day of it is unknown, since the return
+	does not assume whether the company is a Kleinunternehmer, and where it taxes by received consideration, which the
+	return does not compute (Kz 133 states vereinbarte Entgelte); a hint for a year partly of a Kleinunternehmer, for
+	which the return is owed with the day of the switch in Kz 136, and a hint where Kz 136 states another day."""
+	if regime.status is company_identity.YearStatus.UNKNOWN:
 		return (
 			form.Finding(
 				"SB-BESTEUERUNG-UNBEKANNT",
 				form.Severity.ERROR,
 				company_identity.REGIME_UNKNOWN,
-				(company, f"{day:%d.%m.%Y}"),
+				(company, f"{regime.unknown_day:%d.%m.%Y}"),
 			),
 		)
-	if regime.received_consideration:
-		return (
+	found = []
+	if regime.received_day is not None:
+		found.append(
 			form.Finding(
 				"SB-IST-VERSTEUERUNG",
 				form.Severity.ERROR,
 				company_identity.RECEIVED_CONSIDERATION,
-				(company, f"{day:%d.%m.%Y}"),
-			),
+				(company, f"{regime.received_day:%d.%m.%Y}"),
+			)
 		)
-	return ()
+	if regime.status is company_identity.YearStatus.PARTLY and regime.switch_day is not None:
+		switch = f"{regime.switch_day:%d.%m.%Y}"
+		found.append(
+			form.Finding(
+				"SB-KLEINUNTERNEHMER-TEILJAHR",
+				form.Severity.HINT,
+				PARTLY_SMALL_BUSINESS,
+				(company, year, switch),
+			)
+		)
+		if kz136 != regime.switch_day:
+			stated = f"{kz136:%d.%m.%Y}" if kz136 else "-"
+			found.append(
+				form.Finding(
+					"SB-KZ136-BESTEUERUNG", form.Severity.HINT, KZ136_NOT_THE_SWITCH, (stated, switch)
+				)
+			)
+	return tuple(found)

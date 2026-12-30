@@ -340,7 +340,7 @@ class VATReturnExtension(Filing, Transmittable, Document):
 			layout_for(cint(self.year))
 			ustva_xml.schema_for(cint(self.year))
 			vat_return_bridge.check_wid_nr(
-				company_identity.economic_id(self.company, self._day()), cint(self.year)
+				company_identity.sending_economic_id(self.company, self._day()), cint(self.year)
 			)
 
 	def check_can_be_sent(self) -> None:
@@ -638,9 +638,13 @@ class VATReturnExtension(Filing, Transmittable, Document):
 		frappe.msgprint(message, title=_("Dauerfristverlängerung"), indicator="orange")
 
 	def _day(self) -> date:
-		"""The day the form asks the company's registrations and regime about: the first day of its year, at whose
-		start it is filed."""
-		return company_identity.year_day(cint(self.year))
+		"""The day the form asks the company's registrations and regime about: the first day of the first
+		Voranmeldungszeitraum of its year (company_identity.extension_day), by whose deadline it is filed."""
+		return company_identity.extension_day(self.company, cint(self.year))
+
+	def identity_day(self) -> date:
+		"""The day of the period the form reports, for company_identity.filing_day."""
+		return self._day()
 
 	def _with_sondervorauszahlung(self) -> bool:
 		return self.context == Context.UMSATZSTEUERSONDERVORAUSZAHLUNG.value

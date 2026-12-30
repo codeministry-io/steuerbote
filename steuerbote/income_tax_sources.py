@@ -181,7 +181,7 @@ def settings(company: str, year: int) -> bridge.Settings | None:
 			rechtsform=company_identity.rechtsform(company),
 			management_seat=texts["place_of_management"],
 			registered_seat=texts["registered_office"],
-			wid_nr=company_identity.economic_id(company, date(year, 12, 31)),
+			wid_nr=company_identity.sending_economic_id(company, date(year, 12, 31)),
 			business_purpose=texts["business_purpose"],
 			founded_on=getdate(founded_on) if founded_on else None,
 			section_8b_7=bool(cint(doc.section_8b_7)),

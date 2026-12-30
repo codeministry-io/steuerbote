@@ -116,7 +116,7 @@ def deadlines_of(company: str, settings: Document | None, today: date, horizon_d
 			"since": getdate(settings.creation),
 			"books_start": getdate(settings.books_start) if settings.get("books_start") else None,
 		}
-	rules = deadlines.CompanyRules(company, annual=annual_rules(company), **vat_rules)
+	rules = deadlines.CompanyRules(company, annual=annual_rules(company, today), **vat_rules)
 	return deadlines.upcoming(
 		rules,
 		documents(company),
@@ -140,7 +140,7 @@ def extensions_not_recorded(company: str, year: int) -> list[tuple[str, int]]:
 	)
 	found = []
 	for row in filed:
-		regime = company_identity.regime(company, company_identity.year_day(cint(row.year)))
+		regime = company_identity.regime(company, company_identity.extension_day(company, cint(row.year)))
 		if regime is None or not regime.permanent_extension:
 			found.append((row.name, cint(row.year)))
 	return found
@@ -158,16 +158,17 @@ def extensions(company: str, period_rules, until: date) -> tuple[deadlines.Exten
 	)
 
 
-def annual_rules(company: str) -> deadlines.AnnualRules | None:
+def annual_rules(company: str, today: date | None = None) -> deadlines.AnnualRules | None:
 	"""What the Annual Filing Settings of the company, its tax regime in ERP-Germany, its Fiscal Years and the day it
 	was founded say about its annual deadlines; None without the settings, which hold the Steuerberatung, the early
-	orders and the size class of each year."""
+	orders and the size class of each year. The years of the regime run through the year after ``today``, the real
+	day where none is given."""
 	settings = settings_of(company)
 	if settings is None:
 		return None
 	return deadlines.AnnualRules(
 		years=settings.get_years(),
-		small_business=small_business_by_year(company, getdate().year + 1),
+		small_business=small_business_by_year(company, (today or getdate()).year + 1),
 		fiscal_year_ends=fiscal_year_ends(company),
 		size_history=settings.get_size_history(),
 		founded_on=_date(frappe.db.get_value("Company", company, "date_of_establishment")),
@@ -177,12 +178,16 @@ def annual_rules(company: str) -> deadlines.AnnualRules | None:
 
 def small_business_by_year(company: str, last: int) -> dict[int, bool | None]:
 	"""Per year from the first of the annual filings through ``last``: whether the tax regime of the company makes it a
-	Kleinunternehmer on the first day of the year, None where the regime of that day is unknown."""
-	periods = company_identity.regimes(company, date(annual.FIRST_YEAR, 1, 1), date(last, 1, 1))
-	found = {}
+	Kleinunternehmer on every day of the year (company_identity.year_regime); a year partly of a Kleinunternehmer owes
+	the Umsatzsteuererklärung like one without, and a year with an unknown day is None."""
+	found: dict[int, bool | None] = {}
 	for year in range(annual.FIRST_YEAR, last + 1):
-		regime = company_identity.regime_on(periods, company_identity.year_day(year))
-		found[year] = None if regime is None else regime.small_business
+		status = company_identity.year_regime(company, year).status
+		found[year] = (
+			None
+			if status is company_identity.YearStatus.UNKNOWN
+			else status is company_identity.YearStatus.SMALL
+		)
 	return found
 
 
@@ -486,8 +491,7 @@ def check_setup(context: Any) -> StepResult:
 	else:
 		notes.append(StepNote(HOLIDAY_LIST_MISSING, (company,), open=True))
 	year = getdate(context.today).year
-	regime = company_identity.regime(company, company_identity.year_day(year))
-	if regime is None:
+	if company_identity.year_regime(company, year).status is company_identity.YearStatus.UNKNOWN:
 		notes.append(StepNote(REGIME_UNKNOWN, (company, year), open=True))
 	for name, filed_year in extensions_not_recorded(company, year):
 		notes.append(StepNote(EXTENSION_NOT_RECORDED, (company, name, filed_year), open=True))

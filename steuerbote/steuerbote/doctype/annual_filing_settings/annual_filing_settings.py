@@ -154,8 +154,13 @@ class AnnualFilingSettings(Document):
 			return
 		for year in self.get_years():
 			if year.early_request_ust:
-				regime = company_identity.regime(self.company, company_identity.year_day(year.year))
-				rules.check_small_business(year, regime.small_business if regime else None)
+				status = company_identity.year_regime(self.company, year.year).status
+				small = (
+					None
+					if status is company_identity.YearStatus.UNKNOWN
+					else status is company_identity.YearStatus.SMALL
+				)
+				rules.check_small_business(year, small)
 
 	def check_closing_account(self) -> None:
 		"""The closing account is one that a Period Closing Voucher of the company takes."""
