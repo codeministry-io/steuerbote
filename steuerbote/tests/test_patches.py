@@ -531,6 +531,26 @@ class TestIdentityUpgrade(IntegrationTestCase):
 		with patch(identity_upgrade.DESCRIBE, side_effect=frappe.DoesNotExistError("x")):
 			self.assertEqual(identity_upgrade.derived_marker_tables(), frozenset())
 
+	def test_names_filings_before_the_date_of_establishment(self):
+		"""Filings from 2019 and a date of establishment in 2022: the step says the old data begins earlier and asks to
+		check the date, without the date itself."""
+		kept = frappe.db.get_value("Company", MOVE_COMPANY, "date_of_establishment")
+		self.addCleanup(frappe.db.set_value, "Company", MOVE_COMPANY, "date_of_establishment", kept)
+		frappe.db.set_value("Company", MOVE_COMPANY, "date_of_establishment", "2022-03-01")
+		years = patch(
+			"frappe.get_all", side_effect=lambda doctype, **kwargs: [2019] if doctype == "VAT Return" else []
+		)
+		with years:
+			self.assertEqual(identity_upgrade.filings_before_establishment(MOVE_COMPANY), 2019)
+			result = identity_upgrade.check_setup(frappe._dict(company=MOVE_COMPANY))
+		(note,) = [
+			note for note in result.notes if note.template == identity_upgrade.STEP_BEFORE_ESTABLISHMENT
+		]
+		self.assertEqual(note.values, (MOVE_COMPANY, 2019))
+		frappe.db.set_value("Company", MOVE_COMPANY, "date_of_establishment", "2019-01-01")
+		with years:
+			self.assertIsNone(identity_upgrade.filings_before_establishment(MOVE_COMPANY))
+
 	def test_runs_after_the_model_sync_and_not_after_migrate(self):
 		self.assertIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.post_model_sync))
 		self.assertNotIn(MOVE_PATCH, get_patches_from_app("steuerbote", PatchType.pre_model_sync))
