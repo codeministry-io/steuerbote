@@ -30,12 +30,14 @@ MEIN_ELSTER = "mein_elster"
 VAT_RETURN = "VAT Return"
 ANNUAL = "Annual VAT Return"
 MAPPING = "VAT Return Mapping"
-ADDRESS = {
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+# The legal form and the address for tax returns of the company in the fields of ERP-Germany.
+IDENTITY = {
+	"legal_form": "GmbH",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
 ACCOUNTS = {
 	"8400": ("Erlöse 19 % USt", "Income"),
@@ -82,9 +84,10 @@ class TestSollBeforeTaxation(Transmitting, IntegrationTestCase):
 		if not frappe.db.exists(MAPPING, COMPANY):
 			helpers.make_mapping(COMPANY)
 		if not frappe.db.exists("Annual Filing Settings", COMPANY):
-			frappe.get_doc(
-				{"doctype": "Annual Filing Settings", "company": COMPANY, "legal_form": "GmbH", **ADDRESS}
-			).insert(ignore_permissions=True)
+			helpers.set_identity(COMPANY, **IDENTITY)
+			frappe.get_doc({"doctype": "Annual Filing Settings", "company": COMPANY}).insert(
+				ignore_permissions=True
+			)
 		if frappe.db.exists(VAT_RETURN, {"company": COMPANY}):
 			return
 		with cls.freeze_time(TODAY):

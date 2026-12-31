@@ -117,6 +117,8 @@ class TestIstYears(IntegrationTestCase):
 			frappe.db.set_value("VAT Return Settings", COMPANY, "creation", SINCE, update_modified=False)
 		if not frappe.db.exists("Annual Filing Settings", COMPANY):
 			make_annual_company(COMPANY, ABBR, SINCE)
+			# make_annual_company gives the company the tax regime of its years anew, without the extension.
+			helpers.set_identity(COMPANY, tax_regimes=helpers.regime_rows(extended=[YEAR]))
 		holidays = f"Steuerbote Test Fristen-Zwilling {YEAR}"
 		if not frappe.db.exists("Holiday List", holidays):
 			frappe.get_doc(

@@ -67,7 +67,7 @@ class TestIstLaterPayment(IntegrationTestCase):
 			helpers.make_settings(
 				COMPANY,
 				[(YEAR, "monthly", 1)],
-				ust_idnr=OWN_VAT_ID,
+				vat_id=OWN_VAT_ID,
 				zm_rules=[{"year": YEAR, "valid_from_month": 1, "rhythm": "monthly", "services_monthly": 1}],
 				street="Hauptstraße 1",
 				postal_code="80331",

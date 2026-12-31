@@ -30,12 +30,14 @@ CUSTOMER = "Steuerbote Ist-Jahreserklärung Kunde"
 YEAR = 2026
 MEIN_ELSTER = "mein_elster"
 ANNUAL_ACCOUNTS = "JA-STIJ-2026"
-ADDRESS = {
-	"street": "Musterweg",
-	"house_number": "12",
-	"postal_code": "80331",
-	"city": "München",
-	"country": "Germany",
+# The legal form and the address for tax returns of the company in the fields of ERP-Germany.
+IDENTITY = {
+	"legal_form": "GmbH",
+	"filing_street": "Musterweg",
+	"filing_house_number": "12",
+	"filing_postal_code": "80331",
+	"filing_town": "München",
+	"filing_country": "Germany",
 }
 # Kz 133, „Die Steuer wurde berechnet nach“ (form USt 2 A 2026, line 21).
 KZ_133 = "E3002203"
@@ -81,9 +83,10 @@ class TestIstYear(IntegrationTestCase):
 			with helpers.ist_year(COMPANY, LATEST_YEAR):
 				helpers.make_mapping(COMPANY)
 		if not frappe.db.exists("Annual Filing Settings", COMPANY):
-			frappe.get_doc(
-				{"doctype": "Annual Filing Settings", "company": COMPANY, "legal_form": "GmbH", **ADDRESS}
-			).insert(ignore_permissions=True)
+			helpers.set_identity(COMPANY, **IDENTITY)
+			frappe.get_doc({"doctype": "Annual Filing Settings", "company": COMPANY}).insert(
+				ignore_permissions=True
+			)
 
 		def invoice(name: str, day: str, revenue: str, net: str, not_due: str, tax: str) -> None:
 			helpers.post_ist_sales_invoice(COMPANY, a, name, CUSTOMER, day, [(revenue, net, not_due, tax)])
