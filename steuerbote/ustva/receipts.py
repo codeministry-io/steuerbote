@@ -698,11 +698,21 @@ def _expected(
 ) -> Decimal | None:
 	"""The move of a payment for the rate of ``pair``, see the module. A share beyond what the earlier moves left of the
 	tax of the invoice, which the function refuses, is expected as what they left: whatever else the payment moves is a
-	deviation."""
+	deviation. The function knows no negative share, so an amount paid back takes its share from the tax moved before,
+	and a payment of a credit note is computed on the amounts without their sign."""
 	if not receipt.settles and (len(receipt.invoice_tax) != 1 or _other_part(receipt, bases)):
 		return None
 	tax = receipt.invoice_tax[pair.not_due]
 	transferred = receipt.transferred_before.get(pair.not_due, ZERO)
+	if not receipt.settles and receipt.allocated < ZERO:
+		tax, transferred = (-tax, -transferred) if tax < ZERO else (transferred, ZERO)
+		try:
+			share = tax_of_payment(
+				-receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=False
+			)
+		except ValueError:
+			share = tax - transferred
+		return to_cents(-share)
 	try:
 		return tax_of_payment(
 			receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=receipt.settles
