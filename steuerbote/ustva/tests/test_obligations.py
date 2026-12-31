@@ -4,10 +4,12 @@ from types import MappingProxyType
 from unittest import TestCase
 
 from steuerbote.ustva.obligations import (
+	UNSETTLED_TAXATION,
 	ZM_KENNZAHLEN,
 	PeriodRegime,
 	correction_hints,
 	has_ended,
+	mixed_taxation_hint,
 	period_hints,
 	regime_hints,
 	zm_rhythm_hints,
@@ -68,6 +70,18 @@ class RegimeHintsTest(TestCase):
 	def test_received_consideration_does_not_hide_the_sondervorauszahlung(self):
 		(hint,) = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True), Decimal("1.00"))
 		self.assertIs(hint.code, Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST)
+
+	def test_a_year_with_both_taxations_holds_every_return_of_it(self):
+		hint = mixed_taxation_hint(2027)
+		self.assertIs(hint.code, Code.TAXATION_MIXED)
+		self.assertIs(hint.severity, Severity.ERROR)
+		self.assertIn("wechselt innerhalb von 2027", hint.text)
+		self.assertIn("UStAE 20.1 Abs. 1 Satz 4", hint.text)
+		self.assertIn("Reiter „Recht und Steuern“", hint.text)
+
+	def test_the_hints_of_a_taxation_that_is_not_settled_are_errors(self):
+		self.assertEqual(UNSETTLED_TAXATION, (Code.REGIME_UNKNOWN, Code.TAXATION_MIXED))
+		self.assertEqual({SEVERITIES[code] for code in UNSETTLED_TAXATION}, {Severity.ERROR})
 
 
 class PeriodHintsTest(TestCase):

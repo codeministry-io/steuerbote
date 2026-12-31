@@ -168,6 +168,30 @@ class TestIstYear(IntegrationTestCase):
 			str(raised.exception),
 		)
 
+	def test_a_year_the_tax_regime_does_not_settle_is_neither_calculated_nor_filed(self):
+		"""Without a row for the year, or with one that ends within it, no acknowledgement and no remark lets the return
+		go: whether the Entgelte agreed or received count is not known (§ 16 Abs. 1 Satz 1, § 20 UStG)."""
+		doc = self.calculated()
+		self.assertEqual((doc.status, doc.ready), ("Bereit", 1))
+		row = frappe.db.get_value("Company Tax Regime", {"parent": COMPANY, "from_date": f"{YEAR}-01-01"})
+		self.addCleanup(frappe.db.set_value, "Company Tax Regime", row, "to_date", f"{YEAR}-12-31")
+		self.addCleanup(frappe.db.set_value, "Company Tax Regime", row, "from_date", f"{YEAR}-01-01")
+		for first, last in ((f"{YEAR}-01-01", f"{YEAR}-06-30"), ("1999-01-01", "1999-12-31")):
+			frappe.db.set_value("Company Tax Regime", row, {"from_date": first, "to_date": last})
+			stored = frappe.get_doc(DOCTYPE, doc.name)
+			for check in (
+				stored.check_fit_for_filing,
+				stored.check_transmittable,
+				stored.require_fit_for_export,
+			):
+				with (
+					self.subTest(first=first, check=check.__name__),
+					self.assertRaises(company_identity.TaxationUnsettled),
+				):
+					check()
+		with self.assertRaises(company_identity.TaxationUnsettled):
+			doc.calculate()
+
 	def test_a_return_whose_year_is_taxed_otherwise_since_berechnen_is_neither_filed_nor_sent(self):
 		"""Calculated bei Ist, then the settings tax the year as Soll: the return is not filed, sent, checked through
 		ERiC or made into a file, whether the mapping still is for Ist or was changed to Soll as well, until Berechnen
