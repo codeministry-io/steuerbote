@@ -82,7 +82,8 @@ function update_defaults(frm) {
 				});
 			} else {
 				frappe.confirm(
-					__("The mapping holds the defaults {0}, row by row. Note them as taken over?", [comparison.version]),
+					__("The mapping holds the defaults {0}, row by row. Note them as taken over?", [comparison.version]) +
+						taxation_note(comparison.taxation, comparison.taxation_taken_over),
 					() => take_over_defaults(frm, [])
 				);
 			}
@@ -90,15 +91,16 @@ function update_defaults(frm) {
 		}
 		show_mapping_differences({
 			title: __("Update Defaults"),
-			intro: comparison.base_known
-				? __(
-						"These rows differ from the defaults {0}. Checked are the changes of the defaults since {1}, in rows the mapping kept as the defaults gave them; unchecked are your own changes, which taking over would undo. What stays unchecked, stays as it is.",
-						[comparison.version, comparison.taken_over]
-				  )
-				: __(
-						"These rows differ from the defaults {0}. The mapping does not know the defaults it was made from, so each difference counts as your own and none is checked. What stays unchecked, stays as it is.",
-						[comparison.version]
-				  ),
+			intro:
+				(comparison.base_known
+					? __(
+							"These rows differ from the defaults {0}. Checked are the changes of the defaults since {1}, in rows the mapping kept as the defaults gave them; unchecked are your own changes, which taking over would undo. What stays unchecked, stays as it is.",
+							[comparison.version, comparison.taken_over]
+					  )
+					: __(
+							"These rows differ from the defaults {0}. The mapping does not know the defaults it was made from, so each difference counts as your own and none is checked. What stays unchecked, stays as it is.",
+							[comparison.version]
+					  )) + taxation_note(comparison.taxation, comparison.taxation_taken_over),
 			differences: comparison.differences,
 			unchanged: comparison.unchanged,
 			proposed_label: __("Defaults {0}", [comparison.version]),
@@ -107,6 +109,18 @@ function update_defaults(frm) {
 			apply: (chosen, dialog) => take_over_defaults(frm, chosen, dialog),
 		});
 	});
+}
+
+// Bei Ist-Versteuerung: defaults or a file of another taxation than the mapping make it a mapping of that taxation when
+// taken over. For the same taxation, as for every mapping of Soll, the note is empty and the dialog reads as before.
+function taxation_note(taxation, current) {
+	return taxation === current
+		? ""
+		: " " +
+				__(
+					"They are for the taxation {0}, the mapping is for {1}: taking them over makes it a mapping of {0}.",
+					[__(taxation), __(current)]
+				);
 }
 
 function take_over_defaults(frm, chosen, dialog) {
@@ -212,10 +226,11 @@ function compare_with_file(frm, source, import_dialog) {
 		import_dialog.hide();
 		show_mapping_differences({
 			title: __("Import Mapping"),
-			intro: __(
-				"The file of {0}, exported on {1} with the defaults {2}, would change these rows. Each difference is checked; what stays unchecked, stays as it is. Importing notes the defaults of the file as taken over.",
-				[comparison.company, comparison.exported_on, comparison.defaults_version || "–"]
-			),
+			intro:
+				__(
+					"The file of {0}, exported on {1} with the defaults {2}, would change these rows. Each difference is checked; what stays unchecked, stays as it is. Importing notes the defaults of the file as taken over.",
+					[comparison.company, comparison.exported_on, comparison.defaults_version || "–"]
+				) + taxation_note(comparison.taxation, frm.doc.taxation || "Soll"),
 			differences: comparison.differences,
 			unchanged: comparison.unchanged,
 			proposed_label: __("In the File"),

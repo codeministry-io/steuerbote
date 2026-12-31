@@ -30,6 +30,7 @@ from steuerbote.mapping_sync import (
 	load_items,
 	rows_of_items,
 	rows_to_mapping,
+	taxation_of_file_body,
 )
 from steuerbote.ustjahr.split import AnnualRule, Choice, How, SplitError
 from steuerbote.ustjahr.years import LATEST_YEAR as ANNUAL_YEAR
@@ -41,6 +42,7 @@ from steuerbote.ustva import (
 	Mapping,
 	MappingError,
 	Side,
+	Taxation,
 	TaxCheck,
 	UnknownYearError,
 	WatchedAccount,
@@ -1041,6 +1043,36 @@ class AnnualSplitTest(TestCase):
 			annual_split("SKR03", [rule_row("8400")], [], [], [], ANNUAL_YEAR + 1)
 
 
+class IstAnnualTest(TestCase):
+	"""Bei Ist the annual return splits and checks the rows of the mapping for the taxation they are for, with the
+	bases of Kz 81 and 86 from the due tax accounts (base_from_tax), as the Voranmeldung reads them."""
+
+	rules = (rule_row("8400", "81"), rule_row("1776", "81", base_from_tax=1))
+	checks = (check_row("Umsatzsteuer nicht fällig 19 %", "8400", "1766", side="credit", derived_base="81"),)
+
+	def test_the_split_of_the_rows_of_ist_is_for_ist(self):
+		result = annual_split("SKR03", self.rules, self.checks, [], [], ANNUAL_YEAR, Taxation.IST)
+		self.assertIs(result.mapping.taxation, Taxation.IST)
+		self.assertEqual((result.field_of("8400"), result.field_of("1776")), ("E3003303", "E3003303"))
+		with self.assertRaisesRegex(MappingError, "account 1776: base_from_tax is only for Ist"):
+			annual_split("SKR03", self.rules, self.checks, [], [], ANNUAL_YEAR)
+
+	def test_saving_a_mapping_of_ist_checks_its_annual_fields(self):
+		check_annual_rows(
+			"SKR03", self.rules, self.checks, [], [annual_row("3552")], ANNUAL_YEAR, Taxation.IST
+		)
+		with self.assertRaisesRegex(SplitError, "Form USt 2 A 2026 has no field E9999999"):
+			check_annual_rows(
+				"SKR03",
+				(*self.rules, rule_row("8910", annual_field="E9999999")),
+				self.checks,
+				[],
+				[],
+				ANNUAL_YEAR,
+				Taxation.IST,
+			)
+
+
 class AnnualItemsTest(TestCase):
 	"""The annual field of a mapped account and an account only the annual return reads are items of their own."""
 
@@ -1248,3 +1280,194 @@ class CheckAnnualRowsTest(TestCase):
 		"""Saving checks the rules against the form of the Voranmeldung first, which may know a Kennzahl the latest
 		form of the annual return does not."""
 		self.check([rule_row("8400", "99", annual_field="E3003303")])
+
+
+IST_NUMBERS = {"1761", "1766", "1771", "1776", "8300", "8400"}
+RULE_1776 = {**RULE_8400, "base_from_tax": "1"}
+
+
+class IstRowsTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 comes from the due tax accounts (base_from_tax, steuerbote.ustva.mapping), and
+	the rows give the mapping of the taxation they are for; the rows, items and defaults of Soll read as before."""
+
+	def test_the_rows_give_a_mapping_of_their_taxation_with_the_bases_from_the_tax_accounts(self):
+		mapping = rows_to_mapping(
+			"SKR03",
+			[rule_row("8400", "81"), rule_row("1776", "81", base_from_tax=1)],
+			[],
+			[],
+			LATEST_YEAR,
+			Taxation.IST,
+		)
+		self.assertIs(mapping.taxation, Taxation.IST)
+		self.assertEqual(
+			mapping.rules,
+			(AccountRule("8400", "81", CREDIT), AccountRule("1776", "81", CREDIT, base_from_tax=True)),
+		)
+
+	def test_rows_without_a_taxation_are_soll(self):
+		self.assertIs(mapping_of([rule_row("8400")]).taxation, Taxation.SOLL)
+
+	def test_a_checkbox_set_as_frappe_stores_it_is_a_base_from_the_tax(self):
+		for value, expected in (
+			(1, True),
+			("1", True),
+			(True, True),
+			(0, False),
+			("0", False),
+			("", False),
+			(None, False),
+		):
+			with self.subTest(value=value):
+				(rule,) = items_of_rows([rule_row("1776", base_from_tax=value)], [], []).values()
+				self.assertEqual(rule.get("base_from_tax") == "1", expected)
+
+	def test_a_base_from_the_tax_is_refused_under_soll(self):
+		with self.assertRaisesRegex(MappingError, "account 1776: base_from_tax is only for Ist"):
+			mapping_of([rule_row("1776", "81", base_from_tax=1)])
+
+	def test_the_defaults_of_ist_for_the_accounts_of_a_company(self):
+		defaults = defaults_for_accounts("SKR03", LATEST_YEAR, IST_NUMBERS, taxation=Taxation.IST)
+		plain = {"tax_rate": None, "also_kennzahl": None, "also_side": None}
+		self.assertEqual(
+			defaults.rule_rows,
+			[
+				rule_row("8400", "81", **plain),
+				rule_row("8300", "86", **plain),
+				rule_row("1776", "81", **plain, base_from_tax=1),
+				rule_row("1771", "86", **plain, base_from_tax=1),
+			],
+		)
+		self.assertEqual(
+			defaults.check_rows,
+			[
+				{
+					**check_row("Umsatzsteuer nicht fällig 19 %", "8400", "1766"),
+					"side": "credit",
+					"derived_base": "81",
+				},
+				{
+					**check_row("Umsatzsteuer nicht fällig 7 %", "8300", "1761"),
+					"side": "credit",
+					"derived_base": "86",
+				},
+			],
+		)
+		self.assertEqual(defaults.watched_rows, [])
+		mapping = rows_to_mapping(
+			"SKR03", defaults.rule_rows, defaults.check_rows, defaults.watched_rows, LATEST_YEAR, Taxation.IST
+		)
+		self.assertEqual(
+			mapping.rules,
+			tuple(
+				rule
+				for rule in default_mapping("SKR03", LATEST_YEAR, Taxation.IST).rules
+				if rule.account_number in IST_NUMBERS
+			),
+		)
+
+	def test_the_rows_and_items_of_soll_hold_no_base_from_tax(self):
+		for chart, mapping in DEFAULTS.items():
+			with self.subTest(chart=chart):
+				defaults = defaults_for_accounts(chart, LATEST_YEAR, accounts_of(mapping))
+				self.assertFalse([row for row in defaults.rule_rows if "base_from_tax" in row])
+				items = default_items(chart, LATEST_YEAR, accounts_of(mapping))
+				self.assertFalse([fields for fields in items.values() if "base_from_tax" in fields])
+
+	def test_an_item_holds_base_from_tax_only_for_a_rule_that_has_it(self):
+		items = default_items("SKR03", LATEST_YEAR, IST_NUMBERS, Taxation.IST)
+		self.assertEqual(items[(ACCOUNT, "1776")], RULE_1776)
+		self.assertEqual(items[(ACCOUNT, "8400")], RULE_8400)
+
+	def test_the_items_of_ist_give_back_their_rows_and_their_mapping(self):
+		for chart in DEFAULTS:
+			with self.subTest(chart=chart):
+				mapping = default_mapping(chart, LATEST_YEAR, Taxation.IST)
+				items = items_of_mapping(mapping)
+				self.assertEqual(items_of_rows(*rows_of_items(items)), items)
+				self.assertEqual(
+					rows_to_mapping(chart, *rows_of_items(items), LATEST_YEAR, Taxation.IST).rules,
+					mapping.rules,
+				)
+
+
+class IstBodyTest(TestCase):
+	"""The stored defaults and the file of a mapping bei Ist: a rule holds base_from_tax only when it gives the base
+	from the tax account, and the file names the taxation only bei Ist, so that the body and the file of every mapping
+	of Soll stay as they were, byte for byte."""
+
+	def setUp(self):
+		self.items = items_of_mapping(default_mapping("SKR03", LATEST_YEAR, Taxation.IST))
+		self.defaults = default_items("SKR03", LATEST_YEAR, IST_NUMBERS, Taxation.IST)
+
+	def test_a_rule_of_the_body_holds_base_from_tax_only_when_it_has_it(self):
+		body = body_of_items({(ACCOUNT, "1776"): RULE_1776, (ACCOUNT, "8400"): RULE_8400})
+		self.assertEqual(
+			body["rules"],
+			[
+				{
+					"account_number": "1776",
+					"kennzahl": "81",
+					"side": "credit",
+					"tax_rate": None,
+					"also_kennzahl": None,
+					"also_side": None,
+					"base_from_tax": "1",
+				},
+				{
+					"account_number": "8400",
+					"kennzahl": "81",
+					"side": "credit",
+					"tax_rate": None,
+					"also_kennzahl": None,
+					"also_side": None,
+				},
+			],
+		)
+
+	def test_the_body_of_ist_gives_back_its_items(self):
+		self.assertEqual(items_of_body(json.loads(json.dumps(body_of_items(self.items)))), self.items)
+		text = dump_items(self.defaults)
+		self.assertEqual(load_items(text), self.defaults)
+		self.assertEqual(text, dump_items(load_items(text)))
+
+	def test_a_body_with_another_base_from_tax_is_refused(self):
+		good = body_of_items(self.defaults)
+		rule = next(row for row in good["rules"] if "base_from_tax" in row)
+		for value in ("0", 1, "", None):
+			with (
+				self.subTest(value=value),
+				self.assertRaisesRegex(MappingError, "rules: base_from_tax cannot be"),
+			):
+				items_of_body({**good, "rules": [{**rule, "base_from_tax": value}]})
+
+	def test_the_file_names_the_taxation_only_bei_ist(self):
+		self.assertEqual(
+			file_body(self.items, self.defaults, Taxation.IST),
+			{
+				"mapping": body_of_items(self.items),
+				"defaults": body_of_items(self.defaults),
+				"taxation": "Ist",
+			},
+		)
+		soll = items_of_mapping(DEFAULTS["SKR03"])
+		self.assertEqual(file_body(soll, None, Taxation.SOLL), file_body(soll, None))
+		self.assertEqual(set(file_body(soll, None)), {"mapping", "defaults"})
+
+	def test_the_file_gives_back_its_taxation(self):
+		body = json.loads(json.dumps(file_body(self.items, self.defaults, Taxation.IST)))
+		self.assertEqual(items_of_file_body(body), (self.items, self.defaults))
+		self.assertIs(taxation_of_file_body(body), Taxation.IST)
+		soll = json.loads(json.dumps(file_body(items_of_mapping(DEFAULTS["SKR03"]), None)))
+		self.assertIs(taxation_of_file_body(soll), Taxation.SOLL)
+
+	def test_a_file_with_another_taxation_is_refused(self):
+		good = file_body(self.items, None, Taxation.IST)
+		for taxation in ("Soll", "ist", 2, None):
+			with (
+				self.subTest(taxation=taxation),
+				self.assertRaisesRegex(MappingError, "the taxation of the file is Ist or not named"),
+			):
+				taxation_of_file_body({**good, "taxation": taxation})
+		with self.assertRaisesRegex(MappingError, "the body of the file holds mapping and defaults"):
+			items_of_file_body({**good, "more": 1})

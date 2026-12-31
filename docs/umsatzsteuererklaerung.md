@@ -8,7 +8,7 @@ Der Beleg lebt auf der Grundlage der Jahresmeldungen: Status, Berechnen, Korrekt
 
 - **Unternehmen:** eine GmbH oder UG mit Sitz im Inland und einer Steuernummer, Kontenrahmen SKR03 oder SKR04 mit den Vorgaben der Kontenzuordnung, Geschäftsjahr gleich Kalenderjahr.
 - **Jahre:** 2026, der erste Jahrgang mit Vordruck, Jahresdokumentation und Schema (`steuerbote/ustjahr/years.py`). Ein Jahr ohne Vordruck lehnt der Beleg beim Speichern ab.
-- **Besteuerung:** nach vereinbarten Entgelten; die Erklärung gibt Kz 133 immer mit 1 an.
+- **Besteuerung:** die des Jahres in der Besteuerung des Unternehmens in ERP-Germany: nach vereinbarten Entgelten (Soll), Kz 133 = 1, oder nach vereinnahmten Entgelten (Ist, § 20 UStG), Kz 133 = 2, siehe [Bei Ist-Versteuerung](#bei-ist-versteuerung).
 - **Nicht darin:** Anlage UN und Anlage FV, die Umsätze nach §§ 25 und 25a UStG (Zeilen 37 und 38) und die Aufgabe des Unternehmens im Lauf des Jahres. Ein Jahr, für das die Einstellungen Jahresmeldungen erklären, dass keine Umsatzsteuererklärung geschuldet ist, hat keine: Steuerbote lehnt eine Erklärung dieses Jahres ab, siehe [Fristen](fristen.md#jahresmeldungen). Ein Kleinunternehmer gibt keine Erklärung ab (§ 19 Abs. 1 Satz 2 UStG), außer das Finanzamt fordert sie an (§ 149 Abs. 1 Satz 2 AO); ein Jahr, für dessen 1. Januar die Besteuerung des Unternehmens in ERP-Germany einen Kleinunternehmer nennt, hat deshalb kein Fälligkeitsdatum und einen Hinweis. Ist die Besteuerung für diesen Tag nicht erfasst, nimmt Steuerbote nichts an: Die Erklärung hält mit `SB-BESTEUERUNG-UNBEKANNT` an.
 
 ## Der Beleg
@@ -19,6 +19,7 @@ Ein Beleg je Unternehmen und Jahr, benannt nach dem Jahr, für das er gilt (`USt
 |---|---|---|
 | `company`, `year` | Unternehmen, Jahr | Pflicht; das Jahr ist das Kalenderjahr, der Besteuerungszeitraum, und wählt den Vordruck |
 | `fiscal_year`, `from_date`, `to_date`, `status`, `ready`, `deadline`, `is_correction`, `corrects`, `transmission_in_progress`, `findings`, `filed_via`, `filed_on`, `transferticket`, `filed_by`, `filing_note`, `remarks` | | die Felder jedes Belegs einer Jahresmeldung, siehe [Felder jedes Belegs](jahresmeldungen.md#felder-jedes-belegs) |
+| `taxation` | Besteuerung | die Besteuerung des Jahres in den Einstellungen Umsatzsteuer-Voranmeldung, unter der „Berechnen“ die Zeilen gerechnet hat und die Kz 133 angibt; sichtbar bei Ist, siehe [Bei Ist-Versteuerung](#bei-ist-versteuerung) |
 | `lines` | Zeilen der Erklärung | Tabelle „Zeile der Umsatzsteuererklärung“ (`Annual VAT Return Line`): Feldkennung, Bezeichnung, Kennzahl, Zeile im Vordruck, Formatkennzeichen, Kennzahl der Voranmeldung, Paragraf der Steuerbefreiung, Betrag laut Hauptbuch, Betrag laut Vordruck, Korrigierter Betrag mit Begründung, Gemeldeter Betrag und Zeile von Hand |
 | `soll_voranmeldungen`, `soll_credited` | Kz 83 der Voranmeldungen, Kz 39 der Voranmeldungen | die Summen der jeweils letzten abgegebenen Voranmeldung jedes Zeitraums |
 | `sondervorauszahlung` | Sondervorauszahlung laut Einstellungen | aus den Einstellungen Umsatzsteuer-Voranmeldung, wenn die Besteuerung des Unternehmens am 1. Januar des Jahres die Dauerfristverlängerung nennt |
@@ -103,11 +104,23 @@ Umsatzerlöse und Umsätze zählen dieselben Verkäufe ohne Umsatzsteuer: Als Um
 
 Liegt die Differenz darüber, nennt der Hinweis `SB-UMSATZERLOESE` die Umsatzerlöse mit ihrem Beleg, die Summe und die Zeilen der Erklärung und die Differenz. Er hält die Erklärung nie an: Der Verkauf von Anlagevermögen ist eine Lieferung, aber kein Umsatzerlös, eine Anzahlung wird mit ihrer Vereinnahmung versteuert (§ 13 Abs. 1 Nr. 1 Buchstabe a Satz 4 UStG), und ein Erlös, den keine Zeile der Erklärung nimmt, ist kein Umsatz der Erklärung; ob die Differenz erklärt ist, entscheidet das Unternehmen. Die Umsatzerlöse der E-Bilanz neben den Kz 81, 86, 41 und 45 der Voranmeldungen zeigt der Bericht „E-Bilanz Positionen“, siehe [E-Bilanz](ebilanz.md#bericht-e-bilanz-positionen). Wie die Jahresmeldungen eines Jahres aufeinander aufbauen, beschreibt [Zusammenspiel der Jahresmeldungen](jahresmeldungen.md#zusammenspiel-der-jahresmeldungen).
 
+## Bei Ist-Versteuerung
+
+Für ein Jahr, das die Besteuerung des Unternehmens in ERP-Germany als Ist führt, gibt die Erklärung Kz 133 mit 2 an: „Die Steuer kann unter den Voraussetzungen des § 20 UStG nach vereinnahmten Entgelten berechnet werden, sogenannte Istversteuerung. Bitte tragen Sie in diesem Fall in Zeile 19 eine „2“ ein.“ (Anleitung zur Umsatzsteuererklärung 2025, BMF-Schreiben vom 9. Dezember 2024; Zeile 19 dort ist Zeile 21 des Vordrucks USt 2 A 2026, mit denselben Werten im Schema E50 des Jahres). Darüber hinaus rechnet die Erklärung bei Ist wie die Voranmeldungen:
+
+- **Dieselbe Kontenzuordnung.** Die Aufteilung der Kennzahlen auf die Zeilen nimmt die Zeilen der Kontenzuordnung für ihre Besteuerung; Kz 81 und 86 kommen aus der Steuer, die die Zahlungen des Jahres auf die fälligen Konten umbuchen, siehe [Ist-Versteuerung](ustva-kennzahlen.md#ist-versteuerung); eine Bemessungsgrundlage ohne Grundlagenkonto dieser Kennzahlen, etwa die eines verkauften Anlageguts, zählt nur in der Verprobung und geht wie in der Voranmeldung in keine Zeile. Passt die Besteuerung der Zuordnung nicht zu der des Jahres, lehnt „Berechnen“ die Erklärung ab wie die Voranmeldung.
+- **Die Besteuerung der Berechnung.** „Berechnen“ hält die Besteuerung des Jahres im Feld `taxation` fest, und Kz 133 gibt sie an, nicht die Einstellungen beim Drucken oder Übermitteln. Führen die Einstellungen das Jahr danach anders oder passt die Kontenzuordnung nicht mehr dazu, wird die Erklärung weder abgegeben noch gesendet, über ERiC geprüft oder in eine Datei geschrieben, bis „Berechnen“ sie unter der Besteuerung des Jahres neu rechnet: Ihre Zeilen nähmen sonst die Umsätze der anderen Besteuerung, die vereinbarten statt der vereinnahmten Entgelte oder umgekehrt.
+- **Dasselbe Hauptbuch.** Der Lauf über das Jahr und die Läufe der Zeiträume für den [Abgleich mit den Voranmeldungen](#abgleich-mit-den-voranmeldungen) lesen die Zahlungen wie die Voranmeldung; für ein Ist-Jahr ohne nachträgliche Buchungen ist der Rest des Abgleichs null.
+- **Dieselben Fälle, die anhalten.** Nennt der Lauf über das Jahr einen der [Fälle, die anhalten](ustva-kennzahlen.md#so-rechnet-steuerbote-bei-ist), etwa eine Anzahlung vor der Rechnung, ist die Erklärung nicht „Bereit“: Je Fall nennt der Fehler `SB-IST-FALL` Nummer, Beleg und Partei. Das gilt auch für ein Unternehmen ohne Voranmeldungen (§ 18 Abs. 2 Satz 3 UStG) und für Voranmeldungen, die mit Anmerkungen abgegeben wurden, denn die Steuer des Jahres ist die der vereinnahmten Entgelte (§ 13 Abs. 1 Nr. 1 Buchst. b UStG).
+- **Umsatzerlöse.** Die Umsatzerlöse zählen die Rechnung, die Erklärung das Entgelt erst mit der Zahlung. Bis zur Zahlung steht die Steuer einer Rechnung auf einem nicht fälligen Konto; die Veränderung dieser Konten im Jahr ist deshalb die Steuer der Rechnungen unter den Umsatzerlösen, deren Entgelte die Erklärung noch nicht nimmt, und der des Vorjahres, die sie jetzt nimmt. Der Hinweis `SB-UMSATZERLOESE` nennt sie neben der Differenz; ob sie die Differenz erklärt, entscheidet das Unternehmen wie bei Soll.
+
+Die Anleitung verlangt bei Ist darüber hinaus nichts, was die Erklärung selbst berechnen müsste. Was sie zum Wechsel der Besteuerungsart sagt (Umsätze dürfen nicht doppelt erfasst werden oder unversteuert bleiben), ist ein Fall, der die Voranmeldung anhält, siehe [Offen zur Ist-Versteuerung](ustva-kennzahlen.md#offen-zur-ist-versteuerung); Zeile 115 beim Wechsel zur Kleinunternehmer-Regelung trägt das Unternehmen wie bei Soll von Hand ein.
+
 ## Befunde und „Bereit“
 
 „Bereit“ heißt: kein Fehler der Befunde, und die Prüfungen des Kerns gehen auf. Das verlangt:
 
-- die Verprobung geht über das Jahr auf, und kein beobachtetes Konto der Stufe „Sperrt“ hat einen Saldo, den keine Zeile liest (`AnnualResult.ready`);
+- die Verprobung geht über das Jahr auf, kein beobachtetes Konto der Stufe „Sperrt“ hat einen Saldo, den keine Zeile liest, und bei Ist nennt der Lauf über das Jahr keinen Fall, dessen Behandlung noch keine Quelle festlegt (`AnnualResult.ready`);
 - jeder fällige Zeitraum ist abgegeben oder begründet (`Soll.ready`);
 - der Abgleich lässt keinen Rest (`Reconciliation.ready`);
 - keine Regel der Jahresdokumentation, die Steuerbote prüft, und keine eigene Prüfung findet einen Fehler, die Paragrafen der Zeilen 46, 52 und 54 eingeschlossen.
@@ -116,6 +129,7 @@ Liegt die Differenz darüber, nennt der Hinweis `SB-UMSATZERLOESE` die Umsatzerl
 |---|---|---|
 | `SB-VERPROBUNG` | Fehler | eine Verprobung geht über das Jahr nicht auf; die Tabellen „Verprobung“ und „Abweichende Belege“ nennen die Belege |
 | `SB-KONTO-SPERRT` | Fehler | ein Konto der Stufe „Sperrt“ hat im Jahr einen Saldo, den keine Zeile der Erklärung liest |
+| `SB-IST-FALL` | Fehler | bei Ist ein Fall des Laufs über das Jahr, dessen Behandlung noch keine Quelle festlegt, mit Nummer, Beleg und Partei in den Worten des Fehlers `IST-FALL-OFFEN` der Voranmeldung; er hält die Erklärung an wie die Voranmeldung, siehe [Bei Ist-Versteuerung](#bei-ist-versteuerung) |
 | `SB-KONTO-AUFGELOEST` | Hinweis | ein Konto, das einen Betrag in eine spätere Voranmeldung trägt, löst über das Jahr den Saldo auf, den es ins Jahr mitbrachte, etwa aus den Eröffnungsbuchungen; das sperrt nicht, siehe [Übergang eines Saldos](ustva-kennzahlen.md#übergang-eines-saldos-in-eine-spätere-voranmeldung) |
 | `SB-ZAHLUNG-VOR-START` | Hinweis | ein Beleg des Jahres auf den Konten der Vorauszahlungen zahlt genau Kz 83 einer Voranmeldung vor Steuerbote des Vorjahres, etwa die Zahlung für Dezember im Februar nach einem Start am 1. Januar: Er ist keine Vorauszahlung des Jahres, und der Abgleich der Zahlungen mit dem Vorauszahlungssoll lässt ihn aus (`prior_payments` in `steuerbote/setup/start.py`); sauber ist die Buchung auf „Umsatzsteuer Vorjahr“ |
 | `SB-VOR-START` | Fehler | die Bücher in ERPNext beginnen nach dem 1. Januar des Jahres („Bücher in ERPNext ab“), das Hauptbuch hält das Jahr nicht ganz, siehe [Start mit Steuerbote im laufenden Betrieb](einrichtung.md#start-mit-steuerbote-im-laufenden-betrieb) |
@@ -123,8 +137,7 @@ Liegt die Differenz darüber, nennt der Hinweis `SB-UMSATZERLOESE` die Umsatzerl
 | `SB-KLEINUNTERNEHMER` | Hinweis | die Besteuerung des Unternehmens in ERP-Germany nennt an jedem Tag des Jahres, an dem das Unternehmen eine Besteuerung hat, einen Kleinunternehmer; ein Gründungsjahr zählt ab der ersten Zeile |
 | `SB-KLEINUNTERNEHMER-TEILJAHR` | Hinweis | das Unternehmen ist nur bis zu einem Tag des Jahres Kleinunternehmer: Seit 2025 ist ein Umsatz nach § 19 Abs. 1 Satz 1 UStG nur steuerfrei, wenn der Gesamtumsatz „im vorangegangenen Kalenderjahr 25 000 Euro nicht überschritten hat und im laufenden Kalenderjahr 100 000 Euro nicht überschreitet“; die Befreiung von den Erklärungspflichten (§ 19 Abs. 1 Satz 2 UStG: „über die Erklärungspflichten (§ 18 Absatz 1 bis 4) keine Anwendung“) gilt nur „in den Fällen des Satzes 1“, also nicht für ein Jahr, in dem die Grenze überschritten wird. Die Erklärung ist geschuldet, und Kz 136 der USt 2 A nennt den Tag des Wechsels (2026 Zeile 18, 2025 Zeile 16); „Berechnen“ trägt ihn aus der Besteuerung ein |
 | `SB-KZ136-BESTEUERUNG` | Fehler | Kz 136 ist leer oder nennt einen anderen Tag des Wechsels als die Besteuerung des Unternehmens |
-| `SB-BESTEUERUNG-UNBEKANNT` | Fehler | ein Tag des Jahres, an dem das Unternehmen schon eine Besteuerung hatte, hat keine Zeile; Steuerbote nimmt weder den Kleinunternehmer noch die vereinbarten Entgelte an, der Befund nennt den ersten solchen Tag und den Reiter „Recht und Steuern“ des Unternehmens |
-| `SB-IST-VERSTEUERUNG` | Fehler | die Besteuerung nennt am 1. Januar des Jahres vereinnahmte Entgelte (§ 20 UStG); die Erklärung rechnet nur nach vereinbarten Entgelten und gibt Kz 133 mit 1 an |
+| `SB-BESTEUERUNG-UNBEKANNT` | Fehler | ein Tag des Jahres, an dem das Unternehmen schon eine Besteuerung hatte, hat keine Zeile; Steuerbote nimmt weder den Kleinunternehmer noch die vereinbarten Entgelte an, der Befund nennt den ersten solchen Tag und den Reiter „Recht und Steuern“ des Unternehmens. Abgeben, senden und als Datei ausgeben lässt sich die Erklärung erst, wenn die Besteuerung erfasst ist; nennt sie für keinen Tag des Jahres oder innerhalb des Jahres beide Besteuerungen, lehnt schon „Berechnen“ die Erklärung ab |
 | `SB-KZ136` | Hinweis | eine abgegebene Voranmeldung datiert den Wechsel zur Regelbesteuerung in Kz 70 auf einen anderen Tag als Kz 136 der Erklärung |
 | `SB-UMSATZERLOESE` | Hinweis | die Bemessungsgrundlagen der Lieferungen und sonstigen Leistungen liegen über Rundung und Toleranz hinaus neben den Umsatzerlösen des festgestellten Jahresabschlusses oder der abgegebenen E-Bilanz, siehe [Abgleich mit den Umsatzerlösen](#abgleich-mit-den-umsatzerlösen) |
 | `SB-NEU-BERECHNEN` | Fehler | seit dem Berechnen hat sich etwas geändert, das „Berechnen“ liest |
@@ -156,7 +169,7 @@ Was die Erklärung über die Beträge hinaus meldet, nimmt sie aus den Einstellu
 | 14, 15 | Telefon, E-Mail-Adresse | Datenlieferant der Einstellungen Umsatzsteuer-Voranmeldung |
 | 18 | Kz 136 | das Feld des Belegs |
 | 19 | Dauer der Unternehmereigenschaft | vom Gründungsdatum des Unternehmens bis zum 31. Dezember, wenn es im Jahr gegründet wurde (§ 16 Abs. 3 UStG) |
-| 21 | Kz 133 | immer 1, vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG); vereinnahmte Entgelte halten die Erklärung an (`SB-IST-VERSTEUERUNG`) |
+| 21 | Kz 133 | 1, vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG), oder für ein Jahr mit Ist 2, vereinnahmte Entgelte (§ 20 UStG); den Wert 3, nur für einzelne Unternehmensteile, kennt Steuerbote nicht |
 | 22, 23 | Kz 129, Kz 500 mit Text | die Felder des Belegs |
 | 95 bis 104 | Kz 370 mit den Grundstücken, Kz 371, 372, 369 und die Gründe | die Felder des Belegs |
 | 127 bis 129 | Mitwirkung einer Steuerberatung | in einem Jahr, das die Einstellungen Jahresmeldungen mit Mitwirkung einer Steuerberatung kennzeichnen: die Erklärung der Zeile 127 und die Steuerberatung der Einstellungen |
@@ -191,7 +204,7 @@ So sehen die ersten beiden Seiten des Ausdrucks aus, mit den erfundenen Daten de
 - Die Vorsteuer zählt nach dem Buchungsdatum der Rechnung, nicht nach ihrem Eingang.
 - Der Hinweis auf die Zahlungen liest das Kalenderjahr; Zahlungen, die einem anderen Jahr gelten, ordnet er nicht zu.
 - Die Angaben der Erklärung kommen beim Prüfen, Drucken und Übermitteln aus den Einstellungen, wie sie dann sind; die ELSTER-Übermittlung hält die Nutzdaten jedes Laufs fest.
-- Mehrere Betriebsstätten, Anlage UN und Anlage FV, §§ 25 und 25a UStG, die Ist-Versteuerung und die Aufgabe des Unternehmens im Jahr kennt Steuerbote nicht.
+- Mehrere Betriebsstätten, Anlage UN und Anlage FV, §§ 25 und 25a UStG, die Ist-Versteuerung nur für Teile des Unternehmens (Kz 133 = 3), den Wechsel zwischen Soll und Ist und die Aufgabe des Unternehmens im Jahr kennt Steuerbote nicht.
 - Prüfen und Testsenden mit ERiC folgen mit der Hersteller-ID; bis dahin prüft die Simulation.
 
 ## Quellen

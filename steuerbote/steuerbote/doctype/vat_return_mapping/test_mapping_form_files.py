@@ -305,3 +305,47 @@ class AnnualRowsFilesTest(TestCase):
 	def test_every_message_of_the_split_reads_in_german(self):
 		"""Saving shows what the core of the annual return refuses (steuerbote/ustjahr/split.py)."""
 		self.assertEqual(sorted(set(split.MESSAGES) - translations().keys()), [])
+
+
+class IstFormFilesTest(TestCase):
+	"""Bei Ist-Versteuerung the form says when the defaults of Vorgaben aktualisieren or the file of Zuordnung
+	importieren are for another taxation than the mapping, since taking them over makes it a mapping of that taxation;
+	where both are the same, as for every mapping of Soll, the dialogs read as before. The column base_from_tax of a
+	rule shows only bei Ist."""
+
+	def setUp(self):
+		self.script = (FOLDER / "vat_return_mapping.js").read_text(encoding="utf-8")
+
+	def function(self, name: str) -> str:
+		found = re.search(
+			rf"\nfunction {name}\((?P<params>[^)]*)\) \{{\n(?P<body>.*?)\n\}}\n", self.script, re.DOTALL
+		)
+		self.assertIsNotNone(found, name)
+		return found["body"]
+
+	def test_the_note_of_another_taxation_is_empty_for_the_same_taxation(self):
+		note = self.function("taxation_note")
+		self.assertIn('return taxation === current\n\t\t? ""', note)
+		self.assertIn("[__(taxation), __(current)]", note)
+
+	def test_vorgaben_aktualisieren_names_the_taxation_of_the_defaults(self):
+		update = self.function("update_defaults")
+		self.assertEqual(
+			update.count("taxation_note(comparison.taxation, comparison.taxation_taken_over)"), 2
+		)
+
+	def test_zuordnung_importieren_names_the_taxation_of_the_file(self):
+		self.assertIn(
+			'taxation_note(comparison.taxation, frm.doc.taxation || "Soll")',
+			self.function("compare_with_file"),
+		)
+
+	def test_the_column_base_from_tax_shows_only_bei_ist(self):
+		rule = json.loads(
+			(DOCTYPES / "vat_return_mapping_rule" / "vat_return_mapping_rule.json").read_text("utf-8")
+		)
+		(field,) = (field for field in rule["fields"] if field["fieldname"] == "base_from_tax")
+		self.assertEqual(field["depends_on"], 'eval:parent.taxation == "Ist"')
+		mapping = json.loads((FOLDER / "vat_return_mapping.json").read_text("utf-8"))
+		(taxation,) = (field for field in mapping["fields"] if field["fieldname"] == "taxation")
+		self.assertEqual(taxation["depends_on"], 'eval:doc.taxation == "Ist"')

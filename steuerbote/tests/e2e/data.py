@@ -160,3 +160,32 @@ REVENUE_ABBR = "STE2U"
 REVENUE_SALES = 120000
 REVENUE_EBILANZ = 125000
 REVENUE_HINT = "SB-UMSATZERLOESE"
+
+# A ninth company bei Ist-Versteuerung (§ 20 UStG), which the seed makes after every other record, so that the naming
+# series of the others stay as they were: SKR03 accounts with the output tax not yet due (1766) and due (1776), a tax
+# regime with received consideration for YEAR and the year of the latest form, the mapping of
+# "Vorgaben laden" for Ist, a sale at 19 % in IST_INVOICE_MONTH with its tax on the account not yet due, and its
+# payment in MONTH, which moves the tax to the due account in two rows of its table of taxes, Deduct on 1766 and Add on
+# 1776, each naming the invoice. Bei Ist the tax arises with the receipt of the Entgelt (§ 13 Abs. 1 Nr. 1 Buchst. b
+# UStG), so the Voranmeldung of MONTH reports the sale and that of IST_INVOICE_MONTH does not.
+IST_COMPANY = "Steuerbote E2E Ist-Versteuerung"
+IST_ABBR = "STE2I"
+IST_CUSTOMER = "Beispiel Praxis Muster (E2E)"
+IST_YEARS = (YEAR, YEAR + 1)
+IST_INVOICE_MONTH = MONTH - 1
+IST_INVOICE = "SINV-STE2I-09-1"
+IST_PAYMENT = "PE-STE2I-10-1"
+IST_NET = 1000
+IST_TAX = 190
+# What the Voranmeldung of MONTH shows after Berechnen, as the desk formats it: the sale at 19 %, Kz 81, and Kz 83,
+# and the move of the payment, expected and booked; the Voranmeldung of IST_INVOICE_MONTH shows Kz 83 alone.
+IST_KENNZAHLEN = ("81", "83")
+IST_REPORTED = ("1.000,00 €", "190,00 €")
+IST_TAX_TEXT = "190,00 €"
+IST_INVOICE_MONTH_KENNZAHLEN = ("83",)
+# The Versteuerung the rows of IST_YEARS show in the table Besteuerung of the company, and the rows that the mapping of "Vorgaben laden"
+# bei Ist gives the revenue at 19 % and the due output tax at 19 %, whose move gives the base of Kz 81.
+IST_TAXATION = "Vereinnahmte Entgelte"
+IST_MAPPED_ACCOUNTS = (("8400 - Erlöse 19 % USt", "81"), ("1776 - Umsatzsteuer 19 %", "81"))
+# The Kennzahlen of the file for Mein ELSTER of MONTH: the base of Kz 81 in whole euros and Kz 83 with its cents.
+IST_IMPORT_KENNZAHLEN = {"Kz81": "1000", "Kz83": "190.00"}

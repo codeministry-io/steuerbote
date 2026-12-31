@@ -82,16 +82,19 @@ from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings impor
 from steuerbote.steuerbote.guards import Filing
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds, year_before
 from steuerbote.suppliers import load_vouchers
-from steuerbote.tax_templates import classified_templates, template_accounts
+from steuerbote.tax_templates import SALES_TEMPLATES, classified_templates, template_accounts
 from steuerbote.taxcases.check import without_kennzahl
 from steuerbote.ustva import carried, input_tax, obligations, plausibility, registers, tax_templates
 from steuerbote.ustva.assignment import changes
 from steuerbote.ustva.defaults import (
 	DEFAULTS,
+	IST_CASE_ACCOUNTS,
 	TIMING_ACCOUNTS,
+	default_mapping,
 	deliberately_without_kennzahl,
 	purchase_rates,
 )
+from steuerbote.ustva.receipts import Receipts, transfer_pairs
 from steuerbote.vat_periods import VatLedger, filed_amounts
 from steuerbote.vatid import Details, UrllibFetch
 from steuerbote.zm import rhythm as zm_rhythm
@@ -110,7 +113,7 @@ REPLACED = "Ersetzt"
 
 # What Berechnen finds besides the Kennzahlen: the Verprobung, the watched accounts, the hints, the comparison and
 # what changed after the filing of earlier periods.
-FINDINGS = ("checks", "deviations", "unmapped", "hints", "comparison", "late_changes")
+FINDINGS = ("checks", "deviations", "unmapped", "hints", "comparison", "late_changes", "receipts")
 # The reconciliation with the registers, which Berechnen fills and whose explanations a save takes.
 RECONCILIATION = "register_reconciliation"
 CALCULATED_FIELDS = (
@@ -120,6 +123,7 @@ CALCULATED_FIELDS = (
 	"period_basis",
 	"late_treatment",
 	"statutory_tax",
+	"taxation",
 )
 
 # TransferTicketSType in headerbasis_datentypen.xsd of the ELSTER Basisschema.
@@ -146,6 +150,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		from steuerbote.steuerbote.doctype.vat_return_late_change.vat_return_late_change import (
 			VATReturnLateChange,
 		)
+		from steuerbote.steuerbote.doctype.vat_return_receipt.vat_return_receipt import VATReturnReceipt
 		from steuerbote.steuerbote.doctype.vat_return_register_reconciliation.vat_return_register_reconciliation import (
 			VATReturnRegisterReconciliation,
 		)
@@ -182,6 +187,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		period_label: DF.Data | None
 		provisional: DF.Check
 		ready: DF.Check
+		receipts: DF.Table[VATReturnReceipt]
 		register_reconciliation: DF.Table[VATReturnRegisterReconciliation]
 		regelbesteuerung_from: DF.Date | None
 		remarks: DF.SmallText | None
@@ -196,6 +202,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			"3 = Facts are to be examined in depth by a person.",
 			"4 = Several of the reasons above apply (multiple choice).",
 		]
+		taxation: DF.Literal["Soll", "Ist"]
 		to_date: DF.Date | None
 		transmission_in_progress: DF.Check
 		unmapped: DF.Table[VATReturnUnmappedAccount]
@@ -322,15 +329,18 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		self._take_bases(self._stored_kennzahlen())
 		overrides = _read_rows(bridge.overrides_of, self.kennzahlen, catalogue)
 		mapping = mapping_for(self.company, year)
+		require_mapping_of_the_taxation(self.company, mapping.taxation, year)
 		ledger = VatLedger.for_period(self.company, period)
 		lines = ledger.lines(period)
+		self.taxation = settings.taxation_for(year).value
 		result, release_hints = released(
-			self.company, _calculated(lines, mapping, period, settings), lines, mapping, period
+			self.company, _calculated(lines, mapping, period, settings, ledger), lines, mapping, period
 		)
 		self.statutory_tax = statutory_tax_of(settings).value
 		self.set("kennzahlen", bridge.kennzahl_rows(result, catalogue, overrides))
 		self.set("checks", bridge.check_rows(result))
 		self.set("deviations", bridge.deviation_rows(result, asset_sale_notes(result)))
+		self.set("receipts", bridge.receipt_rows(result.receipts))
 		self.set(
 			"unmapped", bridge.unmapped_rows(result, lines, account_names(self.company, result.unmapped))
 		)
@@ -589,9 +599,33 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 	def _check_fit_for_filing(self) -> None:
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before submitting it."))
+		self._require_the_taxation_of_the_year()
 		if not self.ready and not (self.remarks or "").strip():
 			frappe.throw(self._not_ready())
 		self._require_explained_differences()
+
+	def _require_the_taxation_of_the_year(self) -> None:
+		"""A return goes to the Finanzamt, through ERiC or into a file only with the taxation its year has in the tax
+		regime of the company now, and with none where the regime is unknown or mixed: its mapping is for that taxation (require_mapping_of_the_taxation), and Berechnen computed
+		its Kennzahlen under it (the field taxation). After a change of the taxation of the year its Kennzahlen hold the
+		turnover of the other taxation, the vereinbarten instead of the vereinnahmten Entgelte or the other way round
+		(§ 16 Abs. 1 Satz 1, § 20 UStG), even once Vorgaben laden made the mapping fit the year again, so the return is
+		calculated again first."""
+		year = cint(self.year)
+		of_the_year = company_identity.year_taxation(self.company, year)
+		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
+			taxation = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
+			require_mapping_of_the_taxation(
+				self.company, ustva.Taxation(taxation or ustva.Taxation.SOLL), year
+			)
+		calculated_under = ustva.Taxation(self.taxation or ustva.Taxation.SOLL)
+		if calculated_under is not of_the_year:
+			frappe.throw(
+				_(
+					"{0} was calculated under the taxation {1}, but the tax regime of the company taxes {2} as {3}: calculate it again, so that its Kennzahlen follow the taxation of the year."
+				).format(self.name, calculated_under.value, year, of_the_year.value),
+				title=_("VAT Return"),
+			)
 
 	def _not_ready(self) -> str:
 		"""Why a return that is not ready is filed with remarks only: the forms of a provisional year, a period that had
@@ -638,6 +672,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			)
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before transmitting it."))
+		self._require_the_taxation_of_the_year()
 		self.refuse_while_confirming()
 		self._require_amounts_as_stored(self)
 		self._require_explained_differences()
@@ -899,6 +934,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			)
 		if self.status not in (CALCULATED, READY):
 			frappe.throw(_("Calculate the return before making the file for Mein ELSTER."))
+		self._require_the_taxation_of_the_year()
 		self._refuse_sent_return()
 		self._refuse_second_filing()
 		if not self.ready and not (self.remarks or "").strip():
@@ -1012,6 +1048,25 @@ def mapping_for(company: str, year: int) -> ustva.Mapping:
 	return frappe.get_doc(MAPPING_DOCTYPE, company).to_mapping(year)
 
 
+def require_mapping_of_the_taxation(company: str, taxation: ustva.Taxation, year: int) -> None:
+	"""Refuse a return of ``year`` with a mapping for ``taxation`` when the tax regime taxes the year otherwise.
+
+	A mapping reads the turnover of its own taxation: for Soll from the revenue accounts, the agreed Entgelte (§ 16 Abs.
+	1 Satz 1 UStG), for Ist from the tax the payments move to the due accounts, the Entgelte received (§ 20 UStG, DATEV
+	Dok.-Nr. 1080673). With the other one it would report the turnover of another period, so the return is not
+	calculated, filed or made into a file until the mapping fits. A company has one mapping, so a year of the other
+	taxation, before or after a change of the taxation (company_identity.year_taxation), is never calculated
+	with it."""
+	of_the_year = company_identity.year_taxation(company, year)
+	if taxation is not of_the_year:
+		frappe.throw(
+			_(
+				"The VAT Return Mapping of {0} is for the taxation {1}, but the tax regime of the company taxes {2} as {3}: a return of {2} is calculated and filed only with a mapping for {3}."
+			).format(escape_html(company), taxation.value, year, of_the_year.value),
+			title=_("Invalid VAT Return Mapping"),
+		)
+
+
 def statutory_tax_of(settings: Document) -> ustva.StatutoryTax:
 	"""The setting „Steuer zu Umsätzen mit festem Steuersatz“ of the VAT Return Settings; settings saved before it
 	existed take the tax of the form until the patch fills it."""
@@ -1019,11 +1074,16 @@ def statutory_tax_of(settings: Document) -> ustva.StatutoryTax:
 
 
 def _calculated(
-	lines: list[ustva.LedgerLine], mapping: ustva.Mapping, period: ustva.Period, settings: Document
+	lines: list[ustva.LedgerLine],
+	mapping: ustva.Mapping,
+	period: ustva.Period,
+	settings: Document,
+	ledger: VatLedger,
 ) -> ustva.UstvaResult:
 	"""The core's result for a period, with Kz 39 in the last period of a year with Dauerfristverlängerung, with
-	the suppliers of the vouchers of sections C and D (steuerbote.suppliers) and the tax of the bases at a statutory
-	rate as the settings choose it."""
+	the suppliers of the vouchers of sections C and D (steuerbote.suppliers), the tax of the bases at a statutory
+	rate as the settings choose it and, for a year taxed bei Ist (taxation_for), the payments received in
+	the period (payments_received)."""
 	try:
 		return ustva.calculate(
 			lines,
@@ -1036,9 +1096,55 @@ def _calculated(
 			tolerance=bridge.to_amount(settings.tolerance),
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
+			receipts=payments_received(settings, mapping, period, ledger),
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
+
+
+def payments_received(
+	settings: Document, mapping: ustva.Mapping, period: ustva.Period, ledger: VatLedger
+) -> Receipts | None:
+	"""Bei Ist-Versteuerung the payments received in the period with the rows of their tables of taxes, and at its end
+	the Sales Invoices with tax not yet due and the balance of each account not yet due (steuerbote.invoices), with
+	the accounts whose postings are a case of the chart (defaults.IST_CASE_ACCOUNTS); None for a year taxed bei Soll,
+	which reads none.
+
+	The tax of an invoice stays on „Umsatzsteuer nicht fällig“ until its payment (DATEV Dok.-Nr. 1080673), so the
+	accounts not yet due are those whose tax the mapping moves to a due account (receipts.transfer_pairs). The payments,
+	credit notes and invoices of the period are those whose bookings the ledger places in it (VatLedger
+	.reported_between), so that the Verprobung per payment and the cases check every move its Kennzahlen take, also of
+	a payment booked after the filing of its period that „Belege für abgegebene Zeiträume“ = Current Period moves into
+	it. A cancelled payment takes its period and the day that period was first filed from the ledger
+	(VatLedger.period_of)."""
+	return payments_received_between(settings, mapping, period.year, period.start, period.end, ledger)
+
+
+def payments_received_between(
+	settings: Document, mapping: ustva.Mapping, year: int, start: date, end: date, ledger: VatLedger
+) -> Receipts | None:
+	"""What payments_received reads, for the days from ``start`` to ``end`` of ``year``: those of a period, or the
+	whole year for the Umsatzsteuererklärung; None for a year taxed bei Soll."""
+	if settings.taxation_for(year) is not ustva.Taxation.IST:
+		return None
+	company = settings.company
+	not_due = sorted({pair.not_due for pair in transfer_pairs(mapping)})
+	read = invoices.load_receipts(
+		company,
+		start,
+		end,
+		not_due,
+		settings.taxation_for,
+		ledger.period_of,
+		prior_filings.books_start(company),
+		ledger.reported_between(start, end),
+	)
+	return replace(
+		read,
+		open_invoices=invoices.open_sales_invoices(company, end, not_due),
+		not_due_balances=invoices.not_due_balances(company, end, not_due),
+		case_accounts=IST_CASE_ACCOUNTS.get(mapping.chart, {}),
+	)
 
 
 def released(
@@ -1108,7 +1214,9 @@ def _earlier_period(
 		return plausibility.EarlierPeriod(period, None, plausibility.Code.NO_CATALOGUE)
 	except ustva.MappingError:
 		return plausibility.EarlierPeriod(period, None, plausibility.Code.MAPPING_UNFIT)
-	result = _calculated(ledger.lines(period), mapping_of_the_year, period, settings)
+	if company_identity.settled_taxation(settings.company, period.year) is not mapping.taxation:
+		return plausibility.EarlierPeriod(period, None, plausibility.Code.MAPPING_UNFIT)
+	result = _calculated(ledger.lines(period), mapping_of_the_year, period, settings, ledger)
 	return plausibility.EarlierPeriod(
 		period, {number: value.reported for number, value in result.values.items()}
 	)
@@ -1130,7 +1238,8 @@ def _change_rows(
 	ledger: VatLedger, period: ustva.Period, settings: Document, mapping: ustva.Mapping
 ) -> list[late.Row]:
 	"""The Kennzahlen of the filed period whose ledger amounts by today's ledger differ from those its return took;
-	none for a period without a filed return or whose form the mapping does not fit."""
+	none for a period without a filed return, whose form the mapping does not fit, or of a year the tax regime does
+	not settle or taxes otherwise than the mapping."""
 	filed = filed_amounts(ledger.company, period)
 	if filed is None:
 		return []
@@ -1138,7 +1247,9 @@ def _change_rows(
 		mapping_of_the_year = mapping.for_year(period.year)
 	except ustva.UnknownYearError, ustva.MappingError:
 		return []
-	now = _calculated(ledger.lines(period), mapping_of_the_year, period, settings)
+	if company_identity.settled_taxation(settings.company, period.year) is not mapping.taxation:
+		return []
+	now = _calculated(ledger.lines(period), mapping_of_the_year, period, settings, ledger)
 	found = changes(filed, {number: value.amount for number, value in now.values.items()})
 	currency = frappe.get_cached_value("Company", ledger.company, "default_currency")
 	return late.change_rows(period, found, SiteFigures(currency).money)
@@ -1201,6 +1312,7 @@ def build_hints(
 		derived=result.derived,
 		findings=result.findings,
 		unmapped=result.unmapped,
+		ist_cases=result.ist_cases,
 	)
 	vat_ids = period_vat_ids(doc.company, period, mapping)
 	return plausibility.merged(
@@ -1304,7 +1416,8 @@ def _tax_template_hints(
 ) -> list[plausibility.Hint]:
 	"""A hint per account of the company's tax templates without a place in the mapping, with its balance in the
 	period from the same query of the ledger as Berechnen, for these accounts only; one with a balance names where the
-	defaults of the chart give it a place."""
+	defaults of the chart give it a place. Bei Ist a warning per account of its templates of sales taxes that books the
+	tax of a domestic turnover on a due account (tax_templates.on_due_accounts)."""
 	unplaced = tax_templates.without_place(
 		template_accounts(company),
 		mapping,
@@ -1313,9 +1426,20 @@ def _tax_template_hints(
 	)
 	numbers = [account.account_number for account in unplaced if account.account_number]
 	lines = load_lines(company, period.start, period.end, numbers) if numbers else []
-	return tax_templates.hints(
+	found = tax_templates.hints(
 		unplaced, tax_templates.balances(lines, numbers), figures, DEFAULTS.get(mapping.chart)
 	)
+	if mapping.taxation is ustva.Taxation.IST:
+		found += tax_templates.due_account_hints(
+			tax_templates.on_due_accounts(
+				template_accounts(company, SALES_TEMPLATES),
+				mapping,
+				default_mapping(mapping.chart, period.year, mapping.taxation)
+				if mapping.chart in DEFAULTS
+				else None,
+			)
+		)
+	return found
 
 
 def _figures(company: str) -> SiteFigures:

@@ -61,6 +61,7 @@ Steuermeldungen aus ERPNext an ELSTER: Umsatzsteuer-Voranmeldung, Dauerfristverl
 - **Rundung wie im Vordruck.** Bemessungsgrundlagen in vollen Euro (Cent werden abgeschnitten), Steuerbeträge mit Cent, so wie es die Anleitung zum Vordruck USt 1 A verlangt.
 - **Kontenrahmen frei wählbar.** Vorgaben für SKR03 und SKR04 (Ausgabe 2026) liegen bei. Jedes Konto, das DATEV für die Umsatzsteuer kennzeichnet, ist darin zugeordnet, verprobt, beobachtet oder mit Grund bewusst ohne Kennzahl, einschließlich der Kontenbereiche und der Kontonummern aus den SKR-Vorlagen von ERPNext. Die Zuordnung Konto → Kennzahl arbeitet nur mit Kontonummern, deshalb laufen auch andere Kontenrahmen darüber. Jede Firma hat ihre eigene Kontenzuordnung, vorbelegt aus den Vorgaben. „Steuervorlagen prüfen“ nennt jedes Konto der Steuervorlagen ohne Platz in der Zuordnung und beobachtet es auf Wunsch, „Berechnen“ gibt zu jedem einen Hinweis.
 - **Steuerfälle an den Steuervorlagen.** Jede Steuervorlage trägt ihren Steuerfall des UStG, und daraus folgen die Kennzahlen, die Kategorie der E-Rechnung und der Pflichthinweis der Rechnung, die auch die anderen Apps der Familie lesen. „Steuerbote einrichten“ prüft Fall, Steuersätze und Konten jeder Vorlage und gibt den Vorlagen, die ERPNext für SKR03 und SKR04 anlegt, ihren Fall, siehe [Steuerfälle der Steuervorlagen](docs/architektur.md#steuerfälle-der-steuervorlagen).
+- **Soll- und Ist-Versteuerung.** Je Firma und Kalenderjahr nach vereinbarten oder, mit Gestattung des Finanzamts, nach vereinnahmten Entgelten (§ 20 UStG). Bei Ist kommen Kz 81 und 86 aus der Steuer, die die Zahlungen im Zahlungsbeleg vom nicht fälligen auf das fällige Konto umbuchen; Steuerbote prüft jede Umbuchung auf den Cent und die nicht fälligen Konten gegen die offenen Posten, bucht selbst nichts und hält Fälle an, deren Behandlung noch keine Quelle festlegt, siehe [Ist-Versteuerung](docs/ustva-kennzahlen.md#ist-versteuerung).
 - **Je Firma und Zeitraum.** Mehrere Firmen in einer ERPNext-Site mit eigenem Kontenrahmen, eigenem Voranmeldungszeitraum (Monat oder Quartal) und eigenem Zertifikat, das bei jeder Übermittlung eingegeben und nur für den laufenden Vorgang verschlüsselt zwischengespeichert (15 Minuten), nie dauerhaft wird. Die Kennzahlen gelten je Jahrgang des Vordrucks. Der erste ist 2026, frühere Jahre sind nicht geplant; 2027 kennt Steuerbote vorläufig aus der Dokumentation von ERiC 45.2.6.0. Jedes neue Jahr kommt als eigener Katalog dazu, und die Jahre davor bleiben meldbar.
 - **Übermittlung über ERiC** (Simulation; echte Übermittlung mit Hersteller-ID). Prüfen gegen die ELSTER-Prüfregeln vor der Abgabe, Testsenden und Senden mit Organisationszertifikat, Übermittlungsprotokoll oder, nach dem Senden einer Erklärung, Freizeichnungsdokument als PDF an der ELSTER-Übermittlung des Belegs, siehe [Übermittlung an ELSTER](docs/uebermittlung.md).
 - **Abgabe ohne Hersteller-ID.** Die Voranmeldung als XML-Datei für den Import in Mein ELSTER, mit nachgerechneter Kz 83 und dem Zeichensatz von ELSTER; geprüft und abgesendet wird sie in Mein ELSTER, siehe [Abgabe über Mein ELSTER](docs/abgabe-mein-elster.md).
@@ -79,7 +80,7 @@ Steuermeldungen aus ERPNext an ELSTER: Umsatzsteuer-Voranmeldung, Dauerfristverl
 
 ## Einblick
 
-Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit ERPNext 16 und den Testdaten dieser Tests: Unternehmen, Anschriften, USt-IdNrn., Geschäftspartner, Belegnummern und Beträge sind erfundene Beispielwerte. Ein Klick auf ein Bild öffnet es in voller Größe.
+Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote mit ERPNext 16, jedes im Stand seiner Aufnahme, und den Testdaten dieser Tests: Unternehmen, Anschriften, USt-IdNrn., Geschäftspartner, Belegnummern und Beträge sind erfundene Beispielwerte. Ein Klick auf ein Bild öffnet es in voller Größe.
 
 <table>
   <tr>
@@ -88,7 +89,7 @@ Die Bilder stammen aus den Browsertests der CI und zeigen Steuerbote 0.11.0 mit 
       Der Arbeitsbereich „Steuern“ führt zu den Fristen, den Belegen der Umsatzsteuer und der Jahresmeldungen und zur Einrichtung.
     </td>
     <td align="center" valign="top">
-      <a href="docs/bilder/steuerbote-einrichten.png"><img src="docs/bilder/steuerbote-einrichten.png" width="280" alt="Seite Steuerbote einrichten nach dem ersten Lauf für ein Unternehmen mit SKR03-Konten: Einstellungen, Kontenzuordnung Umsatzsteuer, Kontenzuordnung Ertragsteuern und Bilanzzuordnung angelegt, der Voranmeldungszeitraum offen, jeder Schritt mit seinen Hinweisen und offenen Punkten"></a><br>
+      <a href="docs/bilder/steuerbote-einrichten.png"><img src="docs/bilder/steuerbote-einrichten.png" width="280" alt="Seite Steuerbote einrichten nach dem ersten Lauf für ein Unternehmen mit SKR03-Konten: das gewählte Unternehmen, die Einleitung und die ersten Schritte der Tabelle mit Ergebnis, Hinweisen und offenen Punkten, Einstellungen Umsatzsteuer-Voranmeldung und Kontenzuordnung Umsatzsteuer angelegt, der Voranmeldungszeitraum offen, der Start in Steuerbote übersprungen"></a><br>
       „Steuerbote einrichten“ legt für ein Unternehmen Einstellungen, Kontenzuordnungen und Bilanzzuordnung mit den Vorgaben seines Kontenrahmens an und sagt je Schritt, was offen bleibt.
     </td>
   </tr>
@@ -236,7 +237,7 @@ In der Leiste links, bei den Bereichen von ERPNext wie Rechnungswesen und Vertri
 
 - [Roadmap](docs/roadmap.md): Arbeitspakete und Reihenfolge
 - [Einrichtung](docs/einrichtung.md): „Steuerbote einrichten“ legt je Unternehmen Einstellungen und Kontenzuordnung an und schlägt den Voranmeldungszeitraum vor, mit Hook für weitere Schritte wie Kontenzuordnung Ertragsteuern und Bilanzzuordnung; „Vorgaben aktualisieren“ übernimmt neue Vorgaben ohne eigene Änderungen zu verlieren; Kontenzuordnung als Datei exportieren und importieren
-- [Umsatzsteuer-Voranmeldung: Kennzahlen und Kontenzuordnung](docs/ustva-kennzahlen.md): Quelle, Rundung, Kennzahlen, Vorgaben für SKR03 und SKR04, Fristen und die Einschätzung zur Ist-Versteuerung
+- [Umsatzsteuer-Voranmeldung: Kennzahlen und Kontenzuordnung](docs/ustva-kennzahlen.md): Quelle, Rundung, Kennzahlen, Vorgaben für SKR03 und SKR04, Fristen und die Ist-Versteuerung
 - [Abgabe über Mein ELSTER](docs/abgabe-mein-elster.md): XML-Datei erzeugen und in Mein ELSTER importieren
 - [Zusammenfassende Meldung](docs/zm.md): Meldezeiträume, Abgaberhythmus, Meldezeilen, Abgleich mit der Voranmeldung, Berichtigung, CSV-Datei für Mein ELSTER und der Beleg in ERPNext
 - [Prüfung ausländischer USt-IdNrn.](docs/ust-idnr-pruefung.md): Bestätigung beim BZSt, VIES als Ausweichdienst und die gespeicherten Abfragen

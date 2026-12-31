@@ -1,0 +1,6 @@
+/* Frappe pads the field of a page, its .page-form, by var(--padding-md) at the sides and page.main not at all. The
+body of Steuerbote einrichten takes the same sides, so the intro, the report and the block Über Steuerbote start where
+the company field starts. */
+.steuerbote-setup-body {
+	padding: var(--padding-sm) var(--padding-md);
+}

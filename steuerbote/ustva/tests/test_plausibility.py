@@ -1099,6 +1099,7 @@ class HintsTest(TestCase):
 				Code.ZM_WITHOUT_RHYTHM,
 				Code.ASSET_SALE_TAX_FREE,
 				Code.BASE_WITHOUT_TAX,
+				Code.TAX_TEMPLATE_ON_DUE_ACCOUNT,
 			},
 		)
 
@@ -1116,8 +1117,9 @@ class HintsTest(TestCase):
 				Code.INPUT_TAX_ABOVE_13B_TAX,
 				Code.TAX_WITHOUT_BASE,
 				Code.REGIME_UNKNOWN,
-				Code.RECEIVED_CONSIDERATION,
+				Code.TAXATION_MIXED,
 				Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST,
+				Code.IST_CASE,
 			},
 		)
 		self.assertTrue(holds([Hint(Code.NO_CATALOGUE, "a"), Hint(Code.VAT_ID_INVALID, "b")]))
@@ -1163,8 +1165,10 @@ class HintsTest(TestCase):
 				"STEUER-OHNE-GRUNDLAGE",
 				"GRUNDLAGE-OHNE-STEUER",
 				"BESTEUERUNG-UNBEKANNT",
-				"IST-VERSTEUERUNG",
+				"BESTEUERUNG-GEMISCHT",
 				"SONDERVORAUSZAHLUNG-OHNE-DAUERFRIST",
+				"IST-FALL-OFFEN",
+				"STEUERVORLAGE-FAELLIGES-KONTO",
 			],
 		)
 		self.assertEqual([severity.value for severity in Severity], ["Hinweis", "Warnung", "Fehler"])
@@ -1535,3 +1539,239 @@ class ConsistencyHintsTest(TestCase):
 			codes(found),
 			[Code.BASE_WITHOUT_TAX, Code.TAX_WITHOUT_BASE, Code.INPUT_TAX_ABOVE_ACQUISITION_TAX],
 		)
+
+
+def ist_case(number: int, voucher: str | None, party: str = "", facts=(), amount: str | None = None):
+	from steuerbote.ustva.receipts import Case, IstCase
+
+	return IstCase(Case(number), voucher, party, tuple(facts), None if amount is None else Decimal(amount))
+
+
+class IstCaseHintsTest(TestCase):
+	"""Bei Ist each case that waits for its treatment with a source is an error that names the case, its number and
+	its voucher, and holds the return."""
+
+	HOLDS = " Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
+
+	def hint(self, case):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		(found,) = ist_case_hints([case], FIGURES)
+		return found
+
+	def test_a_case_is_an_error_with_its_voucher_and_party(self):
+		hint = self.hint(ist_case(1, "Payment Entry:PE-2", "Kunde A", amount="500.00"))
+		self.assertEqual(
+			(hint.code, hint.severity, hint.voucher_type, hint.voucher_no, hint.party),
+			(Code.IST_CASE, Severity.ERROR, "Payment Entry", "PE-2", "Kunde A"),
+		)
+		self.assertEqual(Code.IST_CASE.value, "IST-FALL-OFFEN")
+		self.assertTrue(holds([hint]))
+
+	def test_each_case_says_its_number_name_and_facts(self):
+		cases = {
+			ist_case(1, "Payment Entry:PE-2", amount="500.00"): (
+				"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt 500,00 € ohne "
+				"Zuordnung."
+			),
+			ist_case(1, "Payment Entry:PE-3", facts=("Sales Order:SO-1",), amount="1190.00"): (
+				"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg ordnet 1.190,00 € keiner Rechnung zu; er nennt "
+				"Sales Order:SO-1."
+			),
+			ist_case(2, "Payment Entry:PE-1", facts=("USD",)): (
+				"Fall 2, fremde Währung: Zahlung oder Rechnung lauten auf USD."
+			),
+			ist_case(3, "Sales Invoice:RE-5", facts=("8290",)): (
+				"Fall 3, anderer Steuersatz: Der Beleg bucht auf Konto 8290, einen Umsatz zu einem anderen Steuersatz "
+				"als 19 oder 7 % (Kz 35, 36)."
+			),
+			ist_case(4, "Sales Invoice:RE-6", facts=("1762",)): (
+				"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine Umbuchung "
+				"auf ein fälliges Konto trägt."
+			),
+			ist_case(5, "Sales Invoice:RE-8", facts=("8120", "8125")): (
+				"Fall 5, Umsatz ohne nicht fällige Steuer: Der Beleg bucht auf Konto 8120 und 8125, einen Umsatz in "
+				"Kz 87, 76, 77, 43, 48, 60 oder 45."
+			),
+			ist_case(6, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 6, Rechnung aus einem Jahr mit Soll: Die Zahlung gilt Rechnung RE-1 aus einem Jahr, das nach "
+				"vereinbarten Entgelten versteuert wird."
+			),
+			ist_case(7, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 7, Rechnung vor dem Start: Die Zahlung gilt Rechnung RE-1, die vor „Bücher in ERPNext ab“ "
+				"datiert oder eine Eröffnungsrechnung ist."
+			),
+			ist_case(8, "Journal Entry:JV-1", facts=("1390",)): (
+				"Fall 8, Verrechnungskonto Ist-Versteuerung: Der Beleg bucht auf Konto 1390."
+			),
+			ist_case(9, "Payment Entry:PE-1", amount="23.80"): (
+				"Fall 9, Skonto oder Erlösschmälerung: Der Zahlungsbeleg zieht 23,80 € ab."
+			),
+			ist_case(9, "Journal Entry:JV-2", facts=("8736",)): (
+				"Fall 9, Skonto oder Erlösschmälerung: Der Beleg bucht auf Konto 8736."
+			),
+			ist_case(10, "Journal Entry:JV-3", facts=("2400",)): (
+				"Fall 10, Forderungsausfall: Der Beleg bucht auf Konto 2400."
+			),
+			ist_case(11, "Payment Entry:PE-1", facts=("RE-1", "RE-2"), amount="200.00"): (
+				"Fall 11, Überzahlung: Der Zahlungsbeleg ordnet Rechnung RE-1 und RE-2 zusammen 200,00 € mehr zu, als "
+				"offen war."
+			),
+			ist_case(12, "Sales Invoice:RE-1-R", facts=("RE-1",)): (
+				"Fall 12, Gutschrift nach Zahlung oder Erstattung: Die Gutschrift gilt Rechnung RE-1, auf die schon "
+				"gezahlt ist."
+			),
+			ist_case(12, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 12, Gutschrift nach Zahlung oder Erstattung: Der Zahlungsbeleg erstattet dem Kunden die "
+				"Gutschrift RE-1."
+			),
+		}
+		for case, text in cases.items():
+			with self.subTest(case=case):
+				self.assertEqual(self.hint(case).text, text + self.HOLDS)
+
+	def test_a_line_without_a_voucher_names_none(self):
+		hint = self.hint(ist_case(5, None, facts=("8120",)))
+		self.assertEqual((hint.voucher_type, hint.voucher_no), ("", ""))
+
+	def test_the_return_hints_name_the_cases_among_the_errors(self):
+		comparison = compare(
+			{"81": d("1000")},
+			EarlierPeriod(Period.month(2026, 10), {"81": d("1000")}),
+			EarlierPeriod(Period.month(2025, 11), None),
+			KENNZAHLEN,
+			report_rule,
+		)
+		case = ist_case(2, "Payment Entry:PE-1", facts=("USD",))
+		without = codes(hints(comparison, [], {"81": d("1000")}, SKR03, FIGURES))
+		found = codes(hints(comparison, [], {"81": d("1000")}, SKR03, FIGURES, ist_cases=[case]))
+		self.assertNotIn(Code.IST_CASE, without)
+		self.assertEqual(found, [Code.IST_CASE, *without])
+
+
+class SpikeCaseHintsTest(TestCase):
+	"""The cases 13 to 24 bei Ist say their number, name and facts like the cases 1 to 12."""
+
+	def test_each_case_says_its_number_name_and_facts(self):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		cases = {
+			ist_case(13, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 13, Teilzahlung über mehrere Steuersätze: Die Zahlung gleicht Rechnung RE-1 nicht aus, und die "
+				"Rechnung hat mehr als einen Steuersatz oder neben ihrem Steuersatz einen Teil ohne nicht fällige "
+				"Steuer, etwa einen steuerfreien."
+			),
+			ist_case(15, "Payment Entry:PE-1", facts=("RE-1", "2027-02-03")): (
+				"Fall 15, Storno der Zahlung: Der Zahlungsbeleg zu Rechnung RE-1 ist am 3. Februar 2027 storniert, "
+				"außerhalb des Zeitraums der Zahlung oder nach dessen Abgabe."
+			),
+			ist_case(16, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 16, Zahlung an einen Kunden: Der Zahlungsbeleg zahlt an den Kunden zu Rechnung RE-1, ohne eine "
+				"Gutschrift zu nennen, etwa eine Rücklastschrift."
+			),
+			ist_case(16, "Payment Entry:PE-3", amount="500.00"): (
+				"Fall 16, Zahlung an einen Kunden: Der Zahlungsbeleg zahlt 500,00 € an den Kunden, ohne eine "
+				"Gutschrift zu nennen, etwa eine Rücklastschrift."
+			),
+			ist_case(17, "Sales Invoice:RE-1"): (
+				"Fall 17, Zahlung in der Rechnung: Die Rechnung ist in sich bezahlt (Kassenrechnung)."
+			),
+			ist_case(18, "Sales Invoice:RE-1", amount="0.50"): (
+				"Fall 18, Ausbuchung in der Rechnung: Die Rechnung bucht 0,50 € aus."
+			),
+			ist_case(19, "Payment Entry:PE-1", facts=("RE-1",)): (
+				"Fall 19, aufgehobene Zuordnung: Die Zuordnung des Zahlungsbelegs zu Rechnung RE-1 ist aufgehoben."
+			),
+			ist_case(20, "Journal Entry:JV-9", facts=("RE-1",)): (
+				"Fall 20, Zahlung als Journalbuchung: Die Journalbuchung ist Rechnung RE-1 als Zahlung zugeordnet."
+			),
+			ist_case(21, "Payment Entry:PE-1", facts=("Umbuchung RE-1-1",)): (
+				"Fall 21, Umbuchung ohne Rechnung: Die Zeile „Umbuchung RE-1-1“ der Steuertabelle nennt nicht genau "
+				"eine der Rechnungen des Zahlungsbelegs als eigenes Wort."
+			),
+			ist_case(22, "Payment Entry:PE-1", facts=("1766", "1776")): (
+				"Fall 22, Zeile außerhalb der Form: Die Steuertabelle des Zahlungsbelegs hat auf Konto 1766 und 1776 "
+				"Zeilen, die nicht der Form der Umbuchung entsprechen: Art „Actual“, nicht im gezahlten Betrag "
+				"enthalten, Deduct auf dem nicht fälligen und Add in derselben Höhe auf dem fälligen Konto."
+			),
+			ist_case(23, "Sales Invoice:RE-1", amount="-0.02"): (
+				"Fall 23, Rundungsausgleich der Rechnung: Die Rechnung hat einen Rundungsausgleich von -0,02 €."
+			),
+			ist_case(24, "Sales Invoice:RE-1", facts=("8400",)): (
+				"Fall 24, Rechnung ohne Steuerzeilen: Die Rechnung bucht auf Konto 8400 ohne Steuerzeilen, obwohl "
+				"ihre Steuer bis zur Zahlung auf einem nicht fälligen Konto steht."
+			),
+		}
+		for case, text in cases.items():
+			with self.subTest(case=case):
+				(hint,) = ist_case_hints([case], FIGURES)
+				self.assertEqual(hint.text, text + IstCaseHintsTest.HOLDS)
+
+
+class WithdrawalCaseHintTest(TestCase):
+	"""The defaults bei Ist make every posting on an account of the unentgeltliche Wertabgaben case 25, until a source
+	says how their tax is booked bei Ist."""
+
+	def test_the_case_says_its_number_name_and_account(self):
+		from steuerbote.ustva.plausibility import ist_case_hints
+
+		(hint,) = ist_case_hints([ist_case(25, "Journal Entry:JV-4", facts=("8910",))], FIGURES)
+		self.assertEqual(
+			hint.text,
+			"Fall 25, unentgeltliche Wertabgabe: Der Beleg bucht auf Konto 8910, eine unentgeltliche Wertabgabe oder "
+			"einen Sachbezug (§ 3 Abs. 1b und 9a UStG), deren Steuer mit der Leistung entsteht (§ 13 Abs. 1 Nr. 2 "
+			"UStG); wie sie bei Ist gebucht wird, auf dem nicht fälligen oder dem fälligen Konto, nennt keine gelesene "
+			"Quelle." + IstCaseHintsTest.HOLDS,
+		)
+		self.assertEqual(
+			(hint.code, hint.voucher_type, hint.voucher_no), (Code.IST_CASE, "Journal Entry", "JV-4")
+		)
+		self.assertTrue(holds([hint]))
+
+
+class IstOutputTaxWithoutRevenueAccountHintsTest(TestCase):
+	"""Bei Ist the base of a voucher that books output tax beyond its revenue accounts enters Kz 81 or 86 with the
+	payment, through the move of its tax to the due account (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG), not in the
+	period of the voucher; the hint says so."""
+
+	def test_says_the_base_enters_with_the_payment(self):
+		from steuerbote.ustva.mapping import Taxation
+
+		(hint,) = derived_base_hints(
+			[turnover("Sales Invoice:ACC-SINV-2027-00031", "800.00", "152.00", ("0490", "0499", "2310"))],
+			FIGURES,
+			Taxation.IST,
+		)
+		self.assertEqual((hint.code, hint.severity), (Code.OUTPUT_TAX_WITHOUT_REVENUE, Severity.HINT))
+		self.assertEqual(
+			hint.text,
+			"Kz 81: Der Beleg bucht 152,00 € Umsatzsteuer auf „Umsatzsteuer 19 %“, zu der kein Erlöskonto der "
+			"Verprobung gehört. Seine Buchungszeilen auf den Konten 0490, 0499 und 2310 ergeben dazu 800,00 € zu "
+			"19,0 %. Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz 81 ein, über die Umbuchung ihrer Steuer "
+			"auf das fällige Konto, beim Verkauf eines Anlageguts über eine Ausgangsrechnung dessen Verkaufspreis; "
+			"bitte prüfen Sie sie am Beleg.",
+		)
+
+	def test_the_return_hints_take_the_taxation_of_the_mapping(self):
+		from steuerbote.ustva.mapping import AccountRule, Mapping, Side, Taxation, TaxCheck
+
+		ist = Mapping(
+			"SKR03",
+			(
+				AccountRule("8400", "81", Side.CREDIT),
+				AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+			),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",), derived_base="81"),),
+			taxation=Taxation.IST,
+		)
+		comparison = compare(
+			{},
+			EarlierPeriod(Period.month(2026, 10), {}),
+			EarlierPeriod(Period.month(2025, 11), None),
+			KENNZAHLEN,
+			report_rule,
+		)
+		base = turnover("Sales Invoice:RE-9", "800.00", "152.00", ("2310",))
+		found = hints(comparison, [], {}, ist, FIGURES, derived=[base])
+		(hint,) = [hint for hint in found if hint.code is Code.OUTPUT_TAX_WITHOUT_REVENUE]
+		self.assertIn("Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz 81 ein", hint.text)

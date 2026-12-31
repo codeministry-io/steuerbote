@@ -12,6 +12,7 @@ from steuerbote.ustva.rounding import (
 	half_up_euro,
 	require_decimal,
 	tax_from_base,
+	tax_share_of_payment,
 	to_cents,
 	to_full_euros,
 	truncate_cents,
@@ -317,3 +318,66 @@ class ApportionCentsTest(TestCase):
 	def test_rejects_floats(self):
 		with self.assertRaises(TypeError):
 			apportion_cents((0.5,), Decimal("1"))
+
+
+class TaxShareOfPaymentTest(TestCase):
+	"""Bei Ist the tax falls due with the amount received, and the books compute it from the amount paid (DATEV Dok.-Nr.
+	1080673): amount * rate / (100 + rate), rounded to cents half up. No primary source names the rounding; it is the
+	operator's assumption, provisional (docs/ustva-kennzahlen.md, Offen zur Ist-Versteuerung)."""
+
+	def test_the_share_of_a_part_payment(self):
+		self.assertEqual(tax_share_of_payment(Decimal("595.00"), Decimal("19")), Decimal("95.00"))
+
+	def test_the_share_of_a_full_payment_at_each_statutory_rate(self):
+		self.assertEqual(tax_share_of_payment(Decimal("1190.00"), Decimal("19")), Decimal("190.00"))
+		self.assertEqual(tax_share_of_payment(Decimal("107.00"), Decimal("7")), Decimal("7.00"))
+
+	def test_is_in_cents(self):
+		self.assertEqual(str(tax_share_of_payment(Decimal("1190"), Decimal("19"))), "190.00")
+
+	def test_a_share_without_whole_cents_is_rounded_to_cents_half_up(self):
+		"""100.00 at 19 % contains 15.966..., 10.00 at 7 % 0.654..., 595.01 at 19 % 95.0016..., 0.12 at 19 % 0.0191..."""
+		for amount, rate, share in (
+			("100.00", "19", "15.97"),
+			("500.00", "19", "79.83"),
+			("100.00", "7", "6.54"),
+			("10.00", "7", "0.65"),
+			("595.01", "19", "95.00"),
+			("0.12", "19", "0.02"),
+			("0.01", "19", "0.00"),
+		):
+			with self.subTest(amount=amount, rate=rate):
+				self.assertEqual(str(tax_share_of_payment(Decimal(amount), Decimal(rate))), share)
+
+	def test_half_a_cent_is_rounded_away_from_zero(self):
+		"""At 19 % and 7 % an amount in whole cents never contains exactly half a cent of tax (38 times the cents is even,
+		119 times an odd number odd; likewise 14 and 107); at 100 % 0.01 contains 0.005."""
+		self.assertEqual(tax_share_of_payment(Decimal("0.01"), Decimal("100")), Decimal("0.01"))
+		self.assertEqual(tax_share_of_payment(Decimal("-0.01"), Decimal("100")), Decimal("-0.01"))
+
+	def test_is_rounded_once_from_the_exact_fraction(self):
+		"""1,190,000,000.01 at 19 % is 190,000,000.0016...; 11,900,000,000,000,000,000,000,000,000,000.60 at 19 % holds
+		1,900,000,000,000,000,000,000,000,000,000.0957..., beyond the 28 digits of a Decimal division, and is still
+		rounded from the exact fraction."""
+		self.assertEqual(
+			tax_share_of_payment(Decimal("1190000000.01"), Decimal("19")), Decimal("190000000.00")
+		)
+		self.assertEqual(
+			tax_share_of_payment(Decimal("1190000000.00"), Decimal("19")), Decimal("190000000.00")
+		)
+		big = Decimal("11900000000000000000000000000000.60")
+		self.assertEqual(str(tax_share_of_payment(big, Decimal("19"))), "1900000000000000000000000000000.10")
+
+	def test_a_refund_has_a_negative_share(self):
+		self.assertEqual(tax_share_of_payment(Decimal("-595.00"), Decimal("19")), Decimal("-95.00"))
+		self.assertEqual(tax_share_of_payment(Decimal("-100.00"), Decimal("19")), Decimal("-15.97"))
+		self.assertEqual(str(tax_share_of_payment(Decimal("-0.01"), Decimal("19"))), "0.00")
+
+	def test_nothing_received_has_no_tax(self):
+		self.assertEqual(tax_share_of_payment(Decimal("0.00"), Decimal("19")), Decimal("0.00"))
+
+	def test_rejects_floats(self):
+		with self.assertRaises(TypeError):
+			tax_share_of_payment(595.0, Decimal("19"))  # type: ignore[arg-type]
+		with self.assertRaises(TypeError):
+			tax_share_of_payment(Decimal("595.00"), 19.0)  # type: ignore[arg-type]

@@ -1,0 +1,566 @@
+"""The reader of the payments received bei Ist-Versteuerung on a site (steuerbote/invoices.py, load_receipts).
+
+Under the Ist-Versteuerung (§ 20 UStG) a Sales Invoice books its tax on the account of output tax not yet due, and
+the Payment Entry that pays it moves the tax received to the due account in two rows of its table of taxes per invoice
+and rate (DATEV Dok.-Nr. 1080673). The reader gives per payment and invoice the amount allocated, the tax of the
+invoice per account not yet due after its credit notes, the tax moved by earlier payments, whether the payment settles
+the invoice and the rows of the move, reading only fields the DocTypes of ERPNext 16 have. The company, its customer,
+its invoices and every amount are invented."""
+
+from datetime import date
+from decimal import Decimal
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from steuerbote.invoices import RECEIPT_FIELDS, load_receipts, not_due_balances, open_sales_invoices
+from steuerbote.tests.helpers import (
+	cancel_ist_payment,
+	insert_record,
+	make_account,
+	make_customer,
+	make_ist_company,
+	post_customer_journal_entry,
+	post_ist_payment_entry,
+	post_ist_sales_invoice,
+	post_sales_invoice,
+	unreconcile_payment,
+)
+from steuerbote.ustva.mapping import Taxation
+from steuerbote.ustva.period import Period
+from steuerbote.ustva.receipts import CreditNote, OpenInvoice, Receipt, SalesInvoice, TransferLine
+
+COMPANY = "Steuerbote Test Ist-Zahlungen GmbH"
+ABBR = "STIZ"
+CUSTOMER = "Steuerbote Ist-Kunde"
+NOT_DUE = ("1766", "1761")
+FEBRUARY = (date(2027, 2, 1), date(2027, 2, 28))
+MARCH = (date(2027, 3, 1), date(2027, 3, 31))
+
+
+def d(value: str) -> Decimal:
+	return Decimal(value)
+
+
+def ist_from_2027(year: int) -> Taxation:
+	return Taxation.IST if year >= 2027 else Taxation.SOLL
+
+
+def monthly_unfiled(day: date) -> tuple[Period, date | None]:
+	return Period.month(day.year, day.month), None
+
+
+def receipts_of(period: tuple[date, date]):
+	return load_receipts(COMPANY, *period, NOT_DUE, ist_from_2027, monthly_unfiled)
+
+
+def paid_by(found, payment: str) -> list[Receipt]:
+	return [receipt for receipt in found.receipts if receipt.payment == f"Payment Entry:{payment}"]
+
+
+def moved_by(found, payment: str) -> list[TransferLine]:
+	return [line for line in found.transfers if line.payment == f"Payment Entry:{payment}"]
+
+
+class LoadReceiptsTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		accounts = make_ist_company(COMPANY, ABBR)
+		accounts["8120"] = frappe.db.get_value(
+			"Account", {"company": COMPANY, "account_number": "8120"}
+		) or make_account(COMPANY, "8120", "Steuerfreie Umsätze § 4 Nr. 1a UStG", "Income")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
+
+		def invoice(name: str, day: str, *items, **fields):
+			post_ist_sales_invoice(COMPANY, accounts, name, CUSTOMER, day, items, **fields)
+
+		def payment(name: str, day: str, allocations, moves):
+			post_ist_payment_entry(COMPANY, accounts, name, CUSTOMER, day, allocations, moves)
+
+		invoice("RE-IST-1", "2027-01-10", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-IST-1", "2027-02-05", [("RE-IST-1", "1190.00")], [("RE-IST-1", "1766", "1776", "190.00")])
+
+		invoice("RE-IST-2", "2027-01-12", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-IST-2", "2027-02-10", [("RE-IST-2", "595.00")], [("RE-IST-2", "1766", "1776", "95.00")])
+		payment("ZE-IST-3", "2027-03-03", [("RE-IST-2", "595.00")], [("RE-IST-2", "1766", "1776", "95.00")])
+
+		invoice("RE-IST-3", "2027-01-14", ("8400", "500.00", "1766", "95.00"))
+		invoice("RE-IST-4", "2027-01-14", ("8300", "200.00", "1761", "14.00"))
+		payment(
+			"ZE-IST-4",
+			"2027-02-15",
+			[("RE-IST-3", "595.00"), ("RE-IST-4", "214.00")],
+			[("RE-IST-3", "1766", "1776", "95.00"), ("RE-IST-4", "1761", "1771", "14.00")],
+		)
+
+		invoice("RE-IST-5", "2027-01-20", ("8400", "1000.00", "1766", "190.00"))
+		invoice(
+			"GS-IST-1",
+			"2027-02-01",
+			("8400", "-100.00", "1766", "-19.00"),
+			is_return=1,
+			return_against="RE-IST-5",
+		)
+		payment("ZE-IST-5", "2027-02-20", [("RE-IST-5", "1071.00")], [("RE-IST-5", "1766", "1776", "171.00")])
+
+		invoice("RE-IST-6", "2026-12-15", ("8400", "100.00", "1766", "19.00"))
+		payment("ZE-IST-6", "2027-02-25", [("RE-IST-6", "119.00")], [("RE-IST-6", "1766", "1776", "19.00")])
+
+		invoice("RE-IST-7", "2027-01-25", ("8400", "1000.00", "1766", "190.00"))
+		payment(
+			"ZE-IST-7",
+			"2027-02-26",
+			[("RE-IST-7", "595.00"), ("RE-IST-7", "595.00")],
+			[("RE-IST-7", "1766", "1776", "190.00")],
+		)
+
+		invoice(
+			"RE-IST-8",
+			"2027-01-27",
+			("8400", "1000.00", "1766", "190.00"),
+			("8120", "500.00", "1766", "0.00"),
+		)
+		payment("ZE-IST-8", "2027-02-27", [("RE-IST-8", "1190.00")], [("RE-IST-8", "1766", "1776", "190.00")])
+
+	def test_a_full_payment_is_received_on_its_invoice_with_its_move(self):
+		found = receipts_of(FEBRUARY)
+		self.assertEqual(
+			paid_by(found, "ZE-IST-1"),
+			[
+				Receipt(
+					payment="Payment Entry:ZE-IST-1",
+					posting_date=date(2027, 2, 5),
+					invoice="RE-IST-1",
+					allocated=d("1190.00"),
+					invoice_tax={"1766": d("190.00")},
+					transferred_before={},
+					settles=True,
+					party=CUSTOMER,
+					outstanding=d("1190.00"),
+					invoice_accounts=("1766", "8400"),
+				)
+			],
+		)
+		self.assertEqual(
+			moved_by(found, "ZE-IST-1"),
+			[
+				TransferLine(
+					"Payment Entry:ZE-IST-1",
+					"1766",
+					"Actual",
+					False,
+					"Deduct",
+					d("190.00"),
+					"Umbuchung RE-IST-1",
+				),
+				TransferLine(
+					"Payment Entry:ZE-IST-1",
+					"1776",
+					"Actual",
+					False,
+					"Add",
+					d("190.00"),
+					"Umbuchung RE-IST-1",
+				),
+			],
+		)
+
+	def test_a_part_payment_does_not_settle_and_the_rest_counts_the_earlier_move(self):
+		(first,) = paid_by(receipts_of(FEBRUARY), "ZE-IST-2")
+		self.assertFalse(first.settles)
+		self.assertEqual(first.outstanding, d("1190.00"))
+		self.assertEqual(dict(first.transferred_before), {})
+		(rest,) = paid_by(receipts_of(MARCH), "ZE-IST-3")
+		self.assertTrue(rest.settles)
+		self.assertEqual(rest.outstanding, d("595.00"))
+		self.assertEqual(dict(rest.transferred_before), {"1766": d("95.00")})
+		self.assertEqual(dict(rest.invoice_tax), {"1766": d("190.00")})
+
+	def test_a_payment_on_two_invoices_is_a_receipt_per_invoice(self):
+		found = receipts_of(FEBRUARY)
+		paid = {receipt.invoice: receipt for receipt in paid_by(found, "ZE-IST-4")}
+		self.assertEqual(sorted(paid), ["RE-IST-3", "RE-IST-4"])
+		self.assertEqual(paid["RE-IST-3"].allocated, d("595.00"))
+		self.assertEqual(dict(paid["RE-IST-3"].invoice_tax), {"1766": d("95.00")})
+		self.assertEqual(paid["RE-IST-4"].allocated, d("214.00"))
+		self.assertEqual(dict(paid["RE-IST-4"].invoice_tax), {"1761": d("14.00")})
+		self.assertTrue(all(receipt.settles for receipt in paid.values()))
+		self.assertEqual(
+			[(line.account, line.add_deduct, line.amount) for line in moved_by(found, "ZE-IST-4")],
+			[
+				("1766", "Deduct", d("95.00")),
+				("1776", "Add", d("95.00")),
+				("1761", "Deduct", d("14.00")),
+				("1771", "Add", d("14.00")),
+			],
+		)
+
+	def test_a_payment_with_a_row_per_payment_term_of_one_invoice_is_one_receipt(self):
+		"""ERPNext 16 gives a Payment Entry a row of its references per payment term of an invoice whose Payment Terms
+		Template allocates by payment terms: the payment receives their sum on the invoice once and settles it."""
+		self.assertEqual(
+			paid_by(receipts_of(FEBRUARY), "ZE-IST-7"),
+			[
+				Receipt(
+					payment="Payment Entry:ZE-IST-7",
+					posting_date=date(2027, 2, 26),
+					invoice="RE-IST-7",
+					allocated=d("1190.00"),
+					invoice_tax={"1766": d("190.00")},
+					transferred_before={},
+					settles=True,
+					party=CUSTOMER,
+					outstanding=d("1190.00"),
+					invoice_accounts=("1766", "8400"),
+				)
+			],
+		)
+
+	def test_a_part_payment_of_an_invoice_with_a_part_without_tax_not_yet_due_names_its_accounts(self):
+		"""RE-IST-8: 1,000.00 at 19 % on 8400 with 190.00 on 1766, and 500.00 tax-free on 8120. The reader gives the
+		accounts the invoice credits in the ledger, so that the part payment of 1,190.00 is case 13: the amount received
+		does not say how much of it is the Entgelt at 19 %."""
+		from steuerbote.ustva.defaults import IST_SKR03
+		from steuerbote.ustva.receipts import Case, Receipts, find_cases
+
+		(receipt,) = paid_by(receipts_of(FEBRUARY), "ZE-IST-8")
+		self.assertEqual(receipt.invoice_accounts, ("1766", "8120", "8400"))
+		self.assertEqual(
+			(receipt.allocated, receipt.outstanding, receipt.settles), (d("1190.00"), d("1690.00"), False)
+		)
+		self.assertEqual(
+			[(case.case, case.voucher) for case in find_cases(Receipts((receipt,)), IST_SKR03, {})],
+			[(Case.PART_PAYMENT_OF_RATES, "Payment Entry:ZE-IST-8")],
+		)
+
+	def test_a_credit_note_before_the_payment_lowers_the_tax_of_the_invoice(self):
+		found = receipts_of(FEBRUARY)
+		(receipt,) = paid_by(found, "ZE-IST-5")
+		self.assertEqual(dict(receipt.invoice_tax), {"1766": d("171.00")})
+		self.assertEqual(receipt.outstanding, d("1071.00"))
+		self.assertTrue(receipt.settles)
+		self.assertIn(
+			CreditNote("Sales Invoice:GS-IST-1", "RE-IST-5", CUSTOMER, d("0.00")), found.credit_notes
+		)
+
+	def test_the_taxation_of_the_year_of_the_invoice(self):
+		found = receipts_of(FEBRUARY)
+		(earlier,) = paid_by(found, "ZE-IST-6")
+		self.assertIs(earlier.invoice_taxation, Taxation.SOLL)
+		(current,) = paid_by(found, "ZE-IST-1")
+		self.assertIs(current.invoice_taxation, Taxation.IST)
+
+	def test_payments_outside_the_period_are_not_read(self):
+		payments = {receipt.payment for receipt in receipts_of(MARCH).receipts}
+		self.assertEqual(payments, {"Payment Entry:ZE-IST-3"})
+
+	def test_reads_only_fields_the_doctypes_have(self):
+		for doctype, fields in RECEIPT_FIELDS.items():
+			meta = frappe.get_meta(doctype)
+			for fieldname in fields:
+				with self.subTest(doctype=doctype, fieldname=fieldname):
+					self.assertTrue(meta.has_field(fieldname))
+		self.assertNotIn("category", RECEIPT_FIELDS["Advance Taxes and Charges"])
+
+
+OPEN_ITEMS = "Steuerbote Test Ist-Offene-Posten GmbH"
+
+
+class OpenSalesInvoicesTest(IntegrationTestCase):
+	"""The Sales Invoices with tax not yet due open on a day, and the balance of the accounts not yet due on it: the tax
+	stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr. 1080673)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		accounts = make_ist_company(OPEN_ITEMS, "STIO")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
+
+		def invoice(name: str, day: str, *items, **fields):
+			post_ist_sales_invoice(OPEN_ITEMS, accounts, name, CUSTOMER, day, items, **fields)
+
+		def payment(name: str, day: str, invoice: str, amount: str, moved: str):
+			post_ist_payment_entry(
+				OPEN_ITEMS,
+				accounts,
+				name,
+				CUSTOMER,
+				day,
+				[(invoice, amount)],
+				[(invoice, "1766", "1776", moved)],
+			)
+
+		invoice("RE-OP-1", "2027-01-10", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-1", "2027-01-20", "RE-OP-1", "595.00", "95.00")
+		invoice("RE-OP-2", "2027-01-15", ("8400", "1000.00", "1766", "190.00"))
+		invoice(
+			"GS-OP-1",
+			"2027-01-25",
+			("8400", "-100.00", "1766", "-19.00"),
+			is_return=1,
+			return_against="RE-OP-2",
+		)
+		invoice("RE-OP-3", "2027-01-16", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-3", "2027-01-28", "RE-OP-3", "1190.00", "190.00")
+		invoice("RE-OP-4", "2027-01-17", ("8400", "1000.00", "1766", "190.00"))
+		payment("ZE-OP-4", "2027-01-29", "RE-OP-4", "1190.00", "180.00")
+		invoice("RE-OP-5", "2027-02-03", ("8400", "1000.00", "1766", "190.00"))
+
+	def test_the_open_invoices_at_the_end_of_the_month(self):
+		found = {item.invoice: item for item in open_sales_invoices(OPEN_ITEMS, date(2027, 1, 31), NOT_DUE)}
+		self.assertEqual(sorted(found), ["RE-OP-1", "RE-OP-2", "RE-OP-4"])
+		self.assertEqual(
+			found["RE-OP-1"], OpenInvoice("RE-OP-1", {"1766": d("190.00")}, {"1766": d("95.00")}, False)
+		)
+		self.assertEqual(found["RE-OP-2"], OpenInvoice("RE-OP-2", {"1766": d("171.00")}, {}, False))
+		self.assertEqual(
+			found["RE-OP-4"], OpenInvoice("RE-OP-4", {"1766": d("190.00")}, {"1766": d("180.00")}, True)
+		)
+
+	def test_an_invoice_is_open_on_a_day_before_its_payment_and_its_credit_note(self):
+		found = {item.invoice: item for item in open_sales_invoices(OPEN_ITEMS, date(2027, 1, 19), NOT_DUE)}
+		self.assertEqual(sorted(found), ["RE-OP-1", "RE-OP-2", "RE-OP-3", "RE-OP-4"])
+		self.assertEqual(found["RE-OP-1"], OpenInvoice("RE-OP-1", {"1766": d("190.00")}, {}, False))
+		self.assertEqual(dict(found["RE-OP-2"].invoice_tax), {"1766": d("190.00")})
+
+	def test_the_balance_of_the_accounts_not_yet_due_is_credit_less_debit(self):
+		self.assertEqual(
+			not_due_balances(OPEN_ITEMS, date(2027, 1, 31), NOT_DUE), {"1766": d("276.00"), "1761": d("0.00")}
+		)
+
+
+CASES = "Steuerbote Test Ist-Fälle GmbH"
+
+
+def filed_january(day: date) -> tuple[Period, date | None]:
+	return Period.month(day.year, day.month), date(2027, 2, 10) if day.month == 1 else None
+
+
+def case_receipts(period: tuple[date, date] = FEBRUARY, books_start: date | None = None):
+	return load_receipts(CASES, *period, NOT_DUE, ist_from_2027, filed_january, books_start=books_start)
+
+
+class LoadReceiptCasesTest(IntegrationTestCase):
+	"""What the reader gives of the cases bei Ist that hold the return (steuerbote/ustva/receipts.py), each built as
+	the trial bookings in ERPNext 16 left it."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		accounts = make_ist_company(CASES, "STIF")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
+
+		def invoice(name: str, day: str, *items, **fields):
+			post_ist_sales_invoice(CASES, accounts, name, CUSTOMER, day, items, **fields)
+
+		def payment(name: str, day: str, allocations, moves=(), **fields):
+			post_ist_payment_entry(CASES, accounts, name, CUSTOMER, day, allocations, moves, **fields)
+
+		full = ("8400", "1000.00", "1766", "190.00")
+		invoice("RE-F-1", "2027-01-20", full)
+		payment("ZE-F-1", "2027-01-25", [("RE-F-1", "1190.00")], [("RE-F-1", "1766", "1776", "190.00")])
+		cancel_ist_payment("ZE-F-1", "2027-02-03")
+		invoice(
+			"RE-F-2",
+			"2027-02-01",
+			full,
+			is_pos=1,
+			base_write_off_amount="0.50",
+			base_rounding_adjustment="0.01",
+		)
+		post_sales_invoice(CASES, "RE-F-3", CUSTOMER, "2027-02-02", [], items=[(accounts["8400"], "100.00")])
+		invoice("RE-F-4", "2027-02-03", full)
+		payment("ZE-F-4", "2027-02-05", [], [("RE-F-4", "1766", "1776", "190.00")], unallocated="1190.00")
+		unreconcile_payment(CASES, "UNR-F-4", "ZE-F-4", ["RE-F-4"])
+		payment("ZE-F-5", "2027-02-06", [], unallocated="1190.00", payment_type="Pay")
+		invoice("RE-F-6", "2027-02-07", full)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-6",
+			"2027-02-08",
+			[(accounts["1200"], "1190.00", 0, None), (accounts["1400"], 0, "1190.00", CUSTOMER, "RE-F-6")],
+		)
+		invoice("RE-F-7", "2027-02-09", full)
+		payment(
+			"ZE-F-7",
+			"2027-02-10",
+			[("RE-F-7", "1180.00")],
+			[("RE-F-7", "1766", "1776", "188.40")],
+			deductions=[(accounts["8400"], "10.00")],
+			paid_from_account_currency="USD",
+		)
+		insert_record(
+			"Advance Taxes and Charges",
+			name="ZE-F-7-tax-9",
+			parent="ZE-F-7",
+			parenttype="Payment Entry",
+			parentfield="taxes",
+			idx=9,
+			docstatus=1,
+			charge_type="On Paid Amount",
+			account_head=accounts["1776"],
+			add_deduct_tax="Add",
+			included_in_paid_amount=1,
+			tax_amount="1.00",
+			description="Umbuchung RE-F-7",
+		)
+		invoice("RE-F-8", "2027-01-05", full, is_opening="Yes")
+		payment("ZE-F-8", "2027-02-11", [("RE-F-8", "1190.00")], [("RE-F-8", "1766", "1776", "190.00")])
+		payment("ZE-F-9", "2027-02-12", [], orders=[("SO-F-9", "1190.00")])
+		invoice("RE-F-10", "2027-02-12", full)
+		payment(
+			"ZE-F-10",
+			"2027-02-13",
+			[("RE-F-10", "1190.00")],
+			[("RE-F-10", "1766", "1776", "190.00")],
+			unallocated="100.00",
+			orders=[("SO-F-10", "500.00")],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-11",
+			"2027-02-14",
+			[(accounts["1200"], "500.00", 0, None), (accounts["1400"], 0, "500.00", CUSTOMER)],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-12",
+			"2027-02-15",
+			[(accounts["8400"], "100.00", 0, None), (accounts["1400"], 0, "100.00", CUSTOMER)],
+		)
+		post_customer_journal_entry(
+			CASES,
+			"JV-F-13",
+			"2027-02-16",
+			[(accounts["8400"], "300.00", 0, None), (accounts["1400"], 0, "300.00", CUSTOMER)],
+		)
+		frappe.db.set_value(
+			"Journal Entry Account",
+			"JV-F-13-2",
+			{"is_advance": "Yes", "reference_type": "Sales Order", "reference_name": "SO-F-13"},
+		)
+
+	def receipt(self, payment: str, found=None) -> Receipt:
+		(receipt,) = [row for row in (found or case_receipts()).receipts if row.payment == payment]
+		return receipt
+
+	def test_a_payment_cancelled_in_the_next_month_after_its_period_was_filed(self):
+		for period in (FEBRUARY, (date(2027, 1, 1), date(2027, 1, 31))):
+			with self.subTest(period=period):
+				receipt = self.receipt("Payment Entry:ZE-F-1", case_receipts(period))
+				self.assertEqual(receipt.cancelled_on, date(2027, 2, 3))
+				self.assertEqual(receipt.period, Period.month(2027, 1))
+				self.assertEqual(receipt.period_filed_on, date(2027, 2, 10))
+				self.assertEqual(receipt.invoice, "RE-F-1")
+		self.assertNotIn("Payment Entry:ZE-F-1", {line.payment for line in case_receipts().transfers})
+
+	def test_the_sales_invoices_of_the_period_with_the_facts_of_their_cases(self):
+		found = {invoice.invoice: invoice for invoice in case_receipts().invoices}
+		self.assertEqual(
+			found["Sales Invoice:RE-F-2"],
+			SalesInvoice(
+				"Sales Invoice:RE-F-2",
+				party=CUSTOMER,
+				is_pos=True,
+				write_off=d("0.50"),
+				rounding_adjustment=d("0.01"),
+				has_taxes=True,
+				accounts=("8400",),
+			),
+		)
+		self.assertEqual(
+			found["Sales Invoice:RE-F-3"],
+			SalesInvoice("Sales Invoice:RE-F-3", party=CUSTOMER, has_taxes=False, accounts=("8400",)),
+		)
+		self.assertNotIn("Sales Invoice:RE-F-1", found)
+
+	def test_an_allocation_undone_while_the_payment_and_its_move_stand(self):
+		found = case_receipts()
+		receipt = self.receipt("Payment Entry:ZE-F-4", found)
+		self.assertEqual((receipt.invoice, receipt.unallocated), ("", d("1190.00")))
+		self.assertEqual(receipt.unreconciled, ("RE-F-4",))
+		self.assertEqual(len([line for line in found.transfers if line.payment == receipt.payment]), 2)
+
+	def test_a_payment_to_a_customer(self):
+		receipt = self.receipt("Payment Entry:ZE-F-5")
+		self.assertTrue(receipt.to_customer)
+		self.assertEqual((receipt.invoice, receipt.unallocated), ("", d("1190.00")))
+
+	def test_a_journal_entry_on_the_receivable_of_a_sales_invoice(self):
+		receipt = self.receipt("Journal Entry:JV-F-6")
+		self.assertEqual(
+			(receipt.invoice, receipt.allocated, receipt.party), ("RE-F-6", d("1190.00"), CUSTOMER)
+		)
+		self.assertEqual(dict(receipt.invoice_tax), {"1766": d("190.00")})
+
+	def test_an_amount_allocated_to_a_sales_order_is_not_allocated_to_an_invoice(self):
+		"""ERPNext 16 counts an amount allocated to a Sales Order as allocated, so that the Payment Entry has no amount
+		not allocated; the reader gives it as an amount not allocated to an invoice, with the order it names."""
+		found = case_receipts()
+		self.assertEqual(
+			[
+				(receipt.invoice, receipt.allocated, receipt.unallocated, receipt.other_references)
+				for receipt in paid_by(found, "ZE-F-9")
+			],
+			[("", d("0.00"), d("1190.00"), ("Sales Order:SO-F-9",))],
+		)
+		self.assertEqual(
+			[
+				(receipt.invoice, receipt.allocated, receipt.unallocated, receipt.other_references)
+				for receipt in paid_by(found, "ZE-F-10")
+			],
+			[("RE-F-10", d("1190.00"), d("600.00"), ("Sales Order:SO-F-10",))],
+		)
+
+	def test_a_journal_entry_that_credits_a_customer_with_money_received_or_as_an_advance(self):
+		"""A Journal Entry that credits a customer without naming a Sales Invoice, and that posts on a bank or cash
+		account or marks the row as an advance („Is Advance“, which ERPNext 16 asks for on such a row), is a receipt
+		without an invoice; one that does neither, such as a reduction of the revenue, is no receipt."""
+		found = case_receipts()
+		received = {receipt.payment: receipt for receipt in found.receipts}
+		self.assertEqual(
+			[
+				(
+					receipt.invoice,
+					receipt.allocated,
+					receipt.unallocated,
+					receipt.party,
+					receipt.other_references,
+				)
+				for receipt in (received["Journal Entry:JV-F-11"], received["Journal Entry:JV-F-13"])
+			],
+			[
+				("", d("0.00"), d("500.00"), CUSTOMER, ()),
+				("", d("0.00"), d("300.00"), CUSTOMER, ("Sales Order:SO-F-13",)),
+			],
+		)
+		self.assertNotIn("Journal Entry:JV-F-12", received)
+
+	def test_a_row_outside_the_form_of_a_move_a_deduction_and_a_currency(self):
+		found = case_receipts()
+		self.assertIn(
+			TransferLine(
+				"Payment Entry:ZE-F-7", "1776", "On Paid Amount", True, "Add", d("1.00"), "Umbuchung RE-F-7"
+			),
+			found.transfers,
+		)
+		receipt = self.receipt("Payment Entry:ZE-F-7", found)
+		self.assertEqual((receipt.deductions, receipt.currency), (d("10.00"), "USD"))
+
+	def test_a_payment_of_an_opening_invoice_or_of_one_dated_before_the_books(self):
+		self.assertTrue(self.receipt("Payment Entry:ZE-F-8").invoice_before_start)
+		self.assertFalse(self.receipt("Payment Entry:ZE-F-7").invoice_before_start)
+		self.assertFalse(
+			self.receipt(
+				"Payment Entry:ZE-F-7", case_receipts(books_start=date(2027, 2, 9))
+			).invoice_before_start
+		)
+		self.assertTrue(
+			self.receipt(
+				"Payment Entry:ZE-F-7", case_receipts(books_start=date(2027, 2, 10))
+			).invoice_before_start
+		)

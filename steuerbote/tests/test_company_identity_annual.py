@@ -275,13 +275,13 @@ class IntegrationTestCompanyIdentityAnnual(IntegrationTestCase):
 		self.assertIsNone(company_identity.regime_on(periods, date(2019, 12, 31)))
 		self.assertTrue(company_identity.regime_on(periods, date(2027, 6, 30)).small_business)
 
-	def test_the_umsatzsteuererklaerung_reports_an_unknown_regime_and_one_it_does_not_compute(self):
-		"""A year with an unknown day is an error naming the day and where to maintain it, as is taxation by received
-		consideration, which Kz 133 of the return does not state."""
+	def test_the_umsatzsteuererklaerung_reports_an_unknown_regime_and_computes_received_consideration(self):
+		"""A year with an unknown day is an error naming the day and where to maintain it; taxation by received
+		consideration is none, since the return computes it and states it in Kz 133."""
 		for year, code in (
 			(2026, None),
 			(2027, None),
-			(2028, "SB-IST-VERSTEUERUNG"),
+			(2028, None),
 			(2029, "SB-BESTEUERUNG-UNBEKANNT"),
 		):
 			found = regime_findings(COMPANY, year, company_identity.year_regime(COMPANY, year))

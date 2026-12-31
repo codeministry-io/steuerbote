@@ -14,7 +14,7 @@ from steuerbote.setup import rhythm, start
 from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return_settings import rules
-from steuerbote.ustva import Rhythm
+from steuerbote.ustva import Rhythm, Taxation
 from steuerbote.zm.rhythm import Rule as ZmRule
 
 SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = (
@@ -229,6 +229,12 @@ class VATReturnSettings(Document):
 		"""The Voranmeldungszeitraum of a month."""
 		with settings_errors():
 			return rules.rhythm_for(self.get_period_rules(), year, month)
+
+	def taxation_for(self, year: int) -> Taxation:
+		"""The Besteuerung of a calendar year, Soll or Ist, as the tax regime of the company in ERP-Germany says
+		(company_identity.year_taxation); TaxationUnsettled where it does not. Every place that needs it passes the
+		year of its period."""
+		return company_identity.year_taxation(self.company, cint(year))
 
 	def sondervorauszahlung(self, year: int) -> Decimal:
 		"""The Sondervorauszahlung of the year, deducted in Kz 39 of its last Voranmeldung."""

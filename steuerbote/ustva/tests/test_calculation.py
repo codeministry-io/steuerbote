@@ -1,8 +1,10 @@
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from typing import ClassVar
 from unittest import TestCase
 
+from steuerbote.ustva import Taxation
 from steuerbote.ustva.calculation import (
 	TOLERANCE_PER_VOUCHER,
 	AccountBalance,
@@ -20,6 +22,7 @@ from steuerbote.ustva.calculation import (
 )
 from steuerbote.ustva.defaults import SKR03, SKR04
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side, TaxCheck, WatchedAccount, WatchLevel
+from steuerbote.ustva.receipts import Receipts
 from steuerbote.ustva.residence import (
 	Classification,
 	Finding,
@@ -1522,3 +1525,399 @@ class OutputTaxWithoutRevenueAccountTest(TestCase):
 		result = calculate(asset_sale("Sales Invoice:SI-1"), mapping)
 		self.assertEqual(check_of(result, "1776").derived, ())
 		self.assertFalse(result.ready)
+
+
+# Bei Ist calculate() needs the payments received of the period; these tests check the Kennzahlen, not the payments.
+calculate_ist = partial(calculate, receipts=Receipts())
+
+
+def ist_rules() -> tuple[AccountRule, ...]:
+	"""SKR03 accounts of the Ist-Versteuerung: the revenue at 19 and 7 %, an unentgeltliche Wertabgabe at 19 %, the due
+	output-tax accounts 1776 and 1771 that give the bases of Kz 81 and 86, and the Vorsteuer."""
+	return (
+		AccountRule("8400", "81", Side.CREDIT),
+		AccountRule("8300", "86", Side.CREDIT),
+		AccountRule("8910", "81", Side.CREDIT),
+		AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),
+		AccountRule("1771", "86", Side.CREDIT, base_from_tax=True),
+		AccountRule("1576", "66", Side.DEBIT),
+	)
+
+
+def ist_mapping(year: int = 2026, derived_base: str | None = None) -> Mapping:
+	"""The revenue accounts are checked against the accounts of the output tax not yet due, 1766 and 1761."""
+	return Mapping(
+		"SKR03",
+		ist_rules(),
+		(
+			TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1766",), derived_base=derived_base),
+			TaxCheck("Umsatzsteuer 7 %", ("8300",), ("1761",)),
+		),
+		year=year,
+		taxation=Taxation.IST,
+	)
+
+
+def invoice(
+	voucher: str, net: str, tax: str, revenue: str = "8400", not_due: str = "1766"
+) -> list[LedgerLine]:
+	"""A Sales Invoice bei Ist: its tax goes to the account of the output tax not yet due."""
+	gross = str(d(net) + d(tax))
+	return [
+		line("1400", gross, voucher=voucher),
+		line(revenue, credit=net, voucher=voucher),
+		line(not_due, credit=tax, voucher=voucher),
+	]
+
+
+def payment(
+	voucher: str, amount: str, transfer: str, not_due: str = "1766", due: str = "1776"
+) -> list[LedgerLine]:
+	"""A Payment Entry of a customer that moves the tax of the amount received from the account not yet due to the due
+	one, in two rows of its table of taxes."""
+	return [
+		line("1200", amount, voucher=voucher),
+		line("1400", credit=amount, voucher=voucher),
+		line(not_due, transfer, voucher=voucher),
+		line(due, credit=transfer, voucher=voucher),
+	]
+
+
+class IstVersteuerungTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 is the tax that fell due in the period, divided by the rate (§ 13 Absatz 1
+	Nummer 1 Buchstabe b, § 20 UStG; Anleitung USt 1 E 2026 to lines 13 to 16; DATEV Dok.-Nr. 1080673). The example of
+	docs/ustva-kennzahlen.md: an invoice of 1,000.00 plus 19 % of 20 November, paid on 8 January."""
+
+	def test_the_month_of_the_invoice_reports_nothing(self):
+		for year in (2026, 2027):
+			with self.subTest(year=year):
+				result = calculate_ist(invoice("RE-1", "1000.00", "190.00"), ist_mapping(year))
+				self.assertEqual(result.reported("81"), d("0"))
+				self.assertEqual(result.kz83, d("0.00"))
+
+	def test_the_month_of_the_payment_reports_the_consideration_received(self):
+		for year in (2026, 2027):
+			for statutory_tax in StatutoryTax:
+				with self.subTest(year=year, statutory_tax=statutory_tax):
+					result = calculate_ist(
+						payment("PE-1", "1190.00", "190.00"), ist_mapping(year), statutory_tax=statutory_tax
+					)
+					self.assertEqual(result.values["81"].amount, d("1000.00"))
+					self.assertEqual(result.reported("81"), d("1000"))
+					self.assertEqual(result.values["81"].tax, d("190.00"))
+					self.assertEqual(result.kz83, d("190.00"))
+
+	def test_a_part_payment_reports_its_share(self):
+		for statutory_tax in StatutoryTax:
+			with self.subTest(statutory_tax=statutory_tax):
+				result = calculate_ist(
+					payment("PE-1", "595.00", "95.00"), ist_mapping(), statutory_tax=statutory_tax
+				)
+				self.assertEqual(result.reported("81"), d("500"))
+				self.assertEqual(result.kz83, d("95.00"))
+
+	def test_invoice_and_payment_in_one_month_report_the_consideration_once(self):
+		lines = [*invoice("RE-1", "1000.00", "190.00"), *payment("PE-1", "1190.00", "190.00")]
+		self.assertEqual(calculate_ist(lines, ist_mapping()).reported("81"), d("1000"))
+
+	def test_kz_86_comes_from_the_due_account_at_7_percent(self):
+		lines = [
+			*invoice("RE-2", "100.00", "7.00", "8300", "1761"),
+			*payment("PE-2", "107.00", "7.00", "1761", "1771"),
+		]
+		result = calculate_ist(lines, ist_mapping())
+		self.assertEqual(result.values["86"].amount, d("100.00"))
+		self.assertEqual(result.reported("86"), d("100"))
+		self.assertEqual(result.kz83, d("7.00"))
+
+	def test_the_base_is_the_balance_of_the_period_divided_by_the_rate_rounded_by_rounding_py(self):
+		"""Two payments of 1.60 tax each: 3.20 / 19 % = 16.842..., 16.84 to the cent and 16 euros on the form. From the
+		base in full euros the tax is 3.04, as booked it is the balance of the due account, 3.20."""
+		lines = [*payment("PE-1", "10.02", "1.60"), *payment("PE-2", "10.02", "1.60")]
+		from_base = calculate_ist(lines, ist_mapping(), statutory_tax=StatutoryTax.FROM_BASE)
+		as_booked = calculate_ist(lines, ist_mapping(), statutory_tax=StatutoryTax.AS_BOOKED)
+		for result in (from_base, as_booked):
+			self.assertEqual(result.values["81"].amount, d("16.84"))
+			self.assertEqual(result.reported("81"), d("16"))
+		self.assertEqual(from_base.values["81"].tax, d("3.04"))
+		self.assertEqual(as_booked.values["81"].tax, d("3.20"))
+		self.assertEqual(as_booked.kz83, d("3.20"))
+
+	def test_as_booked_the_tax_of_kz_81_is_what_the_due_account_carries_per_voucher(self):
+		lines = [*invoice("RE-1", "1000.00", "190.00"), *payment("PE-1", "595.00", "95.00")]
+		self.assertEqual(
+			[(tax.kennzahl, tax.voucher, tax.account, tax.tax) for tax in booked_taxes(lines, ist_mapping())],
+			[("81", "PE-1", "1776", d("95.00"))],
+		)
+
+	def test_a_wertabgabe_enters_through_its_tax_on_the_due_account(self):
+		lines = [
+			line("1880", "119.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="19.00", voucher="WA-1"),
+		]
+		result = calculate_ist(lines, ist_mapping())
+		self.assertEqual(result.reported("81"), d("100"))
+		self.assertEqual(result.kz83, d("19.00"))
+
+	def test_a_derived_base_of_the_revenue_check_does_not_feed_kz_81(self):
+		"""The sale of a fixed asset books its tax on the account not yet due; it enters Kz 81 when it is paid."""
+		result = calculate_ist(asset_sale("RE-9", tax_account="1766"), ist_mapping(derived_base="81"))
+		self.assertEqual([base.base for base in result.derived], [d("800.00")])
+		self.assertEqual(result.reported("81"), d("0"))
+		self.assertEqual(result.kz83, d("0.00"))
+
+	def test_the_input_tax_keeps_its_timing(self):
+		lines = [line("1576", "19.00", voucher="ER-1"), line("1600", credit="19.00", voucher="ER-1")]
+		self.assertEqual(calculate_ist(lines, ist_mapping()).reported("66"), d("19.00"))
+
+	def test_the_same_month_under_soll_reports_the_invoice(self):
+		soll = Mapping(
+			"SKR03",
+			(AccountRule("8400", "81", Side.CREDIT),),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",)),),
+		)
+		lines = invoice("RE-1", "1000.00", "190.00", not_due="1776")
+		self.assertEqual(calculate(lines, soll).reported("81"), d("1000"))
+
+
+class IstWertabgabeAsBookedTest(TestCase):
+	"""As booked, the tax of a Wertabgabe bei Ist is its tax on the due account, not a tax computed from its revenue
+	account outside every Verprobung."""
+
+	def test_both_settings_report_the_wertabgabe_once(self):
+		lines = [
+			line("1880", "119.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="19.00", voucher="WA-1"),
+		]
+		for statutory_tax in StatutoryTax:
+			with self.subTest(statutory_tax=statutory_tax):
+				result = calculate_ist(lines, ist_mapping(), statutory_tax=statutory_tax)
+				self.assertEqual(result.reported("81"), d("100"))
+				self.assertEqual(result.values["81"].tax, d("19.00"))
+				self.assertEqual(result.kz83, d("19.00"))
+		self.assertEqual(
+			[(tax.voucher, tax.account, tax.tax) for tax in booked_taxes(lines, ist_mapping())],
+			[("WA-1", "1776", d("19.00"))],
+		)
+
+
+class IstInvoiceCheckTest(TestCase):
+	"""Bei Ist the Verprobung checks each Sales Invoice: the tax on the accounts not yet due against the tax of its
+	revenue at the rate of its Kennzahl (§ 12 Absatz 1 und 2 UStG; booking after DATEV Dok.-Nr. 1080673), with the
+	tolerance per voucher of the settings as under Soll. A Payment Entry that moves the tax is no invoice to check."""
+
+	def check(self, lines: list[LedgerLine], tolerance: str = "0.05"):
+		result = calculate_ist(lines, ist_mapping(), tolerance=d(tolerance))
+		return next(check for check in result.checks if check.label == "Umsatzsteuer 19 %"), result
+
+	def test_an_invoice_booked_on_the_account_not_yet_due_passes(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "190.00"))
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("190.00"), d("190.00")))
+		self.assertTrue(result.ready)
+
+	def test_an_invoice_with_a_wrong_tax_is_a_deviation_naming_it(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "180.00"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("190.00"), d("180.00"))],
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_difference_within_the_tolerance_per_voucher_passes_as_under_soll(self):
+		check, _result = self.check(invoice("SINV-1", "1000.00", "190.04"))
+		self.assertTrue(check.passed)
+
+	def test_an_invoice_that_books_its_tax_on_the_due_account_is_a_deviation_naming_it(self):
+		check, result = self.check(invoice("SINV-1", "1000.00", "190.00", not_due="1776"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("190.00"), d("0.00"))],
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_payment_entry_that_moves_the_tax_is_not_checked_as_an_invoice(self):
+		lines = [*invoice("SINV-1", "1000.00", "190.00"), *payment("Payment Entry:PE-1", "595.00", "95.00")]
+		check, _result = self.check(lines)
+		self.assertTrue(check.passed)
+		self.assertEqual(
+			(check.computed_tax, check.booked_tax, check.postings), (d("190.00"), d("190.00"), 1)
+		)
+
+	def test_a_journal_entry_that_moves_the_tax_stays_a_voucher_of_the_check(self):
+		check, _result = self.check(
+			[*invoice("SINV-1", "1000.00", "190.00"), *payment("Journal Entry:JV-1", "595.00", "95.00")]
+		)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("Journal Entry:JV-1", d("0.00"), d("-95.00"))],
+		)
+
+
+class IstDueAccountCheckTest(TestCase):
+	"""Bei Ist the due accounts carry the tax the payments received move there (DATEV Dok.-Nr. 1080673), and Kz 81 and 86
+	take their base from them. Every other voucher on a due account is checked as under Soll, where the Verprobung of the
+	output tax checks the due account: against the tax of its accounts of the Kennzahl that no Verprobung of the invoices
+	takes, such as an unentgeltliche Wertabgabe (§ 3 Absatz 1b and 9a UStG), with the tolerance per voucher."""
+
+	def check(self, lines: list[LedgerLine], label: str = "Fällige Umsatzsteuer 19 %", mapping=None):
+		result = calculate_ist(lines, mapping or ist_mapping(), tolerance=d("0.01"))
+		return next(check for check in result.checks if check.label == label), result
+
+	def test_a_journal_entry_that_books_only_on_the_due_account_is_a_deviation_naming_it(self):
+		lines = [
+			line("1200", "19.00", voucher="Journal Entry:JV-1"),
+			line("1776", credit="19.00", voucher="Journal Entry:JV-1"),
+		]
+		check, result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("Journal Entry:JV-1", d("0.00"), d("19.00"))],
+		)
+		self.assertEqual((check.base_accounts, check.tax_accounts), (("8910",), ("1776",)))
+		self.assertFalse(result.ready)
+
+	def test_a_journal_entry_that_clears_the_due_account_is_a_deviation_naming_it(self):
+		"""Clearing the due account against the tax office is left out of the ledger by the caller (ledger.py); one that
+		stays in would lower Kz 81 by its amount divided by the rate."""
+		lines = [
+			line("1776", "19.00", voucher="Journal Entry:JV-2"),
+			line("1780", credit="19.00", voucher="Journal Entry:JV-2"),
+		]
+		check, result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.booked_tax) for dev in check.deviations], [("Journal Entry:JV-2", d("-19.00"))]
+		)
+		self.assertFalse(result.ready)
+
+	def test_a_payment_entry_that_moves_the_tax_is_not_a_voucher_of_it(self):
+		check, result = self.check(payment("Payment Entry:PE-1", "1190.00", "190.00"))
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax, check.postings), (d("0.00"), d("0.00"), 0))
+		self.assertTrue(result.ready)
+		self.assertEqual(result.reported("81"), d("1000"))
+
+	def test_a_wertabgabe_whose_tax_stands_on_the_due_account_passes_as_under_soll(self):
+		lines = [
+			line("1880", "119.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="19.00", voucher="WA-1"),
+		]
+		check, _result = self.check(lines)
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("19.00"), d("19.00")))
+
+	def test_a_wertabgabe_with_a_wrong_tax_is_a_deviation_beyond_the_tolerance(self):
+		lines = [
+			line("1880", "118.00", voucher="WA-1"),
+			line("8910", credit="100.00", voucher="WA-1"),
+			line("1776", credit="18.00", voucher="WA-1"),
+		]
+		check, _result = self.check(lines)
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("WA-1", d("19.00"), d("18.00"))],
+		)
+
+	def test_an_invoice_that_books_its_tax_on_the_due_account_is_a_deviation_of_it_too(self):
+		check, _result = self.check(invoice("SINV-1", "1000.00", "190.00", not_due="1776"))
+		self.assertEqual(
+			[(dev.voucher, dev.computed_tax, dev.booked_tax) for dev in check.deviations],
+			[("SINV-1", d("0.00"), d("190.00"))],
+		)
+
+	def test_the_due_account_at_7_percent_has_its_own_check(self):
+		lines = [
+			line("1200", "7.00", voucher="Journal Entry:JV-3"),
+			line("1771", credit="7.00", voucher="Journal Entry:JV-3"),
+		]
+		check, result = self.check(lines, "Fällige Umsatzsteuer 7 %")
+		self.assertEqual((check.base_accounts, check.tax_accounts), ((), ("1771",)))
+		self.assertEqual([dev.voucher for dev in check.deviations], ["Journal Entry:JV-3"])
+		self.assertFalse(result.ready)
+
+	def test_the_checks_follow_the_verprobungen_of_the_mapping(self):
+		result = calculate_ist([], ist_mapping())
+		self.assertEqual(
+			[check.label for check in result.checks][:4],
+			[
+				"Umsatzsteuer 19 %",
+				"Umsatzsteuer 7 %",
+				"Fällige Umsatzsteuer 19 %",
+				"Fällige Umsatzsteuer 7 %",
+			],
+		)
+
+	def test_the_defaults_hold_a_journal_entry_on_the_due_account(self):
+		"""The defaults bei Ist of SKR03 and SKR04 (defaults.py): the due accounts 1776 and 3806, and an unentgeltliche
+		Wertabgabe at 19 % among the base accounts of their check."""
+		from steuerbote.ustva.defaults import IST_SKR03, IST_SKR04
+
+		for mapping, due, withdrawal in ((IST_SKR03, "1776", "8910"), (IST_SKR04, "3806", "4620")):
+			with self.subTest(chart=mapping.chart):
+				lines = [
+					line("1200", "19.00", voucher="Journal Entry:JV-1"),
+					line(due, credit="19.00", voucher="Journal Entry:JV-1"),
+				]
+				check, result = self.check(lines, mapping=mapping)
+				self.assertEqual([dev.voucher for dev in check.deviations], ["Journal Entry:JV-1"])
+				self.assertEqual(check.tax_accounts, (due,))
+				self.assertIn(withdrawal, check.base_accounts)
+				self.assertFalse(result.ready)
+
+	def test_under_soll_there_is_no_such_check(self):
+		labels = [check.label for check in calculate([], SKR03).checks]
+		self.assertNotIn("Fällige Umsatzsteuer 19 %", labels)
+		self.assertEqual(labels, [check.label for check in SKR03.checks])
+
+
+class IstPaymentIsNoAdvanceTest(TestCase):
+	"""Bei Ist a Payment Entry that moves the tax of the invoices it pays is the receipt of their consideration (§ 13
+	Absatz 1 Nummer 1 Buchstabe b UStG; DATEV Dok.-Nr. 1080673): no advance whose base the lines of the voucher would
+	tell (§ 13 Absatz 1 Nummer 1 Buchstabe a Satz 4 UStG), no UMSATZ-OHNE-ERLOESKONTO, no deviation and nothing that
+	holds the return. Under Soll a payment with a tax row stays an advance."""
+
+	def assert_receipt(self, lines: list[LedgerLine]) -> None:
+		"""The Verprobung of the revenue at 19 % takes the base of a voucher without revenue account from its lines."""
+		result = calculate_ist(lines, ist_mapping(derived_base="81"))
+		self.assertEqual(result.derived, ())
+		self.assertTrue(all(check.passed for check in result.checks))
+		self.assertEqual(result.unmapped, ())
+		self.assertTrue(result.ready)
+		self.assertEqual(result.reported("81"), d("1000"))
+
+	def test_a_payment_that_moves_the_tax_is_the_receipt(self):
+		self.assert_receipt(payment("Payment Entry:PE-1", "1190.00", "190.00"))
+
+	def test_a_payment_whose_other_lines_would_tell_a_base_is_no_advance_either(self):
+		"""The receivable of the payment stands on two accounts, one of them with the net of the invoice: its lines
+		would tell a base of 1,000.00 for the 190.00 on the due account."""
+		self.assert_receipt(
+			[
+				line("1200", "1190.00", voucher="Payment Entry:PE-1"),
+				line("1400", credit="190.00", voucher="Payment Entry:PE-1"),
+				line("1410", credit="1000.00", voucher="Payment Entry:PE-1"),
+				line("1766", "190.00", voucher="Payment Entry:PE-1"),
+				line("1776", credit="190.00", voucher="Payment Entry:PE-1"),
+			]
+		)
+
+	def test_under_soll_a_payment_with_a_tax_row_stays_an_advance(self):
+		soll = Mapping(
+			"SKR03",
+			(AccountRule("8400", "81", Side.CREDIT),),
+			(TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",), derived_base="81"),),
+		)
+		lines = [
+			line("1200", "1190.00", voucher="Payment Entry:PE-1"),
+			line("1400", credit="1000.00", voucher="Payment Entry:PE-1"),
+			line("1776", credit="190.00", voucher="Payment Entry:PE-1"),
+		]
+		result = calculate(lines, soll)
+		self.assertEqual(
+			[(base.voucher, base.kennzahl, base.base, base.accounts) for base in result.derived],
+			[("Payment Entry:PE-1", "81", d("1000.00"), ("1400",))],
+		)
+		self.assertEqual(result.reported("81"), d("1000"))
