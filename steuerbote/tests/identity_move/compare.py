@@ -10,7 +10,9 @@ each draft VAT Return must be equal. The facts of the companies are not compared
 values written down there. One company is meant to change: the one that never stated its Kleinunternehmer status
 (REFUSED), whose regime is unknown after the move. A fresh Berechnen of its draft must name the code of REFUSED after
 the move and not before, and its other parts are not compared; without a draft of it the comparison proves nothing
-of that and fails. Each difference is named by its document and key, never by its values, which hold
+of that and fails. The year 2025 has a catalogue of Kennzahlen now and had none in 0.16.3, so the hint on the comparison
+with it changes from NO_CATALOGUE to MAPPING_UNFIT where the mapping names a Kennzahl the form of 2025 lacks; every
+other code must stay. Each difference is named by its document and key, never by its values, which hold
 Steuernummern. The exit code is 1 on a difference or when nothing was built before, which would prove nothing.
 """
 
@@ -19,12 +21,29 @@ import sys
 from pathlib import Path
 
 SECTIONS = ("documents", "calculations", "deadlines")
+NO_CATALOGUE = "KEIN-KATALOG"
+MAPPING_UNFIT = "ZUORDNUNG-JAHRGANG"
 REFUSED = {"Steuerbote E2E Ohne Status GmbH": "BESTEUERUNG-UNBEKANNT"}
 
 
 def _codes(entry: dict) -> set[str]:
 	codes = entry.get("codes") or {}
 	return {code for value in codes.values() if isinstance(value, list) for code in value}
+
+
+def _same_but_the_catalogue_of_2025(old: object, new: object) -> bool:
+	"""Whether the codes of a draft differ only in the hint on the comparison with 2025, one for one."""
+	if not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys():
+		return False
+	return all(
+		new[key] == value
+		or (
+			isinstance(value, list)
+			and isinstance(new[key], list)
+			and sorted(MAPPING_UNFIT if code == NO_CATALOGUE else code for code in value) == sorted(new[key])
+		)
+		for key, value in old.items()
+	)
 
 
 def differences(before: dict, after: dict, require_refused: bool = False) -> tuple[list[str], int]:
@@ -65,7 +84,9 @@ def differences(before: dict, after: dict, require_refused: bool = False) -> tup
 						found.append(f"{name}: {part} built after only")
 					elif new_part.get("message") != old_part.get("message"):
 						found.append(f"{name}: {part} message")
-				elif old_part != new_part:
+				elif old_part != new_part and not (
+					part == "codes" and _same_but_the_catalogue_of_2025(old_part, new_part)
+				):
 					found.append(f"{name}: {part}")
 				elif section == "documents":
 					built += 1

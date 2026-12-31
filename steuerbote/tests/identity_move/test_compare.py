@@ -84,6 +84,23 @@ class CompareTest(TestCase):
 		)
 		self.assertNotIn("9181", " ".join(found))
 
+	def test_the_hint_on_the_comparison_with_2025_changes_with_its_catalogue_and_no_other_code_does(self):
+		before, after = (json.loads(json.dumps(BEFORE)) for _ in range(2))
+		draft = "VAT Return/A"
+		before["calculations"][draft]["codes"] = {"hints": ["KEIN-KATALOG", "X"], "findings": "text"}
+		after["calculations"][draft]["codes"] = {"hints": ["X", "ZUORDNUNG-JAHRGANG"], "findings": "text"}
+		self.assertEqual(differences(before, after), ([], 3))
+		for codes in (
+			{"hints": ["X"], "findings": "text"},
+			{"hints": ["ZUORDNUNG-JAHRGANG"], "findings": "text"},
+			{"hints": ["X", "Y", "ZUORDNUNG-JAHRGANG"], "findings": "text"},
+			{"hints": ["X", "ZUORDNUNG-JAHRGANG"], "findings": "other"},
+			{"hints": ["X", "ZUORDNUNG-JAHRGANG"]},
+		):
+			with self.subTest(codes=codes):
+				after["calculations"][draft]["codes"] = codes
+				self.assertEqual(differences(before, after)[0], [f"calculations/{draft}: codes"])
+
 	def test_the_company_without_a_status_must_be_refused_after_the_move(self):
 		"""Its regime is unknown after the move, so a fresh Berechnen of its draft must name BESTEUERUNG-UNBEKANNT, which
 		it did not before; its other parts may change with that."""
