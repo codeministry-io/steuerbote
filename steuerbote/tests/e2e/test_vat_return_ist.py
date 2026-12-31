@@ -31,6 +31,7 @@ def report_row(desk, text: str):
 
 def test_the_tax_regime_of_the_company_names_the_years_as_ist(desk, expect):
 	desk.open(f"/desk/company/{quote(data.IST_COMPANY)}")
+	desk.page.get_by_role("tab", name="Recht und Steuern").click()
 	received = desk.grid_rows("tax_regimes").filter(has_text=data.IST_TAXATION)
 	expect(received).to_have_count(len(data.IST_YEARS))
 
