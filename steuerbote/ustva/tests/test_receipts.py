@@ -1,9 +1,11 @@
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from unittest import TestCase
 
-from steuerbote.ustva.calculation import LedgerLine, calculate
+from steuerbote.ustva import calculation, receipts
+from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side, Taxation, TaxCheck
 from steuerbote.ustva.receipts import (
 	Receipt,
@@ -11,9 +13,12 @@ from steuerbote.ustva.receipts import (
 	Receipts,
 	Transfer,
 	TransferLine,
-	check_receipts,
 	transfer_pairs,
 )
+from steuerbote.ustva.tests.vat_share import tax_of_payment
+
+calculate = partial(calculation.calculate, tax_of_payment=tax_of_payment)
+check_receipts = partial(receipts.check_receipts, tax_of_payment=tax_of_payment)
 
 
 def d(value: str) -> Decimal:
@@ -282,6 +287,24 @@ class RoundedShareTest(TestCase):
 		self.assertEqual([row.transfers[0].expected for row in rows], [d("15.97"), d("79.83"), d("94.20")])
 		self.assertEqual(checks[0].computed_tax, d("190.00"))
 
+	def test_a_part_payment_whose_share_exceeds_what_is_left_of_the_tax_is_expected_to_move_what_is_left(
+		self,
+	):
+		"""11.90 paid as 0.16, 11.73 and 0.01: earlier moves of 1.89 leave 0.01 of the tax of 1.90, so a move of the share
+		of the second payment, 1.87, takes more than the invoice owes."""
+		part = receipt("PE-2", "RE-1", "11.73", {"1766": "1.90"}, {"1766": "1.89"}, settles=False)
+		checks, rows = checked((part,), pair("PE-2", "RE-1", "1.87"))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("0.01"), d("1.87")),))
+		self.assertFalse(checks[0].passed)
+		checks, _rows = checked((part,), pair("PE-2", "RE-1", "0.01"))
+		self.assertTrue(checks[0].passed)
+
+	def test_a_settling_payment_after_moves_beyond_the_tax_is_expected_to_take_them_back(self):
+		paid = receipt("PE-2", "RE-1", "595.00", {"1766": "190.00"}, {"1766": "200.00"})
+		checks, rows = checked((paid,), pair("PE-2", "RE-1", "95.00"))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("-10.00"), d("95.00")),))
+		self.assertFalse(checks[0].passed)
+
 	def test_a_part_payment_at_7_percent_moves_its_share_rounded(self):
 		checks, rows = checked(
 			(receipt("PE-1", "RE-1", "100.00", {"1761": "70.00"}, settles=False),),
@@ -382,6 +405,10 @@ class CalculateWithReceiptsTest(TestCase):
 	def test_bei_ist_the_payments_are_needed(self):
 		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
 			calculate(payment_lines("PE-1", "1190.00", "190.00"), MAPPING)
+
+	def test_bei_ist_the_tax_of_a_payment_is_never_computed_without_its_function(self):
+		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the function"):
+			calculation.calculate([], MAPPING, receipts=Receipts())
 
 	def test_under_soll_no_payments_are_given(self):
 		soll = Mapping(
@@ -875,7 +902,7 @@ class SpikeCaseTest(TestCase):
 		self.assertEqual(spike_cases((paid,), pair("PE-1", "RE-1", "190.00")), [])
 
 	def test_14_is_retired_a_part_payment_whose_share_has_no_whole_cents_is_no_case(self):
-		"""Its share is rounded to cents half up (rounding.tax_share_of_payment), so it holds the return no longer."""
+		"""Its share is rounded to cents half up (erp_germany.vat_share), so it holds the return no longer."""
 		part = case_receipt(allocated=d("100.00"), settles=False)
 		self.assertEqual(spike_cases((part,), pair("PE-1", "RE-1", "15.97")), [])
 

@@ -24,6 +24,7 @@ from steuerbote.ustva.registers import (
 	subject,
 )
 from steuerbote.ustva.tests.test_plausibility import FIGURES
+from steuerbote.ustva.tests.vat_share import tax_of_payment
 
 SALES = Register.SALES
 PURCHASES = Register.PURCHASES
@@ -420,7 +421,7 @@ class HintsTest(TestCase):
 
 
 IST = default_mapping("SKR03", 2026, Taxation.IST)
-calculate_ist = partial(calculate, receipts=Receipts())
+calculate_ist = partial(calculate, receipts=Receipts(), tax_of_payment=tax_of_payment)
 
 
 class IstTest(TestCase):

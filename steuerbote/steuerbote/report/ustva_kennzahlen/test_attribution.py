@@ -26,6 +26,7 @@ from steuerbote.ustva import (
 from steuerbote.ustva.defaults import SKR03, SKR04
 from steuerbote.ustva.mapping import Taxation
 from steuerbote.ustva.receipts import Receipt, Receipts, TransferLine
+from steuerbote.ustva.tests.vat_share import tax_of_payment
 
 ZERO = Decimal("0")
 
@@ -719,7 +720,7 @@ def ist_month() -> tuple[list[LedgerLine], Receipts]:
 
 
 def ist_contributions(lines, receipts, mapping=IST):
-	result = calculate(lines, mapping, receipts=receipts)
+	result = calculate(lines, mapping, receipts=receipts, tax_of_payment=tax_of_payment)
 	return result, contributions(lines, mapping, receipts=result.receipts)
 
 

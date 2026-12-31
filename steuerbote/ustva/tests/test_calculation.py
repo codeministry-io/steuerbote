@@ -33,6 +33,7 @@ from steuerbote.ustva.residence import (
 	Supplier,
 	Voucher,
 )
+from steuerbote.ustva.tests.vat_share import tax_of_payment
 
 
 def line(account: str, debit: str = "0", credit: str = "0", voucher: str | None = None) -> LedgerLine:
@@ -1528,7 +1529,7 @@ class OutputTaxWithoutRevenueAccountTest(TestCase):
 
 
 # Bei Ist calculate() needs the payments received of the period; these tests check the Kennzahlen, not the payments.
-calculate_ist = partial(calculate, receipts=Receipts())
+calculate_ist = partial(calculate, receipts=Receipts(), tax_of_payment=tax_of_payment)
 
 
 def ist_rules() -> tuple[AccountRule, ...]:

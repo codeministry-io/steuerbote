@@ -26,6 +26,7 @@ from steuerbote.ustva.defaults import SKR03
 from steuerbote.ustva.mapping import AccountRule, Mapping, Side
 from steuerbote.ustva.period import Period
 from steuerbote.ustva.receipts import Receipts
+from steuerbote.ustva.tests.vat_share import tax_of_payment
 
 JULY = Period.month(2026, 7)
 AUGUST = Period.month(2026, 8)
@@ -844,6 +845,7 @@ class IstAssignmentTest(TestCase):
 			IST_MAPPING.for_year(period.year),
 			statutory_tax=StatutoryTax.FROM_BASE,
 			receipts=Receipts(),
+			tax_of_payment=tax_of_payment,
 		)
 		return {number: value.reported for number, value in result.values.items()}
 
