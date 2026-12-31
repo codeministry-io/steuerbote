@@ -6,10 +6,12 @@ from unittest import TestCase
 from steuerbote.patches import identity_move as move
 from steuerbote.patches.identity_move import (
 	CONFLICT,
+	CONTRADICTORY_TAXATION,
 	DERIVED,
 	NOT_AN_OPTION,
 	OPEN_BEFORE_FIRST,
 	OPEN_FROM,
+	RECEIVED_TO_RECORD,
 	TO_RECORD,
 	VAT_ID_KEPT,
 	Note,
@@ -202,6 +204,148 @@ class RegistrationsTest(TestCase):
 
 	def test_without_vat_settings_nothing_to_register(self):
 		self.assertNotIn("tax_registrations", plan(old(vat=None), Target()).rows)
+
+
+class TaxationYearsTest(TestCase):
+	"""The years VAT Return Settings held as Soll or Ist (table VAT Return Taxation Year) keep their taxation: a year bei
+	Ist never moves as taxed by agreed consideration, and a year whose sources contradict each other is named."""
+
+	def regimes(self, found) -> dict[int, str]:
+		return {row["from_date"].year: row["vat_taxation"] for row in found.rows.get("tax_regimes", ())}
+
+	def notes(self, found) -> list[Note]:
+		return [note for note in found.notes if note.target == "tax_regimes" and note.kind != OPEN_FROM]
+
+	def test_an_ist_year_with_its_status_moves_as_received_consideration(self):
+		found = plan(
+			old(
+				years=[{"year": year, "kleinunternehmer": 0} for year in (2026, 2027, 2028)],
+				prepayments=[{"year": year, "dauerfristverlaengerung": 0} for year in (2026, 2027, 2028)],
+				taxations=[{"year": 2026, "taxation": "Ist"}, {"year": 2027, "taxation": "Soll"}],
+			),
+			Target(),
+		)
+		self.assertEqual(
+			self.regimes(found),
+			{2026: "Received Consideration", 2027: "Agreed Consideration", 2028: "Agreed Consideration"},
+		)
+		self.assertEqual(self.notes(found), [])
+
+	def test_an_ist_year_without_its_status_gets_no_row_and_is_named_as_ist(self):
+		"""Nothing says whether the company was a small business, so the row is a person's to write; the note keeps that
+		the year is taxed by received consideration."""
+		found = plan(
+			old(taxations=[{"year": 2026, "taxation": "Ist"}, {"year": 2027, "taxation": "Soll"}]), Target()
+		)
+		self.assertNotIn("tax_regimes", found.rows)
+		self.assertEqual(
+			self.notes(found),
+			[
+				Note(TO_RECORD, "tax_regimes", 2026, move.SMALL_BUSINESS_ROW),
+				Note(RECEIVED_TO_RECORD, "tax_regimes", 2026),
+				Note(TO_RECORD, "tax_regimes", 2027, move.SMALL_BUSINESS_ROW),
+			],
+		)
+		self.assertIn("Received Consideration", self.notes(found)[1].text("Muster GmbH"))
+		self.assertIn("(2026)", self.notes(found)[1].text("Muster GmbH"))
+
+	def test_an_ist_year_without_the_row_of_its_extension_is_named_as_ist(self):
+		found = plan(
+			old(
+				years=[{"year": 2027, "kleinunternehmer": 0}],
+				prepayments=[{"year": 2026, "dauerfristverlaengerung": 1}],
+				taxations=[{"year": 2027, "taxation": "Ist"}],
+			),
+			Target(),
+		)
+		self.assertNotIn("tax_regimes", found.rows)
+		self.assertIn(Note(TO_RECORD, "tax_regimes", 2027, move.EXTENSION_ROW), found.notes)
+		self.assertIn(Note(RECEIVED_TO_RECORD, "tax_regimes", 2027), found.notes)
+
+	def test_a_year_with_contradictory_rows_is_named_and_gets_no_row(self):
+		for rows in (
+			[{"year": 2026, "taxation": "Ist"}, {"year": 2026, "taxation": "Soll"}],
+			[{"year": 2026, "taxation": ""}],
+			[{"year": 2026, "taxation": "Durchschnittssätze"}],
+		):
+			with self.subTest(rows=rows):
+				found = plan(
+					old(
+						years=[{"year": year, "kleinunternehmer": 0} for year in (2026, 2027)],
+						taxations=rows,
+					),
+					Target(),
+				)
+				self.assertEqual(self.regimes(found), {2027: "Agreed Consideration"})
+				self.assertIn(Note(CONTRADICTORY_TAXATION, "tax_regimes", 2026), found.notes)
+				self.assertIn("(2026)", self.notes(found)[0].text("Muster GmbH"))
+
+	def test_the_same_taxation_twice_is_no_contradiction(self):
+		found = plan(
+			old(
+				years=[{"year": 2026, "kleinunternehmer": 0}],
+				taxations=[{"year": 2026, "taxation": "Ist"}, {"year": 2026, "taxation": "Ist"}, {"year": 0}],
+			),
+			Target(),
+		)
+		self.assertEqual(self.regimes(found), {2026: "Received Consideration"})
+
+	def test_a_regime_of_the_company_taxed_otherwise_is_a_conflict_with_and_without_the_status(self):
+		"""Also where the company taxes only a part of the year otherwise."""
+		whole = [{"from_date": "2026-01-01", "vat_taxation": "Agreed Consideration"}]
+		part = [
+			{"from_date": "2026-01-01", "to_date": "2026-06-30", "vat_taxation": "Received Consideration"},
+			{"from_date": "2026-07-01", "vat_taxation": "Agreed Consideration"},
+		]
+		for present in (whole, part):
+			for years in ([], [{"year": 2026, "kleinunternehmer": 0}]):
+				with self.subTest(present=len(present), years=years):
+					found = plan(
+						old(years=years, taxations=[{"year": 2026, "taxation": "Ist"}]),
+						Target(tables={"tax_regimes": present}),
+					)
+					self.assertNotIn("tax_regimes", found.rows)
+					self.assertEqual(self.notes(found).count(Note(CONFLICT, "tax_regimes", 2026)), 1)
+
+	def test_a_regime_of_the_company_taxed_as_before_is_kept_without_a_note(self):
+		present = [{"from_date": "2026-01-01", "vat_taxation": "Received Consideration"}]
+		for years in ([], [{"year": 2026, "kleinunternehmer": 0}]):
+			with self.subTest(years=years):
+				found = plan(
+					old(years=years, taxations=[{"year": 2026, "taxation": "Ist"}]),
+					Target(tables={"tax_regimes": present}),
+				)
+				kinds = {note.kind for note in self.notes(found)}
+				self.assertFalse(kinds & {CONFLICT, RECEIVED_TO_RECORD, CONTRADICTORY_TAXATION})
+
+	def test_a_regime_of_other_years_leaves_the_ist_year_to_be_recorded(self):
+		"""Rows of other years, and one without a first day, say nothing of the year."""
+		present = [
+			{"from_date": "2025-01-01", "to_date": "2025-12-31"},
+			{"from_date": "2027-01-01"},
+			{"from_date": None},
+		]
+		found = plan(
+			old(taxations=[{"year": 2026, "taxation": "Ist"}]), Target(tables={"tax_regimes": present})
+		)
+		self.assertIn(Note(RECEIVED_TO_RECORD, "tax_regimes", 2026), found.notes)
+		self.assertNotIn(Note(CONFLICT, "tax_regimes", 2026), found.notes)
+
+	def test_an_ist_year_starts_on_the_day_of_establishment(self):
+		found = plan(
+			old(
+				established=date(2026, 7, 1),
+				first_day=date(2026, 7, 1),
+				years=[{"year": 2026, "kleinunternehmer": 0}],
+				taxations=[{"year": 2025, "taxation": "Ist"}, {"year": 2026, "taxation": "Ist"}],
+			),
+			Target(),
+		)
+		self.assertEqual(
+			[(row["from_date"], row["vat_taxation"]) for row in found.rows["tax_regimes"]],
+			[(date(2026, 7, 1), "Received Consideration")],
+		)
+		self.assertIn(Note(move.BEFORE_ESTABLISHMENT, "tax_regimes", 2025), found.notes)
 
 
 class RegimesTest(TestCase):

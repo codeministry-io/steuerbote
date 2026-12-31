@@ -1,5 +1,6 @@
 """The patches of steuerbote/patches against the database of the test site."""
 
+from dataclasses import replace
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -20,8 +21,10 @@ from steuerbote.patches import require_erp_germany_with_the_identity as requirem
 from steuerbote.patches import set_the_basis_of_overrides as bases
 from steuerbote.patches import use_keys_for_kz_500 as kz500
 from steuerbote.steuerbote import company_identity, deadlines
-from steuerbote.tests.helpers import make_company, make_user, set_identity
+from steuerbote.tests.helpers import change_identity, make_company, make_user, set_identity
+from steuerbote.ustva import Taxation
 
+TAXATION_YEARS = "VAT Return Taxation Year"
 TRANSMISSION = "ELSTER Transmission"
 PATCH = "steuerbote.patches.link_transmissions_to_their_document"
 BASES_PATCH = "steuerbote.patches.set_the_basis_of_overrides"
@@ -704,3 +707,89 @@ class TestIdentityUpgrade(IntegrationTestCase):
 
 	def test_reads_no_entered_vat_id_on_a_site_of_this_release(self):
 		self.assertIsNone(identity_upgrade.old_entered_vat_id("Muster GmbH"))
+
+
+class TestTaxationYearsOfTheOldSettings(IntegrationTestCase):
+	"""The years a site held as Soll or Ist in its VAT Return Settings, in the table VAT Return Taxation Year, which
+	Frappe leaves in the database when its DocType goes."""
+
+	@classmethod
+	def setUpClass(cls):
+		# DDL commits in MariaDB: the table is made before the class writes anything and dropped after its rollback.
+		cls.addClassCleanup(cls._drop_table)
+		frappe.db.sql_ddl(
+			f"create table if not exists `tab{TAXATION_YEARS}` (name varchar(140) primary key, parent varchar(140), "
+			"parenttype varchar(140), parentfield varchar(140), idx int, year int, taxation varchar(140))"
+		)
+		cls._forget_the_tables()
+		super().setUpClass()
+		make_company(MOVE_COMPANY, "STUM")
+
+	@classmethod
+	def _drop_table(cls):
+		frappe.db.sql_ddl(f"drop table if exists `tab{TAXATION_YEARS}`")
+		cls._forget_the_tables()
+
+	@staticmethod
+	def _forget_the_tables():
+		frappe.client_cache.delete_value("db_tables")
+		frappe.client_cache.delete_value(f"table_columns::tab{TAXATION_YEARS}")
+
+	def hold(self, *rows: tuple[int, str]) -> None:
+		table = frappe.qb.DocType(TAXATION_YEARS)
+		for index, (year, taxation) in enumerate(rows, start=1):
+			frappe.qb.into(table).columns(
+				"name", "parent", "parenttype", "parentfield", "idx", "year", "taxation"
+			).insert(
+				f"{year}-{index}",
+				MOVE_COMPANY,
+				"VAT Return Settings",
+				"taxation_years",
+				index,
+				year,
+				taxation,
+			).run()
+
+	def setUp(self):
+		self.addCleanup(frappe.db.delete, TAXATION_YEARS)
+		change_identity(self, MOVE_COMPANY, tax_regimes=[])
+
+	def test_the_move_writes_an_ist_year_as_received_consideration(self):
+		self.hold((2026, "Ist"), (2027, "Soll"))
+		held = identity_upgrade.old_identity(MOVE_COMPANY)
+		self.assertEqual(
+			[(row["year"], row["taxation"]) for row in held.taxations], [(2026, "Ist"), (2027, "Soll")]
+		)
+		stated = replace(held, years=[{"year": year, "kleinunternehmer": 0} for year in (2026, 2027)])
+		with patch.object(identity_upgrade, "old_identity", return_value=stated):
+			self.assertEqual(identity_upgrade.move(MOVE_COMPANY).refused, [])
+		self.assertEqual(company_identity.year_taxation(MOVE_COMPANY, 2026), Taxation.IST)
+		self.assertEqual(company_identity.year_taxation(MOVE_COMPANY, 2027), Taxation.SOLL)
+
+	def test_an_ist_year_without_its_status_stays_unknown_and_is_never_soll(self):
+		self.hold((2026, "Ist"))
+		moved = identity_upgrade.move(MOVE_COMPANY)
+		self.assertIn(
+			identity_move.Note(identity_move.RECEIVED_TO_RECORD, "tax_regimes", 2026), moved.plan.notes
+		)
+		with self.assertRaises(company_identity.TaxationUnsettled):
+			company_identity.year_taxation(MOVE_COMPANY, 2026)
+
+	def test_the_output_names_the_years_a_person_has_to_settle(self):
+		self.hold((2026, "Ist"), (2027, "Ist"), (2027, "Soll"))
+		found = identity_upgrade.move(MOVE_COMPANY).plan
+		with patch("click.echo") as echo, patch.object(frappe, "log_error") as log_error:
+			identity_upgrade._report({MOVE_COMPANY: found})
+		printed = [call.args[0] for call in echo.call_args_list]
+		self.assertEqual(printed[0], identity_upgrade.TO_RECORD_HEAD)
+		self.assertTrue(any("(2026)" in line and "Received Consideration" in line for line in printed))
+		contradictory = identity_move.Note(identity_move.CONTRADICTORY_TAXATION, "tax_regimes", 2027)
+		self.assertIn(contradictory.text(MOVE_COMPANY), "\n".join(printed))
+		self.assertIn(contradictory.text(MOVE_COMPANY), [call.args[1] for call in log_error.call_args_list])
+
+
+class TestOldSettingsWithoutTaxationYears(IntegrationTestCase):
+	def test_a_site_that_never_held_the_taxation_per_year_has_none_to_move(self):
+		self.assertFalse(frappe.db.table_exists(TAXATION_YEARS))
+		make_company(MOVE_COMPANY, "STUM")
+		self.assertEqual(identity_upgrade.old_identity(MOVE_COMPANY).taxations, [])

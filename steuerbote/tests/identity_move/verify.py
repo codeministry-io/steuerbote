@@ -59,8 +59,10 @@ REGIMES = {
 	data.ACCOUNTS_COMPANY: {data.YEAR: (0, 0), data.YEAR + 1: (1, 0)},
 	old_facts.NO_STATUS_COMPANY: {},
 	old_facts.FOUNDED_COMPANY: {data.YEAR: (0, 1)},
-	old_facts.HOLDING_COMPANY: {data.YEAR: (0, 0), data.YEAR + 1: (0, 0)},
+	old_facts.HOLDING_COMPANY: {data.YEAR: (0, 0)},
 }
+# The years taxed by received consideration, with the same values; the company without a status gets no row.
+RECEIVED = {old_facts.HOLDING_COMPANY: {old_facts.IST_YEAR: (0, 0)}}
 
 
 def run() -> None:
@@ -227,13 +229,15 @@ def regimes() -> list[str]:
 	problems: list[str] = []
 	for company, expected in REGIMES.items():
 		rows = frappe.get_doc("Company", company).tax_regimes
-		found = {
-			row.from_date.year: (int(row.small_business), int(row.permanent_extension))
-			for row in rows
-			if row.vat_taxation == "Agreed Consideration"
-		}
-		_expect(problems, f"{company}: tax regime by year", found, expected)
-		_expect(problems, f"{company}: rows of the tax regime", len(rows), len(expected))
+		received = RECEIVED.get(company, {})
+		for taxation, years in (("Agreed Consideration", expected), ("Received Consideration", received)):
+			found = {
+				row.from_date.year: (int(row.small_business), int(row.permanent_extension))
+				for row in rows
+				if row.vat_taxation == taxation
+			}
+			_expect(problems, f"{company}: years of {taxation}", found, years)
+		_expect(problems, f"{company}: rows of the tax regime", len(rows), len(expected) + len(received))
 	return problems
 
 

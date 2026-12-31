@@ -17,7 +17,9 @@ that day as its date of establishment, so its Steuernummer and its regime start 
 states its status for the year and the next. One more company holds a Steuernummer that ERP-Germany refuses on saving
 the company (district 000, written past the checks of 0.16.3), so that the move skips it, lists it and keeps its old
 values. A change of the tax office cannot be expressed in 0.16.3, which held one Steuernummer per kind without validity.
-Every number is invented.
+The holding is taxed by received consideration in the next year, and so is the
+company without a status: 0.16.3 has no table for it, so taxation_years() makes the one that a Steuerbote with
+Ist-Versteuerung per year held. Every number is invented.
 """
 
 import frappe
@@ -43,6 +45,8 @@ FOUNDED_COMPANY = "Steuerbote E2E Gründung GmbH"
 HOLDING_ESTABLISHED = "2019-03-01"
 FOUNDED_ON = f"{data.YEAR}-07-01"
 HOLDING_COMPANY = "Steuerbote E2E Holding GmbH"
+TAXATION_YEAR = "VAT Return Taxation Year"
+IST_YEAR = data.YEAR + 1
 
 
 def run() -> None:
@@ -55,7 +59,24 @@ def run() -> None:
 	holding()
 	refused_by_erp_germany()
 	status_of_the_companies()
+	taxation_years()
 	frappe.db.commit()
+
+
+def taxation_years() -> None:
+	"""The table VAT Return Taxation Year as a Steuerbote with the taxation per year in its VAT Return Settings held it,
+	without its DocType, as Frappe leaves it when the DocType goes: the next year bei Ist for a company that states its
+	Kleinunternehmer status and for the one that does not."""
+	frappe.db.sql_ddl(
+		f"create table if not exists `tab{TAXATION_YEAR}` (name varchar(140) primary key, parent varchar(140), "
+		"parenttype varchar(140), parentfield varchar(140), idx int, year int, taxation varchar(140))"
+	)
+	table = frappe.qb.DocType(TAXATION_YEAR)
+	frappe.qb.from_(table).delete().run()
+	for company in (HOLDING_COMPANY, NO_STATUS_COMPANY):
+		frappe.qb.into(table).columns(
+			"name", "parent", "parenttype", "parentfield", "idx", "year", "taxation"
+		).insert(company, company, "VAT Return Settings", "taxation_years", 1, IST_YEAR, "Ist").run()
 
 
 def shareholder_numbers() -> None:
