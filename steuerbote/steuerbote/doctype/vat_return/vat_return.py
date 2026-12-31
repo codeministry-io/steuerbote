@@ -42,6 +42,7 @@ gives these hints anew when it has finished; the return does not change while it
 
 import re
 from collections.abc import Collection, Iterable
+from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -328,6 +329,10 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		catalogue = ustva.catalogue_for(year)
 		self._take_bases(self._stored_kennzahlen())
 		overrides = _read_rows(bridge.overrides_of, self.kennzahlen, catalogue)
+		unsettled = unsettled_taxation_hints(self.company, period)
+		if unsettled:
+			self._hold_without_taxation(unsettled, catalogue, overrides)
+			return
 		mapping = mapping_for(self.company, year)
 		require_mapping_of_the_taxation(self.company, mapping.taxation, year)
 		ledger = VatLedger.for_period(self.company, period)
@@ -384,6 +389,26 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			self._correction_hints(),
 		)
 		self.set("hints", bridge.hint_rows(hints))
+		self._save_calculated()
+
+	def _hold_without_taxation(
+		self,
+		hints: list[plausibility.Hint],
+		catalogue: ReadOnlyMapping[str, ustva.Kennzahl],
+		overrides: ReadOnlyMapping[str, bridge.Override],
+	) -> None:
+		"""Berechnen where the tax regime does not say whether the year is taxed by agreed or by received consideration
+		(§ 16 Abs. 1 Satz 1, § 20 UStG): the return keeps the overrides of its user and says why it holds, but gets no
+		amount of the ledger, since those of either taxation would be a guess. No remark lifts the hold
+		(_require_the_taxation_of_the_year)."""
+		self.taxation = ""
+		for table in (*FINDINGS, RECONCILIATION):
+			self.set(table, [])
+		self.set("kennzahlen", bridge.override_rows(catalogue, overrides))
+		self.set("hints", bridge.hint_rows(hints))
+		self._save_calculated()
+
+	def _save_calculated(self) -> None:
 		self._set_ready()
 		self.accounts_without_number = len(accounts_without_number(self.company))
 		self.flags.calculating = True
@@ -613,6 +638,20 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 		calculated again first."""
 		year = cint(self.year)
 		of_the_year = company_identity.year_taxation(self.company, year)
+		start = self._chosen_period(year).start
+		if company_identity.regime(self.company, start) is None:
+			frappe.throw(
+				_(company_identity.REGIME_UNKNOWN).format(self.company, formatdate(start)),
+				company_identity.TaxationUnsettled,
+				title=_("VAT Return"),
+			)
+		if any(row.code in obligations.UNSETTLED_TAXATION for row in self.hints):
+			frappe.throw(
+				_(
+					"{0} was calculated while the tax regime of the company did not settle the taxation of {1}, so it holds no Kennzahlen: calculate it again."
+				).format(self.name, year),
+				title=_("VAT Return"),
+			)
 		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
 			taxation = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
 			require_mapping_of_the_taxation(
@@ -1008,6 +1047,16 @@ def period_regime(company: str, period: ustva.Period) -> obligations.PeriodRegim
 	if regime is None:
 		return None
 	return obligations.PeriodRegime(regime.received_consideration, regime.permanent_extension)
+
+
+def unsettled_taxation_hints(company: str, period: ustva.Period) -> list[plausibility.Hint]:
+	"""Why no return of the period can be computed by the tax regime of the company: it is unknown on the first day of
+	the period, or it changes between agreed and received consideration within the year; empty where it is settled."""
+	if period_regime(company, period) is None:
+		return obligations.regime_hints(period, None)
+	if company_identity.settled_taxation(company, period.year) is None:
+		return [obligations.mixed_taxation_hint(period.year)]
+	return []
 
 
 def has_dauerfrist(company: str, period: ustva.Period) -> bool:

@@ -450,6 +450,13 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		calculated again first."""
 		year = cint(self.year)
 		of_the_year = company_identity.year_taxation(self.company, year)
+		for finding in regime_findings(self.company, year, company_identity.year_regime(self.company, year)):
+			if finding.code == UNKNOWN_REGIME:
+				frappe.throw(
+					_(finding.template).format(*finding.values),
+					company_identity.TaxationUnsettled,
+					title=_("Annual VAT Return"),
+				)
 		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
 			mapping = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
 			require_mapping_of_the_taxation(self.company, Taxation(mapping or Taxation.SOLL), year)

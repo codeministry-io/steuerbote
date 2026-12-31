@@ -60,6 +60,21 @@ class PeriodRegime:
 	permanent_extension: bool = False
 
 
+def mixed_taxation_hint(year: int) -> Hint:
+	"""The error of a year whose regime names agreed and received consideration: the permission of § 20 UStG covers the
+	whole calendar year (UStAE 20.1 Abs. 1 Satz 4), so no Voranmeldung of the year is computed."""
+	return Hint(
+		Code.TAXATION_MIXED,
+		f"Die Besteuerung des Unternehmens wechselt innerhalb von {year} zwischen vereinbarten und vereinnahmten "
+		"Entgelten. Die Gestattung nach § 20 UStG gilt immer für das ganze Kalenderjahr (UStAE 20.1 Abs. 1 Satz 4), "
+		f"deshalb berechnet Steuerbote für {year} keine Voranmeldung. {MAINTAIN_REGIME}",
+	)
+
+
+# The hints of a return that Berechnen left without Kennzahlen, since the regime does not say how its year is taxed.
+UNSETTLED_TAXATION = (Code.REGIME_UNKNOWN, Code.TAXATION_MIXED)
+
+
 def regime_hints(
 	period: Period, regime: PeriodRegime | None, sondervorauszahlung: Decimal = ZERO
 ) -> list[Hint]:
