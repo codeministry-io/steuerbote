@@ -299,6 +299,22 @@ class RoundedShareTest(TestCase):
 		checks, _rows = checked((part,), pair("PE-2", "RE-1", "0.01"))
 		self.assertTrue(checks[0].passed)
 
+	def test_a_part_paid_back_is_expected_to_take_its_share_back(self):
+		"""119.00 of an invoice whose payments moved 100.00 go back to the customer: 19.00 of the tax with them, and never
+		more than was moved."""
+		for transferred, expected in (("100.00", "-19.00"), ("10.00", "-10.00")):
+			with self.subTest(transferred=transferred):
+				back = receipt(
+					"PE-2", "RE-1", "-119.00", {"1766": "190.00"}, {"1766": transferred}, settles=False
+				)
+				_checks, rows = checked((back,), pair("PE-2", "RE-1", expected))
+				self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d(expected), d(expected)),))
+
+	def test_a_part_of_a_credit_note_is_expected_to_move_its_share(self):
+		note = receipt("PE-2", "GS-1", "-119.00", {"1766": "-190.00"}, settles=False)
+		_checks, rows = checked((note,), pair("PE-2", "GS-1", "-19.00"))
+		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("-19.00"), d("-19.00")),))
+
 	def test_a_settling_payment_after_moves_beyond_the_tax_is_expected_to_take_them_back(self):
 		paid = receipt("PE-2", "RE-1", "595.00", {"1766": "190.00"}, {"1766": "200.00"})
 		checks, rows = checked((paid,), pair("PE-2", "RE-1", "95.00"))
