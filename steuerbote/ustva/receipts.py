@@ -15,13 +15,13 @@ does not reference belongs to none.
 The move expected per payment, invoice and rate:
 
 - a payment that does not settle the invoice moves the tax share of the amount allocated to it,
-  amount * rate / (100 + rate), rounded to cents half up (rounding.tax_share_of_payment);
+  amount * rate / (100 + rate), rounded to cents half up;
 - the payment that settles it moves the rest of the tax not yet due of the invoice, its tax on the account not yet due
   after its credit notes less its earlier moves, so that the moves of an invoice add up to its tax on the cent.
 
 They are compared on the cent, without tolerance, whatever the tolerance per voucher of the settings. The share is
 rounded to cents half up: no primary source names a rounding of the share (keine Primärquelle; Annahme des Betreibers,
-vorläufig, see rounding.tax_share_of_payment), and the rest on the settling payment keeps the moves of an invoice at
+vorläufig; ERP-Germany computes it, erp_germany.vat_share), and the rest on the settling payment keeps the moves of an invoice at
 its tax. The share takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an
 invoice whose every part carries that rate: every account the invoice credits in the ledger
 (``Receipt.invoice_accounts``) is its account not yet due or a base account of the Verprobung of that account. A part
@@ -108,7 +108,7 @@ from decimal import Decimal
 from enum import IntEnum
 from types import MappingProxyType
 
-from steuerbote.ustva.calculation import CheckResult, Deviation, require_cents
+from steuerbote.ustva.calculation import CheckResult, Deviation, TaxOfPayment, require_cents
 from steuerbote.ustva.mapping import Mapping, Taxation
 from steuerbote.ustva.period import Period
 from steuerbote.ustva.rounding import (
@@ -116,7 +116,6 @@ from steuerbote.ustva.rounding import (
 	ZERO,
 	base_from_tax,
 	require_decimal,
-	tax_share_of_payment,
 	to_cents,
 )
 
@@ -418,9 +417,10 @@ def transfer_pairs(mapping: Mapping) -> tuple[TransferPair, ...]:
 
 
 def check_receipts(
-	receipts: Receipts, mapping: Mapping
+	receipts: Receipts, mapping: Mapping, tax_of_payment: TaxOfPayment
 ) -> tuple[tuple[CheckResult, ...], tuple[ReceiptCheck, ...]]:
-	"""The checks of the moves per rate and the moves per payment and invoice, see the module."""
+	"""The checks of the moves per rate and the moves per payment and invoice, see the module; ``tax_of_payment``
+	computes the move expected of a payment."""
 	pairs = transfer_pairs(mapping)
 	bases = _bases(mapping, pairs)
 	lines = _lines_by_invoice(receipts)
@@ -440,7 +440,9 @@ def check_receipts(
 				line for line in own if line.account == pair.not_due and line.add_deduct == DEDUCT
 			)
 			added = _sum(line for line in own if line.account in pair.due and line.add_deduct == ADD)
-			transfer = Transfer(pair.rate, pair.not_due, _expected(receipt, pair, bases), added)
+			transfer = Transfer(
+				pair.rate, pair.not_due, _expected(receipt, pair, bases, tax_of_payment), added
+			)
 			transfers.append(transfer)
 			found[pair.rate].append((pair, receipt, transfer, deducted))
 		moved = _sum_amounts(transfer.booked for transfer in transfers)
@@ -689,16 +691,24 @@ def _lines_by_invoice(receipts: Receipts) -> dict[tuple[str, str], list[Transfer
 
 
 def _expected(
-	receipt: Receipt, pair: TransferPair, bases: ReadOnlyMapping[str, frozenset[str]]
+	receipt: Receipt,
+	pair: TransferPair,
+	bases: ReadOnlyMapping[str, frozenset[str]],
+	tax_of_payment: TaxOfPayment,
 ) -> Decimal | None:
-	"""The move of a payment for the rate of ``pair``, see the module."""
-	if receipt.settles:
-		return to_cents(
-			receipt.invoice_tax[pair.not_due] - receipt.transferred_before.get(pair.not_due, ZERO)
-		)
-	if len(receipt.invoice_tax) != 1 or _other_part(receipt, bases):
+	"""The move of a payment for the rate of ``pair``, see the module. A share beyond what the earlier moves left of the
+	tax of the invoice, which the function refuses, is expected as what they left: whatever else the payment moves is a
+	deviation."""
+	if not receipt.settles and (len(receipt.invoice_tax) != 1 or _other_part(receipt, bases)):
 		return None
-	return tax_share_of_payment(receipt.allocated, pair.rate)
+	tax = receipt.invoice_tax[pair.not_due]
+	transferred = receipt.transferred_before.get(pair.not_due, ZERO)
+	try:
+		return tax_of_payment(
+			receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=receipt.settles
+		)
+	except ValueError:
+		return to_cents(tax - transferred)
 
 
 def _bases(mapping: Mapping, pairs: Iterable[TransferPair]) -> ReadOnlyMapping[str, frozenset[str]]:

@@ -41,7 +41,7 @@ gives these hints anew when it has finished; the return does not change while it
 """
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
@@ -53,7 +53,7 @@ from frappe.core.doctype.file.utils import get_content_hash
 from frappe.model.document import Document
 from frappe.utils import cint, escape_html, fmt_money, formatdate, getdate
 
-from steuerbote import invoices, prior_filings, ustva, zm_sources
+from steuerbote import invoices, prior_filings, ustva, vat_share, zm_sources
 from steuerbote.elster import ustva_xml
 from steuerbote.eric import datenart as eric_datenart
 from steuerbote.ledger import (
@@ -1146,9 +1146,16 @@ def _calculated(
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
 			receipts=payments_received(settings, mapping, period, ledger),
+			tax_of_payment=tax_of_payment_for(mapping),
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
+
+
+def tax_of_payment_for(mapping: ustva.Mapping) -> Callable[..., Decimal] | None:
+	"""The function of ERP-Germany that computes the tax of a payment, for a mapping bei Ist; Soll needs none, so an
+	ERP-Germany without it only stops the returns that would compute with it (steuerbote/vat_share.py)."""
+	return vat_share.tax_of_payment() if mapping.taxation is ustva.Taxation.IST else None
 
 
 def payments_received(

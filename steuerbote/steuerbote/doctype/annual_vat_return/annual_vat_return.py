@@ -77,6 +77,7 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	require_mapping_of_the_taxation,
 	settings_for,
 	statutory_tax_of,
+	tax_of_payment_for,
 )
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import xml_errors
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
@@ -125,7 +126,14 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 			vouchers = load_vouchers(self.company, lines, mapping)
 			receipts = ustjahr_sources.year_receipts(self.company, year, mapping)
 			result = calculation.calculate(
-				lines, annual_split, manual, tolerance, vouchers, statutory_tax, receipts
+				lines,
+				annual_split,
+				manual,
+				tolerance,
+				vouchers,
+				statutory_tax,
+				receipts,
+				tax_of_payment_for(mapping),
 			)
 			result, released = _released(self.company, result, lines, mapping, year)
 			periods = bridge.year_periods(

@@ -9,6 +9,7 @@ Jeder Betrag einer Meldung kommt aus dem Kern: Kennzahlen, Rundung, die Summen d
 | Modul | Aufgabe |
 |---|---|
 | `steuerbote/ledger.py` | liest das Hauptbuch eines Zeitraums als Buchungszeilen des Kerns, die Buchungen mit Zeitpunkt des Eintrags und Leistungsdatum der Ausgangsrechnung (`load_bookings`) und die Namen und Bezeichnungen von Konten, mit Frappe |
+| `steuerbote/vat_share.py` | sucht in ERP-Germany die Funktion, die bei Ist-Versteuerung den Steueranteil einer Zahlung berechnet (`erp_germany.vat_share.tax_of_payment`), und gibt sie dem Kern (`ustva/calculation.py`, `ustva/receipts.py`) mit; ein ERP-Germany ohne sie wird mit einer klaren Meldung abgelehnt |
 | `steuerbote/vat_periods.py` | ordnet die Buchungen nach den Einstellungen und den Abgaben den Voranmeldungszeiträumen zu (`VatLedger`), für Voranmeldung, Bericht „UStVA Kennzahlen“, Umsatzsteuererklärung und Einrichtung, mit Frappe; die Regeln rechnet `steuerbote/ustva/assignment.py`, siehe [Zuordnung zum Voranmeldungszeitraum](#zuordnung-zum-voranmeldungszeitraum) |
 | `vat_return/late.py` | die Zeilen der Tabelle „Nach der Abgabe geändert“ und was eine abgegebene Meldung über ihren Zeitraum sagt, ohne Frappe |
 | `steuerbote/invoices.py` | liest die eingereichten Rechnungen eines Zeitraums als Rechnungszeilen für die Hinweise und bei Ist-Versteuerung die Zahlungen der Kunden mit der Umbuchung der Steuer und die offenen Posten (`load_receipts`, `open_sales_invoices`, `not_due_balances`), nur lesend, mit Frappe |

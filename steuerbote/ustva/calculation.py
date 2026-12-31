@@ -105,7 +105,7 @@ other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of
 under Soll.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -143,6 +143,11 @@ if TYPE_CHECKING:
 
 # Vouchers are keyed "<voucher type>:<name>", as the caller reads the ledger; bei Ist a payment received moves the tax.
 PAYMENT_ENTRY = "Payment Entry:"
+
+# The tax a payment carries (erp_germany.vat_share.tax_of_payment): of an amount and a rate in percent, with the ``tax``
+# of the invoice, what its earlier payments ``transferred`` of it, and whether the payment ``settles`` the invoice;
+# ValueError where the amount would carry more than is left of the tax.
+type TaxOfPayment = Callable[..., Decimal]
 
 # Leaves room for books that round a document's tax differently, half to even or per item.
 TOLERANCE_PER_VOUCHER = CENT
@@ -383,6 +388,7 @@ def calculate(
 	statutory_tax: StatutoryTax = DEFAULT_STATUTORY_TAX,
 	taxes: ReadOnlyMapping[str, Decimal] | None = None,
 	receipts: Receipts | None = None,
+	tax_of_payment: TaxOfPayment | None = None,
 ) -> UstvaResult:
 	"""Aggregate the ledger into Kennzahlen, derive the taxes the form derives, and balance Kennzahl 83.
 
@@ -407,12 +413,15 @@ def calculate(
 
 	``receipts`` are the payments received of the period with the rows of their tables of taxes. Bei Ist they are
 	needed, their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts), and the cases
-	that wait for a source are named (receipts.find_cases); under Soll there are none to give.
+	that wait for a source are named (receipts.find_cases); under Soll there are none to give. ``tax_of_payment`` is the
+	function of ERP-Germany that computes the tax of a payment, which the caller looks up; the core has none of its own.
 	"""
 	if mapping.taxation is Taxation.IST and receipts is None:
 		raise ValueError("bei Ist calculate needs the payments received of the period")
 	if mapping.taxation is not Taxation.IST and receipts is not None:
 		raise ValueError("the payments received are only for Ist")
+	if receipts is not None and tax_of_payment is None:
+		raise ValueError("bei Ist calculate needs the function that computes the tax of a payment")
 	tolerance = _require_tolerance(tolerance)
 	statutory_tax = StatutoryTax(statutory_tax)
 	catalogue = mapping.catalogue
@@ -452,11 +461,11 @@ def calculate(
 	receipt_rows: tuple[ReceiptCheck, ...] = ()
 	ist_cases: tuple[IstCase, ...] = ()
 	moving: frozenset[str] = frozenset()
-	if receipts is not None:
+	if receipts is not None and tax_of_payment is not None:
 		# receipts.py builds on the results of this module, so it is imported where it is needed.
 		from steuerbote.ustva.receipts import check_receipts, find_cases, transfer_pairs
 
-		receipt_checks, receipt_rows = check_receipts(receipts, mapping)
+		receipt_checks, receipt_rows = check_receipts(receipts, mapping, tax_of_payment)
 		moving = _moving_payments(ledger, transfer_pairs(mapping))
 		ist_cases = find_cases(receipts, mapping, ledger.postings())
 	checks = tuple(

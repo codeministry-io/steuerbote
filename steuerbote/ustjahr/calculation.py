@@ -80,6 +80,7 @@ from steuerbote.ustva.calculation import (
 	CheckResult,
 	LedgerLine,
 	StatutoryTax,
+	TaxOfPayment,
 	UstvaResult,
 	booked_taxes,
 	require_cents,
@@ -240,6 +241,7 @@ def calculate(
 	vouchers: ReadOnlyMapping[str, Voucher] | None = None,
 	statutory_tax: StatutoryTax = StatutoryTax.FROM_BASE,
 	receipts: Receipts | None = None,
+	tax_of_payment: TaxOfPayment | None = None,
 ) -> AnnualResult:
 	"""The fields of the annual return from the ledger lines of the year, the split and the lines by hand.
 
@@ -250,7 +252,7 @@ def calculate(
 	``receipts`` are the payments received in the year for a mapping bei Ist-Versteuerung, as the Voranmeldung takes
 	them for its period (steuerbote/ustva/receipts.py): the year takes the Entgelte received in it (§ 13 Abs. 1 Nr. 1
 	Buchst. b UStG), derived from the tax its payments moved to the due accounts, and its run over the year checks
-	them; under Soll there are none.
+	them with ``tax_of_payment``, the function of ERP-Germany for the tax of a payment; under Soll there are none.
 	"""
 	lines = tuple(lines)
 	manual = tuple(manual)
@@ -275,7 +277,9 @@ def calculate(
 			kennzahlen[assignment.field] = assignment.kennzahl
 		_add(balances, line.account_number, balance)
 	for element, group in groups.items():
-		run = calculate_ustva(group, split.mapping, tolerance=tolerance, receipts=receipts)
+		run = calculate_ustva(
+			group, split.mapping, tolerance=tolerance, receipts=receipts, tax_of_payment=tax_of_payment
+		)
 		_add_run(ledger, split, _targets(split, element, kennzahlen[element]), run)
 	for line_by_hand in manual:
 		_add(by_hand, _manual_field(catalogue, line_by_hand).element, line_by_hand.amount)
@@ -286,6 +290,7 @@ def calculate(
 		vouchers=vouchers,
 		statutory_tax=statutory_tax,
 		receipts=receipts,
+		tax_of_payment=tax_of_payment,
 	)
 	_add_derived(ledger, split, year)
 	booked = _booked(split, lines, vouchers) if statutory_tax is StatutoryTax.AS_BOOKED else {}

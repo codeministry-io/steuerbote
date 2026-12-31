@@ -50,6 +50,7 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	payments_received,
 	payments_received_between,
 	settings_for,
+	tax_of_payment_for,
 )
 from steuerbote.steuerbote.report.e_bilanz_positionen.rows import REVENUE
 from steuerbote.suppliers import load_vouchers
@@ -145,6 +146,7 @@ def period_runs(
 			vouchers=load_vouchers(company, lines, mapping),
 			statutory_tax=statutory_tax,
 			receipts=payments_received(settings, mapping, period, ledger),
+			tax_of_payment=tax_of_payment_for(mapping),
 		)
 	return runs
 

@@ -39,6 +39,7 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	require_mapping_of_the_taxation,
 	settings_for,
 	statutory_tax_of,
+	tax_of_payment_for,
 )
 from steuerbote.steuerbote.report.ustva_kennzahlen import comparison
 from steuerbote.steuerbote.report.ustva_kennzahlen.attribution import (
@@ -225,6 +226,7 @@ def _calculate(
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
 			receipts=payments_received(settings, mapping, period, ledger),
+			tax_of_payment=tax_of_payment_for(mapping),
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
