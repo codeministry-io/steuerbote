@@ -17,8 +17,11 @@ write and the notes for the operator:
   comes from the row of the year in the Annual Filing Years; a year without one gets no row, so the regime stays
   unknown, and a note lists the year as to be recorded. The Dauerfristverlängerung comes from the row of the year of
   the VAT Return Settings; without one it is none, as 0.16 read a missing row, unless an earlier row had it, which
-  0.16 itself called not recorded: then the year is to be recorded as well. Taxation by agreed consideration is the
-  only one 0.16 knew. Each value that does not stand in an old row, a Dauerfristverlängerung read from a missing row
+  0.16 itself called not recorded: then the year is to be recorded as well. The taxation comes from the row of the
+  year in the table VAT Return Taxation Year (Soll or Ist, § 20 UStG), which only a site has whose VAT Return Settings
+  held it per year; a year without a row was taxed by agreed consideration. A year bei Ist that gets no row for want
+  of another value is named as such; one whose rows contradict each other gets none, and one the company taxes
+  otherwise is a conflict. Each value that does not stand in an old row, a Dauerfristverlängerung read from a missing row
   or the taxation of a company without VAT Return Settings, is derived, and a note says so. The year of the
   establishment starts on its day; a year before it gets no row.
 - The rows are closed calendar years, so a note names the first day after them without a regime, or the first day of
@@ -43,6 +46,8 @@ ALL_TAXES = "All Taxes"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
 AGREED_CONSIDERATION = "Agreed Consideration"
+RECEIVED_CONSIDERATION = "Received Consideration"
+TAXATIONS = {"Soll": AGREED_CONSIDERATION, "Ist": RECEIVED_CONSIDERATION}
 MANAGING_DIRECTOR = "Managing Director"
 NATURAL_PERSON = "Natural Person"
 SOLE_REPRESENTATION = "Sole Representation"
@@ -68,6 +73,8 @@ ANNUAL_FIELDS = {
 CONFLICT = "conflict"
 VAT_ID_KEPT = "vat id kept"
 TO_RECORD = "to record"
+RECEIVED_TO_RECORD = "received consideration to record"
+CONTRADICTORY_TAXATION = "contradictory taxation"
 OPEN_FROM = "open from"
 OPEN_BEFORE_FIRST = "open before the first row"
 DERIVED = "derived"
@@ -95,6 +102,17 @@ class Note:
 			return (
 				f"{company}: {self.target}{year} to be recorded on the company: Steuerbote held no {self.detail} for the "
 				"year, so its regime stays unknown and each filing of the year says so."
+			)
+		if self.kind == RECEIVED_TO_RECORD:
+			return (
+				f"{company}: Steuerbote taxed the year of {self.target}{year} by the consideration received (Ist-Versteuerung, "
+				f"§ 20 UStG). Choose {RECEIVED_CONSIDERATION} in the row to be recorded, which the form does not preset."
+			)
+		if self.kind == CONTRADICTORY_TAXATION:
+			return (
+				f"{company}: {self.target}{year} to be recorded on the company: the VAT Return Settings held no single "
+				"taxation for the year, Soll or Ist, so Steuerbote writes none. The permission of the Finanzamt (§ 20 "
+				"UStG) says which one holds."
 			)
 		if self.kind == OPEN_FROM:
 			return (
@@ -135,6 +153,8 @@ class Old:
 	annual: Row | None = None
 	years: Sequence[Row] = ()
 	prepayments: Sequence[Row] = ()
+	taxations: Sequence[Row] = ()
+	"""The taxation per calendar year, Soll or Ist, of a site whose VAT Return Settings held it."""
 	directors: Sequence[Row] = ()
 	shareholders: Sequence[Row] = ()
 	establishments: Sequence[Row] = ()
@@ -407,32 +427,40 @@ def _regime_rows(old: Old, target: Target, result: Plan) -> None:
 		for row in old.prepayments
 		if row.get("year")
 	}
+	taxations = _taxations(old)
+	present = list(target.tables.get("tax_regimes") or ())
 	wanted: dict[int, dict[str, object]] = {}
 	established = old.established
-	years = sorted(set(small) | set(extended) | {int(found) for found in old.filing_years if found})
+	years = sorted(
+		set(small) | set(extended) | set(taxations) | {int(found) for found in old.filing_years if found}
+	)
 	before = [year for year in years if established is not None and year < established.year]
 	if before:
 		result.notes.append(Note(BEFORE_ESTABLISHMENT, "tax_regimes", before[0]))
 	for year in years:
 		if year in before:
 			continue
+		if year in taxations and taxations[year] is None:
+			result.notes.append(Note(CONTRADICTORY_TAXATION, "tax_regimes", year))
+			continue
 		if year not in small:
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, SMALL_BUSINESS_ROW))
+			_keep_the_taxation(year, taxations.get(year), present, result)
 			continue
 		if year not in extended and _carried(extended, year):
 			result.notes.append(Note(TO_RECORD, "tax_regimes", year, EXTENSION_ROW))
+			_keep_the_taxation(year, taxations.get(year), present, result)
 			continue
 		start = date(year, 1, 1)
 		wanted[year] = {
 			"from_date": established if established is not None and established > start else start,
 			"to_date": date(year, 12, 31),
 			"small_business": int(small[year]),
-			"vat_taxation": AGREED_CONSIDERATION,
+			"vat_taxation": taxations.get(year, AGREED_CONSIDERATION),
 			"permanent_extension": int(extended.get(year, False)),
 		}
 	if not wanted:
 		return
-	present = list(target.tables.get("tax_regimes") or ())
 	if not present:
 		result.rows["tax_regimes"] = list(wanted.values())
 		for year in wanted:
@@ -443,11 +471,50 @@ def _regime_rows(old: Old, target: Target, result: Plan) -> None:
 		return
 	for year, row in wanted.items():
 		covering = next((found for found in present if _covers(found, date(year, 1, 1))), None)
-		if covering is None or any(
-			_regime_value(covering, key) != row[key]
-			for key in ("small_business", "vat_taxation", "permanent_extension")
+		if (
+			covering is None
+			or any(
+				_regime_value(covering, key) != row[key]
+				for key in ("small_business", "vat_taxation", "permanent_extension")
+			)
+			or (year in taxations and _taxed_otherwise(present, year, taxations[year]))
 		):
 			result.notes.append(Note(CONFLICT, "tax_regimes", year))
+
+
+def _taxations(old: Old) -> dict[int, str | None]:
+	"""The taxation of ERP-Germany per year the VAT Return Settings held one for; None where their rows contradict each
+	other or name none."""
+	held: dict[int, set[str | None]] = {}
+	for row in old.taxations:
+		if row.get("year"):
+			held.setdefault(int(row["year"]), set()).add(TAXATIONS.get(_text(row.get("taxation"))))
+	return {year: next(iter(found)) if len(found) == 1 else None for year, found in held.items()}
+
+
+def _keep_the_taxation(year: int, taxation: str | None, present: Sequence[Row], result: Plan) -> None:
+	"""The notes on the taxation Steuerbote held for a year that gets no row: a conflict where the company taxes it
+	otherwise, else, where the company has no row for the year, that it is one bei Ist."""
+	if taxation is None:
+		return
+	if _taxed_otherwise(present, year, taxation):
+		result.notes.append(Note(CONFLICT, "tax_regimes", year))
+	elif taxation == RECEIVED_CONSIDERATION and not _of_the_year(present, year):
+		result.notes.append(Note(RECEIVED_TO_RECORD, "tax_regimes", year))
+
+
+def _taxed_otherwise(present: Sequence[Row], year: int, taxation: str | None) -> bool:
+	return any(_regime_value(row, "vat_taxation") != taxation for row in _of_the_year(present, year))
+
+
+def _of_the_year(rows: Sequence[Row], year: int) -> list[Row]:
+	"""The rows of the tax regime that hold on any day of the year."""
+	found = []
+	for row in rows:
+		first, last = _day(row.get("from_date")), _day(row.get("to_date"))
+		if first is not None and first.year <= year and (last is None or last.year >= year):
+			found.append(row)
+	return found
 
 
 def _open_from(old: Old, rows: Sequence[Row], result: Plan) -> None:

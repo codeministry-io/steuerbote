@@ -37,8 +37,8 @@ outside Steuerbote, written as stored, whose Umsatzerl√∂se its Umsatzsteuererkl√
 sales.
 
 A ninth company is bei Ist-Versteuerung, made after every other record so that their naming series stay as they were:
-SKR03 accounts with the output tax not yet due and due, VAT Return Settings with the row Ist of the year and of the
-year of the latest form under Taxation per Year, the mapping of "Vorgaben laden", which takes the defaults bei Ist, a
+SKR03 accounts with the output tax not yet due and due, a tax regime in ERP-Germany by received consideration in the
+year and in the year of the latest form, VAT Return Settings, the mapping of "Vorgaben laden", which takes the defaults bei Ist, a
 sale in September with its tax on the account not yet due and its payment in October, which moves the tax to the due
 account in its table of taxes, and the VAT Returns of both months, calculated.
 """

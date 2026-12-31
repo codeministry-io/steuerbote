@@ -56,6 +56,7 @@ ANNUAL_FIELDS = (
 CHILDREN = {
 	"years": ("Annual Filing Year", ANNUAL_SETTINGS, ("year", "kleinunternehmer")),
 	"prepayments": ("VAT Return Prepayment", VAT_SETTINGS, ("year", "dauerfristverlaengerung")),
+	"taxations": ("VAT Return Taxation Year", VAT_SETTINGS, ("year", "taxation")),
 	"directors": (
 		"Annual Filing Director",
 		ANNUAL_SETTINGS,
@@ -239,12 +240,20 @@ def _stop(sentence: str) -> None:
 def _report(plans: dict[str, identity_move.Plan]) -> None:
 	"""The notes of the move, the years to be recorded first and as one block."""
 	notes = [(company, note) for company, plan in plans.items() for note in plan.notes]
-	first = (identity_move.TO_RECORD, identity_move.OPEN_FROM)
-	to_record = [(company, note) for kind in first for company, note in notes if note.kind == kind]
+	years = (
+		identity_move.TO_RECORD,
+		identity_move.RECEIVED_TO_RECORD,
+		identity_move.CONTRADICTORY_TAXATION,
+	)
+	first = (*years, identity_move.OPEN_FROM)
+	to_record = [(company, note) for company, note in notes if note.kind in years]
+	to_record += [(company, note) for company, note in notes if note.kind == identity_move.OPEN_FROM]
 	if to_record:
 		click.echo(TO_RECORD_HEAD)
 		for company, note in to_record:
 			click.echo("  " + note.text(company))
+			if note.kind == identity_move.CONTRADICTORY_TAXATION:
+				frappe.log_error("Steuerbote: identity moved to ERP-Germany", note.text(company))
 	for company, note in notes:
 		if note.kind in first:
 			continue
@@ -453,7 +462,7 @@ def old_identity(company: str) -> identity_move.Old:
 	for doctype in FILING_DOCUMENTS:
 		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
 			filing_years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
-	years = [row.get("year") for row in children["years"]] + filing_years
+	years = [row.get("year") for key in ("years", "taxations") for row in children[key]] + filing_years
 	for doctype in DATED:
 		if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "year"):
 			years += frappe.get_all(doctype, filters={"company": company}, pluck="year")
