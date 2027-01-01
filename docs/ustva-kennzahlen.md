@@ -1609,7 +1609,7 @@ Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf ausl
 | 8 | Buchung auf 1390 (SKR04 1490) |
 | 9 | Skonto oder Erlösschmälerung: Abzug im Zahlungsbeleg oder Buchung auf einem solchen Konto |
 | 10 | Forderungsverlust |
-| 11 | Überzahlung einer Rechnung |
+| 11 | Überzahlung einer Rechnung, auch wenn eine Zahlung die ganze Rechnung ausgleicht und eine Gutschrift dazu offen lässt |
 | 12 | Gutschrift auf eine schon bezahlte Rechnung oder Erstattung an einen Kunden |
 | 13 | Teilzahlung auf eine Rechnung mit mehr als einem Steuersatz oder mit einem Teil ohne nicht fällige Steuer neben ihrem Satz: jedes Konto, das die Rechnung im Haben bebucht, außer ihrem nicht fälligen Konto und den Erlöskonten seiner Verprobung, etwa ein steuerfreier, nicht steuerbarer Umsatz oder einer in Kz 41 oder 21 |
 | 14 | entfallen: Eine Teilzahlung, deren Steueranteil nicht auf den Cent aufgeht, bucht ihn kaufmännisch gerundet um; die Nummer bleibt frei, damit die folgenden ihre Bedeutung behalten |
@@ -1618,7 +1618,7 @@ Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf ausl
 | 17 | Zahlung in der Rechnung selbst (`is_pos`) |
 | 18 | Ausbuchung in der Rechnung (`write_off_amount`) |
 | 19 | aufgehobene Zuordnung (Unreconcile Payment) |
-| 20 | Zahlung als Journalbuchung auf eine Ausgangsrechnung |
+| 20 | Zahlung als Journalbuchung auf eine Ausgangsrechnung, auch die Verrechnung eines Teils einer Gutschrift oder der Gutschrift zu einer anderen Rechnung; keiner ist die Verrechnung einer ganzen Gutschrift mit ihrer eigenen Rechnung, siehe unten |
 | 21 | Zeile einer Umbuchung, die nicht genau eine der Rechnungen des Zahlungsbelegs als eigenes Wort nennt |
 | 22 | Zeile der Steuertabelle eines Zahlungsbelegs außerhalb der Form der Umbuchung, oder „Deduct“ und „Add“ einer Rechnung und eines Satzes mit verschiedenen Beträgen |
 | 23 | Ausgangsrechnung mit Rundungsausgleich |
@@ -1626,6 +1626,10 @@ Dazu nennen die Vorgaben bei Ist je Konto den Fall, den eine Buchung darauf ausl
 | 25 | Buchung auf einem Konto der unentgeltlichen Wertabgaben oder der Sachbezüge (§ 3 Abs. 1b und 9a UStG) |
 
 Ein Zahlungsbeleg, der im Zeitraum seiner Zahlung vor dessen Abgabe storniert wird, hinterlässt wie jeder stornierte Beleg nichts: keine Umbuchung und keinen dieser Fälle, auch wenn er stehend einen genannt hätte, etwa mit einem Abzug, einem nicht zugeordneten Betrag oder in fremder Währung.
+
+Eine Gutschrift führt in ERPNext 16 als Vorgabe einen eigenen offenen Betrag („Update Outstanding for Self“). Ein Zahlungsbeleg, der die Rechnung und ihre Gutschrift zusammen ausgleicht, bucht die Steuer beider um, die der Gutschrift mit negativem Betrag: 1.190 € Rechnung und −119 € Gutschrift ergeben 190 € und −19 €, zusammen 171 € aus 1.071 € Zahlung. Verrechnet der Zahlungsabgleich von ERPNext die ganze Gutschrift mit ihrer Rechnung, entsteht eine Journalbuchung ohne Geld; sie ist keine Zahlung, und die Gutschrift mindert von da an die Steuer der Rechnung. Ohne eigenen offenen Betrag mindert sie die Steuer der Rechnung ab ihrem Buchungsdatum.
+
+Was ein stornierter Zahlungsbeleg von einer Rechnung abgezogen hat, zählt nicht, auch nicht mit „Unveränderliches Hauptbuch aktivieren“, wo ERPNext die Gegenbuchung erst am Tag der Stornierung bucht: Wird er mit seinem alten Datum neu erfasst, ist die Rechnung davor offen.
 
 **Was gleich bleibt.** Korrekturen, Zeilen von Hand, der Vorperiodenvergleich, die Folgerichtigkeit der Kennzahlen, die beobachteten Konten und die Hinweise, die nicht an der Zahlung hängen, arbeiten bei Ist wie bei Soll. Der Vordruck USt 1 A hat keine Angabe zur Art der Besteuerung; Datei für Mein ELSTER, Übermittlung über ERiC, Berichtigung (Kz 10) und Druckformat bleiben, wie sie sind. Die Zusammenfassende Meldung und die USt-IdNr.-Prüfung folgen § 18a Abs. 8 und § 18b UStG [I3], Dauerfristverlängerung, Sondervorauszahlung und Fristen § 18 UStG und §§ 46 bis 48 UStDV, die nicht nach der Art der Besteuerung unterscheiden. Die Umsatzsteuererklärung eines Jahres mit Ist gibt Kz 133 mit 2 an, siehe [Umsatzsteuererklärung](umsatzsteuererklaerung.md). Der Bericht „UStVA Kennzahlen“ zeigt hinter Kz 81 und 86 je Zahlungsbeleg und bezahlter Rechnung den Betrag, den er beiträgt.
 

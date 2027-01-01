@@ -16,7 +16,9 @@ lines, the vouchers of a period bei Ist are those its ledger lines hold (vat_per
 Kennzahlen take is checked in the period that reports it, a payment booked after the filing of its period included.
 """
 
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable
+from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -436,7 +438,14 @@ def load_receipts(
 	them every row of the tables of taxes of the Payment Entries that stand, the credit notes of the period with the
 	amount received on their invoice before them, and the Sales Invoices of the period with the facts of their cases.
 	One voucher is earlier than another on an invoice by the posting date of its Payment Ledger Entry against the
-	invoice, then by the time that entry was made.
+	invoice, then by the time that entry was made; what a cancelled voucher took off an invoice counts for nothing.
+
+	A credit note with an open amount of its own, which ERPNext 16 gives every new one (update_outstanding_for_self),
+	stands beside its invoice: a payment that settles both names both, each with its own tax, so that the tax of the note
+	counts once. Once a Journal Entry set the whole of it off against its invoice (_PaymentLedger.offsets), it lowers the
+	tax of the invoice, as a credit note without an open amount of its own does from its day on; that Journal Entry names
+	the credit note (``Receipt.offsets``) when it has no other row. The rest of an invoice, above which a payment is an
+	overpayment, is less the open amounts of its credit notes the payment does not take.
 
 	With ``reported``, the vouchers of the period of the Voranmeldung (VatLedger.reported_between): a voucher is in the
 	time when the ledger places one of its bookings there, so a payment booked after the filing of its period counts
@@ -458,10 +467,10 @@ def load_receipts(
 	taxes = _not_due_taxes(
 		[*invoices, *(note.name for rows in notes_of.values() for note in rows)], not_due_accounts
 	)
-	ledger = _PaymentLedger(invoices)
+	ledger = _PaymentLedger(invoices, notes_of)
 	moves = _moved(paying)
 	facts = {row.name: row for row in _sales_invoices(invoices)}
-	credited = _credited_accounts(invoices)
+	booked = _booked_accounts(invoices, {name for name, row in facts.items() if row.is_return})
 	deductions = _deductions(payments)
 	undone = _unreconciled(company, payments)
 
@@ -469,7 +478,7 @@ def load_receipts(
 		when = ledger.at(invoice, voucher)
 		tax = dict(taxes.get(invoice, {}))
 		for note in notes_of.get(invoice, ()):
-			if getdate(note.posting_date) <= when[0]:
+			if getdate(note.posting_date) <= when[0] and ledger.lowers(invoice, note.name, when):
 				for account, amount in taxes.get(note.name, {}).items():
 					if account in tax:
 						tax[account] += amount
@@ -488,13 +497,13 @@ def load_receipts(
 			allocated=allocated,
 			invoice_tax=tax,
 			transferred_before=moved,
-			settles=allocated >= before,
-			outstanding=before,
+			settles=allocated <= before if before < ZERO else allocated >= before,
+			outstanding=ledger.rest_before(invoice, voucher),
 			invoice_taxation=taxation_for(getdate(invoice_facts.posting_date).year),
 			invoice_before_start=invoice_facts.is_opening == "Yes"
 			or (books_start is not None and getdate(invoice_facts.posting_date) < books_start),
 			invoice_is_return=bool(invoice_facts.is_return),
-			invoice_accounts=credited.get(invoice, ()),
+			invoice_accounts=booked.get(invoice, ()),
 			**{"currency": invoice_currency, **known},
 		)
 
@@ -547,6 +556,8 @@ def load_receipts(
 			"payment": f"{_JOURNAL}:{journal.name}",
 			"party": party_label(journal.party, journal.party_name),
 		}
+		if journal.rows == 2:
+			known["offsets"] = ledger.offsets(journal.reference_name).get(journal.name, "")
 		receipts.append(receipt(journal, journal.reference_name, _cents(journal.credit), **known))
 	for journal in _journal_advances(company, reported):
 		receipts.append(
@@ -589,8 +600,8 @@ def open_sales_invoices(
 	yet due (the numbers ``not_due_accounts``) that are open on that day or still have tax on these accounts, by name;
 	it only reads.
 
-	Per invoice its tax per account not yet due after its credit notes up to the day, the tax its payments moved from
-	these accounts up to the day, and whether it is settled on the day (Payment Ledger Entry): the tax stays on
+	Per invoice its tax per account not yet due after its credit notes up to the day, the tax the payments of it and of
+	these credit notes moved from these accounts up to the day, and whether it is settled on the day (Payment Ledger Entry): the tax stays on
 	„Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr. 1080673), so a settled invoice keeps none."""
 	day = getdate(day)
 	taxes = _not_due_taxes_until(company, day, not_due_accounts)
@@ -611,12 +622,14 @@ def open_sales_invoices(
 				if account in tax_of[invoice]:
 					tax_of[invoice][account] += amount
 	invoices = sorted(tax_of)
-	paying = {name: row for name, row in _payments_of(invoices).items() if getdate(row.posting_date) <= day}
+	paid = _payments_of([*invoices, *sorted(notes)])
+	paying = {name: row for name, row in paid.items() if getdate(row.posting_date) <= day}
 	moved: dict[str, dict[str, Decimal]] = {}
-	for invoice, moves in _moved(paying).items():
+	for name, moves in _moved(paying).items():
+		invoice = notes.get(name, name)
 		for _payment, account, amount in moves:
 			moved.setdefault(invoice, {})[account] = moved.get(invoice, {}).get(account, ZERO) + amount
-	ledger = _PaymentLedger(invoices)
+	ledger = _PaymentLedger(invoices, {})
 	found = []
 	for invoice in invoices:
 		item = OpenInvoice(
@@ -714,7 +727,7 @@ def _cancelled_on(company: str) -> dict[str, date]:
 
 def _journal_receipts(company: str, reported: Reported) -> list:
 	"""The rows of submitted Journal Entries in the time (Reported.reads) that take an amount off a customer's Sales
-	Invoice."""
+	Invoice, each with the number of ``rows`` of its Journal Entry."""
 	journal = frappe.qb.DocType(_JOURNAL)
 	row = frappe.qb.DocType("Journal Entry Account")
 	customer = frappe.qb.DocType("Customer")
@@ -748,7 +761,18 @@ def _journal_receipts(company: str, reported: Reported) -> list:
 		.orderby(row.idx)
 		.run(as_dict=True)
 	)
-	return _in_time(reported, _JOURNAL, rows)
+	rows = _in_time(reported, _JOURNAL, rows)
+	if not rows:
+		return []
+	parents = frappe.get_all(
+		"Journal Entry Account",
+		filters={"parenttype": _JOURNAL, "parent": ["in", sorted({found.name for found in rows})]},
+		pluck="parent",
+	)
+	counts = Counter(parents)
+	for found in rows:
+		found.rows = counts[found.name]
+	return rows
 
 
 def _journal_advances(company: str, reported: Reported) -> list[frappe._dict]:
@@ -1096,9 +1120,10 @@ def _credit_notes_between(company: str, reported: Reported) -> list:
 
 def _received_before_notes(company: str, reported: Reported) -> list[CreditNote]:
 	"""The credit notes of the period, each with the amount received on its invoice before it: what Payment Entries and
-	Journal Entries took off the invoice in the Payment Ledger Entry."""
+	Journal Entries took off the invoice in the Payment Ledger Entry, without those that set off a credit note."""
 	notes = _credit_notes_between(company, reported)
-	ledger = _PaymentLedger(sorted({note.return_against for note in notes}))
+	invoices = sorted({note.return_against for note in notes})
+	ledger = _PaymentLedger(invoices, _credit_notes_of(invoices))
 	return [
 		CreditNote(
 			credit_note=f"Sales Invoice:{note.name}",
@@ -1141,9 +1166,9 @@ def _not_due_taxes(vouchers: list[str], accounts: Collection[str]) -> dict[str, 
 	return found
 
 
-def _credited_accounts(invoices: list[str]) -> dict[str, tuple[str, ...]]:
-	"""Per Sales Invoice the numbers of the accounts it credits, credit greater than debit, without cancelled entries:
-	its revenue, its charges and its tax, by number."""
+def _booked_accounts(invoices: list[str], returns: Collection[str]) -> dict[str, tuple[str, ...]]:
+	"""Per Sales Invoice the numbers of the accounts it credits, credit greater than debit, and per credit note
+	(``returns``) those it debits, without cancelled entries: its revenue, its charges and its tax, by number."""
 	if not invoices:
 		return {}
 	gl_entry = frappe.qb.DocType("GL Entry")
@@ -1167,7 +1192,8 @@ def _credited_accounts(invoices: list[str]) -> dict[str, tuple[str, ...]]:
 	)
 	found: dict[str, set[str]] = {}
 	for row in rows:
-		if _cents(row.credit) > _cents(row.debit):
+		credited = _cents(row.credit) - _cents(row.debit)
+		if (credited < ZERO) if row.voucher_no in returns else (credited > ZERO):
 			found.setdefault(row.voucher_no, set()).add((row.account_number or row.name).strip())
 	return {invoice: tuple(sorted(accounts)) for invoice, accounts in found.items()}
 
@@ -1206,15 +1232,22 @@ def _not_due_taxes_until(company: str, day: date, accounts: Collection[str]) -> 
 
 
 class _PaymentLedger:
-	"""The Payment Ledger Entries that stand against Sales Invoices: per invoice its own amount, and what its credit
-	notes, payments and Journal Entries take off it."""
+	"""The Payment Ledger Entries that stand against Sales Invoices and their credit notes (``notes_of``, per invoice):
+	per invoice its own amount, and what its credit notes, payments and Journal Entries take off it.
 
-	__slots__ = ("_entries",)
+	With „Unveränderliches Hauptbuch aktivieren“ ERPNext 16 leaves the entries of a cancelled voucher as they are and
+	posts their reversals on the day of the cancellation (create_payment_ledger_entry in erpnext/accounts/utils.py), so
+	between the two days a payment entered again would find the invoice paid. What a cancelled voucher took off another
+	one is left out, as its entries are without that setting, where ERPNext delinks them."""
 
-	def __init__(self, invoices: list[str]) -> None:
+	__slots__ = ("_entries", "_notes")
+
+	def __init__(self, invoices: list[str], notes_of: ReadOnlyMapping[str, Iterable]) -> None:
 		self._entries: dict[str, list] = {}
+		self._notes = {invoice: [note.name for note in notes] for invoice, notes in notes_of.items()}
 		if not invoices:
 			return
+		names = sorted({*invoices, *(note for notes in self._notes.values() for note in notes)})
 		entry = frappe.qb.DocType("Payment Ledger Entry")
 		rows = (
 			frappe.qb.from_(entry)
@@ -1227,12 +1260,23 @@ class _PaymentLedger:
 				entry.amount,
 			)
 			.where(entry.against_voucher_type == "Sales Invoice")
-			.where(entry.against_voucher_no.isin(invoices))
+			.where(entry.against_voucher_no.isin(names))
 			.where(entry.delinked == 0)
 			.where(entry.docstatus == 1)
 			.run(as_dict=True)
 		)
+		taking = [row for row in rows if row.voucher_no != row.against_voucher_no]
+		cancelled = {
+			(doctype, name)
+			for doctype in (*_RECEIVED_BY, _SALES_INVOICE)
+			if (vouchers := sorted({row.voucher_no for row in taking if row.voucher_type == doctype}))
+			for name in frappe.get_all(
+				doctype, filters={"name": ["in", vouchers], "docstatus": 2}, pluck="name"
+			)
+		}
 		for row in rows:
+			if row.voucher_no != row.against_voucher_no and (row.voucher_type, row.voucher_no) in cancelled:
+				continue
 			self._entries.setdefault(row.against_voucher_no, []).append(row)
 
 	def at(self, invoice: str, voucher) -> _Order:
@@ -1250,7 +1294,55 @@ class _PaymentLedger:
 
 	def open_before(self, invoice: str, when: _Order) -> Decimal:
 		"""The amount of the invoice open before the voucher at ``when``."""
-		return self._sum(invoice, when, None)
+		return sum(
+			(
+				_cents(row.amount)
+				for row in self._entries.get(invoice, ())
+				if _order(row, row.voucher_no) < when
+			),
+			ZERO,
+		)
+
+	def rest_before(self, invoice: str, voucher) -> Decimal:
+		"""The amount of the invoice open before ``voucher``, less the open amounts of its credit notes that the voucher
+		leaves open: what the customer still owes on it."""
+		rest = self.open_before(invoice, self.at(invoice, voucher))
+		for note in self._notes.get(invoice, ()):
+			rest += self.open_before(note, self.at(note, voucher)) + self._taken(note, voucher.name)
+		return rest
+
+	def lowers(self, invoice: str, note: str, when: _Order) -> bool:
+		"""Whether the credit note lowers the tax of the invoice for a voucher at ``when``: one without an open amount of
+		its own does, one with it once it was set off against the invoice before."""
+		if not self._taken(note, note):
+			return True
+		return any(
+			offset == note and _order(row, row.voucher_no) < when
+			for journal, offset in self.offsets(invoice).items()
+			for row in self._entries[invoice]
+			if row.voucher_no == journal
+		)
+
+	def offsets(self, invoice: str) -> dict[str, str]:
+		"""The Journal Entries that set off the whole open amount of a credit note of the invoice against it, each with the
+		credit note, as the Payment Reconciliation of ERPNext 16 books it (reconcile_dr_cr_note in
+		payment_reconciliation.py): what they take off the invoice is no consideration received. One that sets off a part,
+		or the credit note of another invoice, is none of them."""
+		return {
+			row.voucher_no: note
+			for note in self._notes.get(invoice, ())
+			if (amount := self._taken(note, note))
+			for row in self._entries.get(note, ())
+			if row.voucher_type == _JOURNAL
+			and self._taken(note, row.voucher_no) == -amount
+			and self._taken(invoice, row.voucher_no) == amount
+		}
+
+	def _taken(self, invoice: str, voucher: str) -> Decimal:
+		"""The sum of the entries of a voucher against the invoice; of the invoice against itself, its own amount."""
+		return sum(
+			(_cents(row.amount) for row in self._entries.get(invoice, ()) if row.voucher_no == voucher), ZERO
+		)
 
 	def open_on(self, invoice: str, day: date) -> Decimal:
 		"""The amount of the invoice open at the end of ``day``."""
@@ -1264,15 +1356,16 @@ class _PaymentLedger:
 		)
 
 	def received_before(self, invoice: str, when: _Order) -> Decimal:
-		"""What Payment Entries and Journal Entries took off the invoice before the voucher at ``when``."""
-		return -self._sum(invoice, when, _RECEIVED_BY)
-
-	def _sum(self, invoice: str, when: _Order, kinds: tuple[str, ...] | None) -> Decimal:
-		return sum(
+		"""What Payment Entries and Journal Entries took off the invoice before the voucher at ``when``, without the
+		offsets of its credit notes."""
+		offsets = self.offsets(invoice)
+		return -sum(
 			(
 				_cents(row.amount)
 				for row in self._entries.get(invoice, ())
-				if (kinds is None or row.voucher_type in kinds) and _order(row, row.voucher_no) < when
+				if row.voucher_type in _RECEIVED_BY
+				and row.voucher_no not in offsets
+				and _order(row, row.voucher_no) < when
 			),
 			ZERO,
 		)

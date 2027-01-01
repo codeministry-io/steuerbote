@@ -60,7 +60,8 @@ none is computed silently. The list is closed:
 9. a cash discount or another reduction of the revenue: a deduction in the Payment Entry or a posting on such an
    account;
 10. a bad debt: a posting on an account of bad debts;
-11. an overpayment: an amount allocated above the rest of the invoice;
+11. an overpayment: an amount allocated above the rest of the invoice, which is less the open amounts of its credit
+    notes that the payment leaves open;
 12. a credit note on an invoice already paid, or a refund to a customer.
 
 Trial bookings of the move in ERPNext 16 showed more cases outside the first scope, numbered on:
@@ -78,7 +79,9 @@ Trial bookings of the move in ERPNext 16 showed more cases outside the first sco
 18. a write-off in the invoice (write_off_amount);
 19. an allocation undone (Unreconcile Payment), also while the Payment Entry and its move stand and only the reference
     is gone;
-20. a payment booked as a Journal Entry on a Sales Invoice;
+20. a payment booked as a Journal Entry on a Sales Invoice; one that only sets the whole of a credit note off against
+    its own invoice, as the Payment Reconciliation of ERPNext books it, receives nothing and is none (``Receipt.offsets``),
+    while the offset of a part or of the credit note of another invoice stays one;
 21. a row of a move that names not exactly one of the invoices the payment references as a word of its own;
 22. a row of the table of taxes outside the form of a move (another charge type, included in the paid amount, an
     account outside the pairs, Deduct on a due account or Add on one not yet due), and a Deduct and Add of one invoice
@@ -205,8 +208,9 @@ class Receipt:
 	start of the books or is an opening invoice, whether the payment goes to the customer and whether the invoice it
 	names is a credit note; the day the payment was cancelled with the period of its posting date and the day that
 	period was filed, the invoices whose allocation to the payment was undone, and the numbers of the accounts the
-	invoice credits in the ledger (``invoice_accounts``, credit greater than debit), its revenue and its tax among
-	them."""
+	invoice credits in the ledger, or a credit note debits (``invoice_accounts``), its revenue and its tax among
+	them; and the credit note a Journal Entry only sets off against its invoice (``offsets``). The amounts of a credit
+	note are negative."""
 
 	payment: str
 	posting_date: date
@@ -230,6 +234,7 @@ class Receipt:
 	unreconciled: tuple[str, ...] = ()
 	other_references: tuple[str, ...] = ()
 	invoice_accounts: tuple[str, ...] = ()
+	offsets: str = ""
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
@@ -540,7 +545,7 @@ def _receipt_cases(
 	if not receipt.invoice:
 		return
 	invoice = (receipt.invoice,)
-	if receipt.payment.startswith(JOURNAL_ENTRY):
+	if receipt.payment.startswith(JOURNAL_ENTRY) and not receipt.offsets:
 		found.name(Case.JOURNAL_PAYMENT, payment, party, invoice)
 	if receipt.received and not receipt.settles:
 		_part_payment_cases(receipt, found, bases)
@@ -550,9 +555,14 @@ def _receipt_cases(
 		found.name(Case.INVOICE_UNDER_SOLL, payment, party, invoice)
 	if receipt.invoice_before_start:
 		found.name(Case.INVOICE_BEFORE_START, payment, party, invoice)
-	if receipt.outstanding is not None and receipt.allocated > receipt.outstanding:
+	if receipt.outstanding is not None and _beyond(receipt.allocated, receipt.outstanding):
 		above = to_cents(receipt.allocated - receipt.outstanding)
 		found.name(Case.OVERPAYMENT, payment, party, invoice, above, adds=True)
+
+
+def _beyond(allocated: Decimal, rest: Decimal) -> bool:
+	"""Whether an amount allocated is more than the rest: below it for the negative amounts of a credit note."""
+	return allocated < rest if allocated < ZERO and rest < ZERO else allocated > rest
 
 
 def _part_payment_cases(
