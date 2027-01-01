@@ -189,6 +189,90 @@ class TestIstSpikeCases(IntegrationTestCase):
 		)
 		self.assert_case(20, "Journal Entry", "JV-IS-21")
 
+	def assert_ready(self, doc, kz_81: str) -> None:
+		self.assertEqual(self.cases(doc), [])
+		self.assertEqual([(row.check_label, row.voucher_no) for row in doc.deviations], [])
+		self.assertEqual((doc.ready, doc.status), (1, "Bereit"))
+		(row,) = [row for row in doc.kennzahlen if row.kennzahl == "81"]
+		self.assertEqual(Decimal(str(row.reported)), Decimal(kz_81))
+
+	def credit_note(self, name: str, day: str, invoice: str) -> str:
+		"""A credit note of 119 euros with an open amount of its own, as ERPNext 16 makes one."""
+		return self.invoice(
+			name,
+			day,
+			("8400", "-100", "1766", "-19"),
+			is_return=1,
+			return_against=invoice,
+			update_outstanding_for_self=1,
+		)
+
+	def test_a_payment_entered_again_after_its_cancellation_in_its_month_is_no_case(self):
+		frappe.db.savepoint("entered_again")
+		for amount, moved, base in (("1190", "190", "1000"), ("595", "95", "500")):
+			with self.subTest(amount=amount):
+				frappe.db.rollback(save_point="entered_again")
+				self.invoice("RE-IS-40", f"{YEAR}-06-01")
+				for name in ("ZE-IS-40", "ZE-IS-41"):
+					self.payment(
+						name, f"{YEAR}-06-20", [("RE-IS-40", amount)], [("RE-IS-40", "1766", "1776", moved)]
+					)
+					if name == "ZE-IS-40":
+						helpers.cancel_ist_payment(name, f"{YEAR}-06-25")
+				self.assert_ready(self.calculated(6), base)
+
+	def test_a_payment_that_settles_an_invoice_with_its_credit_note_counts_the_tax_of_the_note_once(self):
+		"""1,071 euros received on 1,190 less a credit note of 119 hold 171 euros of tax; half of both holds 85.50."""
+		frappe.db.savepoint("netted")
+		for paid, credited, moves, base in (
+			("1190", "-119", ("190", "-19"), "900"),
+			("595", "-59.50", ("95", "-9.50"), "450"),
+		):
+			with self.subTest(paid=paid):
+				frappe.db.rollback(save_point="netted")
+				self.invoice("RE-IS-42", f"{YEAR}-06-01")
+				self.credit_note("GS-IS-42", f"{YEAR}-06-05", "RE-IS-42")
+				self.payment(
+					"ZE-IS-42",
+					f"{YEAR}-06-20",
+					[("RE-IS-42", paid), ("GS-IS-42", credited)],
+					[("RE-IS-42", "1766", "1776", moves[0]), ("GS-IS-42", "1766", "1776", moves[1])],
+				)
+				self.assert_ready(self.calculated(6), base)
+
+	def test_case_11_a_payment_of_the_whole_invoice_beside_its_open_credit_note(self):
+		self.invoice("RE-IS-43", f"{YEAR}-06-01")
+		self.credit_note("GS-IS-43", f"{YEAR}-06-05", "RE-IS-43")
+		self.full_payment("ZE-IS-43", f"{YEAR}-06-20", "RE-IS-43")
+		self.assert_case(11, "Payment Entry", "ZE-IS-43")
+
+	def test_an_offset_of_the_credit_note_of_an_invoice_is_no_payment(self):
+		self.invoice("RE-IS-44", f"{YEAR}-06-01")
+		self.credit_note("GS-IS-44", f"{YEAR}-06-05", "RE-IS-44")
+		helpers.offset_credit_note(
+			COMPANY, self.accounts, "JV-IS-44", CUSTOMER, f"{YEAR}-06-06", "RE-IS-44", "GS-IS-44", "119"
+		)
+		self.payment(
+			"ZE-IS-44", f"{YEAR}-06-20", [("RE-IS-44", "1071")], [("RE-IS-44", "1766", "1776", "171")]
+		)
+		self.assert_ready(self.calculated(6), "900")
+
+	def test_case_20_an_offset_that_also_receives_money(self):
+		self.invoice("RE-IS-45", f"{YEAR}-06-01")
+		self.credit_note("GS-IS-45", f"{YEAR}-06-05", "RE-IS-45")
+		helpers.offset_credit_note(
+			COMPANY,
+			self.accounts,
+			"JV-IS-45",
+			CUSTOMER,
+			f"{YEAR}-06-06",
+			"RE-IS-45",
+			"GS-IS-45",
+			"119",
+			money="100",
+		)
+		self.assert_case(20, "Journal Entry", "JV-IS-45")
+
 	def test_case_21_a_move_that_names_no_invoice_of_the_payment(self):
 		"""The description names RE-IS-22-1, the payment references RE-IS-22: no whole word matches."""
 		self.invoice("RE-IS-22", f"{YEAR}-06-06")

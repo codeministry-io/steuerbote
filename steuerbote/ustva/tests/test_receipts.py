@@ -315,6 +315,15 @@ class RoundedShareTest(TestCase):
 		_checks, rows = checked((note,), pair("PE-2", "GS-1", "-19.00"))
 		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("-19.00"), d("-19.00")),))
 
+	def test_a_credit_note_settled_with_its_invoice_moves_its_tax_back(self):
+		"""1,071.00 received on 1,190.00 less a credit note of 119.00: 190.00 and -19.00, together 171.00."""
+		invoice = receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"})
+		note = receipt("PE-1", "GS-1", "-119.00", {"1766": "-19.00"})
+		lines = (*pair("PE-1", "RE-1", "190.00"), *pair("PE-1", "GS-1", "-19.00"))
+		checks, rows = checked((invoice, note), lines)
+		self.assertTrue(checks[0].passed)
+		self.assertEqual(sum(row.derived_base for row in rows), d("900.00"))
+
 	def test_a_settling_payment_after_moves_beyond_the_tax_is_expected_to_take_them_back(self):
 		paid = receipt("PE-2", "RE-1", "595.00", {"1766": "190.00"}, {"1766": "200.00"})
 		checks, rows = checked((paid,), pair("PE-2", "RE-1", "95.00"))
@@ -745,6 +754,19 @@ class IstCaseTest(TestCase):
 	def test_11_an_amount_allocated_up_to_the_rest_is_no_case(self):
 		self.assertEqual(cases_of((case_receipt(outstanding=d("1190.00")),)), [])
 
+	def test_11_a_credit_note_settled_in_part_or_in_full_is_no_case_and_one_beyond_its_rest_is(self):
+		"""The amounts of a credit note are negative, so more than its rest lies below it."""
+		for allocated, case in (("-59.50", None), ("-119.00", None), ("-129.00", "-10.00")):
+			with self.subTest(allocated=allocated):
+				note = receipt("PE-1", "GS-1", allocated, {"1766": "-19.00"})
+				note = replace(note, party="Kunde A", outstanding=d("-119.00"), invoice_is_return=True)
+				expected = [(11, "Payment Entry:PE-1", "Kunde A", ("GS-1",), d(case))] if case else []
+				self.assertEqual(cases_of((note,)), expected)
+
+	def test_11_an_amount_paid_back_on_an_invoice_is_not_above_its_rest(self):
+		back = receipt("PE-1", "RE-1", "-119.00", {"1766": "190.00"}, {"1766": "95.00"}, settles=False)
+		self.assertEqual(cases_of((replace(back, outstanding=d("595.00")),)), [])
+
 	def test_12_a_refund_to_a_customer(self):
 		self.assertEqual(
 			cases_of((case_receipt(to_customer=True, invoice_is_return=True),)),
@@ -1015,6 +1037,12 @@ class SpikeCaseTest(TestCase):
 		journal = replace(case_receipt(), payment="Journal Entry:JV-9")
 		self.assertEqual(spike_cases((journal,)), [(20, "Journal Entry:JV-9", "Kunde A", ("RE-1",), None)])
 		self.assertEqual(check_receipts(Receipts((journal,)), CASES)[1], ())
+
+	def test_20_an_offset_of_the_credit_note_of_the_invoice_is_no_payment_but_keeps_its_other_cases(self):
+		offset = replace(case_receipt(), payment="Journal Entry:JV-9", offsets="GS-1")
+		self.assertEqual(spike_cases((offset,)), [])
+		under_soll = replace(offset, invoice_taxation=Taxation.SOLL)
+		self.assertEqual(spike_cases((under_soll,)), [(6, "Journal Entry:JV-9", "Kunde A", ("RE-1",), None)])
 
 	def test_21_a_move_that_names_an_invoice_only_as_part_of_a_longer_name(self):
 		self.assertEqual(

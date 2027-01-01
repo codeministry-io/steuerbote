@@ -685,7 +685,8 @@ def post_ist_sales_invoice(
 ) -> str:
 	"""A submitted Sales Invoice bei Ist with one item per (revenue number, net amount, number of the account not yet
 	due, tax), its tax rows on the accounts not yet due, its GL Entries and its open amount; a credit note gives
-	negative amounts and ``is_return`` with ``return_against``, and takes its total off that invoice."""
+	negative amounts and ``is_return`` with ``return_against``, and takes its total off that invoice, or keeps an open
+	amount of its own with ``update_outstanding_for_self``, which ERPNext 16 sets on every new credit note."""
 	items = [(revenue, Decimal(str(net)), not_due, Decimal(str(tax))) for revenue, net, not_due, tax in items]
 	total = sum((net + tax for _revenue, net, _not_due, tax in items), Decimal("0"))
 	taxes: dict[str, Decimal] = {}
@@ -710,7 +711,7 @@ def post_ist_sales_invoice(
 		debit_to=receivable,
 		**fields,
 	)
-	against = fields.get("return_against") or name
+	against = name if fields.get("update_outstanding_for_self") else fields.get("return_against") or name
 	post_receivable(company, "Sales Invoice", name, posting_date, receivable, customer, against, total)
 	return name
 
@@ -737,7 +738,8 @@ def post_ist_payment_entry(
 	the invoices. ``payment_type`` Pay makes it a payment to the customer, ``deductions`` gives it a row per (account,
 	amount) of its table of deductions, ``orders`` a row of its references per (Sales Order, amount allocated), which
 	ERPNext 16 counts as allocated and posts against the payment itself, as an advance, and ``fields`` go to the Payment
-	Entry, such as the currency of its accounts."""
+	Entry, such as the currency of its accounts. An amount allocated to a credit note and the move of its tax are
+	negative; the ledger then books the move on the other side, as ERPNext 16 turns negative entries around."""
 	allocations = [(invoice, Decimal(str(amount))) for invoice, amount in allocations]
 	orders = [(order, Decimal(str(amount))) for order, amount in orders]
 	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
@@ -833,23 +835,75 @@ def post_ist_payment_entry(
 				base_tax_amount=amount,
 				description=f"Umbuchung {invoice}",
 			)
+		moved, returned = max(amount, Decimal(0)), max(-amount, Decimal(0))
 		rows += [
-			(accounts[not_due], amount, 0),
-			(bank, 0, amount),
-			(accounts[due], 0, amount),
-			(bank, amount, 0),
+			(accounts[not_due], moved, returned),
+			(bank, returned, moved),
+			(accounts[due], returned, moved),
+			(bank, moved, returned),
 		]
 	post_ledger(company, "Payment Entry", name, posting_date, rows)
 	return name
 
 
-def cancel_ist_payment(name: str, cancelled_on: str) -> None:
-	"""Cancel a Payment Entry bei Ist on a day with „Unveränderliches Hauptbuch aktivieren“, as cancel_voucher does,
-	and delink its Payment Ledger Entries, as ERPNext 16 does on cancelling."""
-	cancel_voucher("Payment Entry", name, immutable_on=cancelled_on, at=f"{cancelled_on} 10:00:00")
-	frappe.db.set_value(
-		"Payment Ledger Entry", {"voucher_type": "Payment Entry", "voucher_no": name}, "delinked", 1
+def cancel_ist_payment(name: str, cancelled_on: str, immutable: bool = True) -> None:
+	"""Cancel a Payment Entry bei Ist on a day, as cancel_voucher does, with „Unveränderliches Hauptbuch aktivieren“ or
+	without it, and reverse its Payment Ledger Entries as create_payment_ledger_entry of ERPNext 16 does
+	(erpnext/accounts/utils.py): with the immutable ledger the entries stand and their reversals are posted on the day
+	of the cancellation, none of them delinked; without it the reversals keep the date, and all are delinked."""
+	cancel_voucher(
+		"Payment Entry",
+		name,
+		immutable_on=cancelled_on if immutable else None,
+		at=f"{cancelled_on} 10:00:00",
 	)
+	filters = {"voucher_type": "Payment Entry", "voucher_no": name}
+	entries = frappe.get_all(
+		"Payment Ledger Entry",
+		filters=filters,
+		fields=["company", "posting_date", "account", "party", "against_voucher_no", "amount"],
+	)
+	for entry in entries:
+		post_receivable(
+			entry.company,
+			"Payment Entry",
+			name,
+			cancelled_on if immutable else entry.posting_date,
+			entry.account,
+			entry.party,
+			entry.against_voucher_no,
+			-Decimal(str(entry.amount)),
+		)
+	if not immutable:
+		frappe.db.set_value("Payment Ledger Entry", filters, "delinked", 1)
+
+
+def offset_credit_note(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	invoice: str,
+	credit_note: str,
+	amount: Amount,
+	money: Amount = 0,
+) -> str:
+	"""The Journal Entry of the type Credit Note with which the Payment Reconciliation of ERPNext 16 sets an amount of a
+	credit note off against an invoice (reconcile_dr_cr_note in
+	erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.py): one row takes it off the invoice, one
+	off the credit note, and no money moves. ``money`` adds an amount received on the bank in the same voucher, which
+	ERPNext never makes itself, on the invoice."""
+	receivable = accounts["1400"]
+	credit = Decimal(str(amount)) + Decimal(str(money))
+	rows = [(receivable, 0, credit, customer, invoice), (receivable, amount, 0, customer, credit_note)]
+	if money:
+		rows.append((accounts["1200"], money, 0, None))
+	post_customer_journal_entry(company, name, posting_date, rows)
+	frappe.db.set_value("Journal Entry", name, {"voucher_type": "Credit Note", "is_system_generated": 1})
+	for against, taken in ((invoice, -credit), (credit_note, amount)):
+		post_receivable(company, "Journal Entry", name, posting_date, receivable, customer, against, taken)
+	return name
 
 
 def unreconcile_payment(company: str, name: str, payment: str, invoices: Iterable[str]) -> str:
