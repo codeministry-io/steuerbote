@@ -35,6 +35,12 @@ a Körperschaftsteuererklärung of 2026 that names its E-Bilanz. An eighth compa
 Settings, the VAT Return Mapping of SKR04, Annual Filing Settings, a sale of 2026 and its E-Bilanz of 2026 as filed
 outside Steuerbote, written as stored, whose Umsatzerlöse its Umsatzsteuererklärung, calculated, finds other than its
 sales.
+
+A ninth company is bei Ist-Versteuerung, made after every other record so that their naming series stay as they were:
+SKR03 accounts with the output tax not yet due and due, a tax regime in ERP-Germany by received consideration in the
+year and in the year of the latest form, VAT Return Settings, the mapping of "Vorgaben laden", which takes the defaults bei Ist, a
+sale in September with its tax on the account not yet due and its payment in October, which moves the tax to the due
+account in its table of taxes, and the VAT Returns of both months, calculated.
 """
 
 from datetime import date
@@ -59,9 +65,12 @@ from steuerbote.tests.helpers import (
 	make_account,
 	make_company,
 	make_customer,
+	make_ist_company,
 	make_mapping,
 	make_settings,
 	make_user,
+	post_ist_payment_entry,
+	post_ist_sales_invoice,
 	post_ledger,
 	post_sales_invoice,
 	regime_rows,
@@ -137,6 +146,7 @@ def run() -> None:
 		make_desk_users()
 		make_annual_links()
 		make_revenue_hint()
+		make_ist_records()
 		frappe.clear_cache()
 
 
@@ -720,3 +730,52 @@ def make_revenue_hint() -> None:
 			manual=0,
 		)
 	draft("Annual VAT Return", {"company": company, "year": data.YEAR}).calculate()
+
+
+IST_INVOICE_DATE = f"{data.YEAR}-{data.IST_INVOICE_MONTH:02d}-15"
+IST_PAYMENT_DATE = f"{data.YEAR}-{data.MONTH:02d}-20"
+
+
+def make_ist_records() -> None:
+	"""The company of IST_COMPANY bei Ist-Versteuerung: its tax regime in ERP-Germany names received consideration for
+	the years of IST_YEARS (§ 20 UStG; the permission covers a whole calendar year, UStAE 20.1 Abs. 1 Satz 4), so that
+	"Vorgaben laden" takes the defaults bei Ist for the year of the latest form and the mapping fits YEAR. The sale of
+	September keeps its tax on 1766 until its payment of October moves it to 1776 in the form of the Payment Entry that
+	steuerbote.tests.helpers.post_ist_payment_entry describes, and the VAT Returns of both months are calculated."""
+	company = data.IST_COMPANY
+	accounts = make_ist_company(company, data.IST_ABBR)
+	ensure_fiscal_year(company, IST_INVOICE_DATE)
+	if not frappe.db.exists("VAT Return Settings", company):
+		make_settings(
+			company,
+			[(data.YEAR, "monthly", 1)],
+			**DATENLIEFERANT,
+		)
+		set_identity(company, tax_regimes=regime_rows(received=data.IST_YEARS))
+	if not frappe.db.exists("VAT Return Mapping", company):
+		make_mapping(company)
+	customer(data.IST_CUSTOMER, "Germany")
+	if not frappe.db.exists("Sales Invoice", data.IST_INVOICE):
+		post_ist_sales_invoice(
+			company,
+			accounts,
+			data.IST_INVOICE,
+			data.IST_CUSTOMER,
+			IST_INVOICE_DATE,
+			[("8400", data.IST_NET, "1766", data.IST_TAX)],
+		)
+	if not frappe.db.exists("Payment Entry", data.IST_PAYMENT):
+		post_ist_payment_entry(
+			company,
+			accounts,
+			data.IST_PAYMENT,
+			data.IST_CUSTOMER,
+			IST_PAYMENT_DATE,
+			[(data.IST_INVOICE, data.IST_NET + data.IST_TAX)],
+			[(data.IST_INVOICE, "1766", "1776", data.IST_TAX)],
+		)
+	for month in (data.IST_INVOICE_MONTH, data.MONTH):
+		draft(
+			"VAT Return",
+			{"company": company, "year": data.YEAR, "rhythm": "monthly", "period_index": month},
+		).calculate()

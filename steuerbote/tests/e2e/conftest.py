@@ -154,6 +154,23 @@ def records(playwright: Playwright, base_url: str, admin_session: StorageState) 
 		api.dispose()
 
 
+@pytest.fixture(scope="session")
+def ist_records(playwright: Playwright, base_url: str, admin_session: StorageState) -> dict[str, str]:
+	"""The names of the VAT Returns of the company of the seed bei Ist-Versteuerung: that of the month of the payment
+	under vat_return, that of the month of the invoice under invoice_month_return."""
+	api = playwright.request.new_context(base_url=base_url, storage_state=admin_session)
+	period = {"company": data.IST_COMPANY, "year": data.YEAR, "rhythm": "monthly", "docstatus": 0}
+	try:
+		return {
+			"vat_return": only_name(api, "VAT Return", {**period, "period_index": data.MONTH}),
+			"invoice_month_return": only_name(
+				api, "VAT Return", {**period, "period_index": data.IST_INVOICE_MONTH}
+			),
+		}
+	finally:
+		api.dispose()
+
+
 @pytest.fixture
 def desk(browser: Browser, base_url: str, admin_session: StorageState) -> Iterator[Desk]:
 	"""The desk of the Administrator."""

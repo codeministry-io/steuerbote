@@ -5,6 +5,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import fmt_money
 
+from steuerbote.steuerbote import setup
 from steuerbote.tax_templates import template_accounts
 from steuerbote.tests import helpers
 from steuerbote.tests.helpers import (
@@ -359,6 +360,13 @@ class TestIstTaxTemplateCheck(IntegrationTestCase):
 			mapping.load_defaults()
 			mapping.save()
 
+	def mapping_notes(self) -> list[str]:
+		"""The notes of Steuerbote einrichten on the mapping it makes."""
+		frappe.delete_doc("VAT Return Mapping", IST_COMPANY)
+		done = setup.set_up(IST_COMPANY)
+		(step,) = (step for step in done["steps"] if step["key"] == "vat_return_mapping")
+		return [note["text"] for note in step["notes"]]
+
 	def test_bei_ist_berechnen_warns_of_the_template_of_sales_taxes_on_the_due_account(self):
 		self.ist_mapping()
 		with helpers.ist_year(IST_COMPANY, 2026):
@@ -379,3 +387,19 @@ class TestIstTaxTemplateCheck(IntegrationTestCase):
 		doc = self.calculated(9)
 		self.assertEqual(doc.taxation, "Soll")
 		self.assertNotIn(ON_DUE_ACCOUNT, [row.code for row in doc.hints])
+
+	def test_bei_ist_steuerbote_einrichten_names_the_template_on_the_due_account(self):
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			notes = self.mapping_notes()
+		self.assertEqual(frappe.db.get_value("VAT Return Mapping", IST_COMPANY, "taxation"), "Ist")
+		self.assertIn(
+			"Bei Ist-Versteuerung Check Tax Templates finds templates of sales taxes that book the tax of a domestic "
+			f"turnover on the due account: 1776 → 1766 ({self.on_due}). Point each template to the account not yet "
+			"due, so that its tax is due only with the payment.",
+			notes,
+		)
+
+	def test_under_soll_steuerbote_einrichten_names_no_template_on_a_due_account(self):
+		notes = self.mapping_notes()
+		self.assertEqual(frappe.db.get_value("VAT Return Mapping", IST_COMPANY, "taxation"), "Soll")
+		self.assertFalse([note for note in notes if "due account" in note], notes)
