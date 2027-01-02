@@ -87,6 +87,8 @@ class TestAssetSale(IntegrationTestCase):
 		make_settings(COMPANY, [(2026, "monthly", 1)], vat_id="DE123456788")
 		make_mapping(COMPANY)
 		ensure_fiscal_year(COMPANY, "2026-01-01")
+		# scrap_asset looks up the Fiscal Year of today, whatever date it is given (ERPNext v16, asset/depreciation.py).
+		ensure_fiscal_year(COMPANY, frappe.utils.nowdate())
 		frappe.cache.delete_value("fiscal_years")
 
 	def setUp(self):
