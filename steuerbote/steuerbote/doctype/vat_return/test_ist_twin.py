@@ -159,11 +159,12 @@ class TestIstTwin(IntegrationTestCase):
 
 	def test_the_ist_month_compares_with_the_soll_year_before_only_by_a_hint(self):
 		"""With the real 2025 the Ist return of 2026 of a company that was on Soll in 2025 does not compare with
-		2025: the year before was computed under another taxation, which the hint ZUORDNUNG-JAHRGANG names; the
+		2025: the year before was computed under another taxation, which the hint BESTEUERUNG-ANDERS names; the
 		Soll twin compares with 2025 and has no such hint."""
 		self.without_2025.stop()
 		soll = self.calculated()
-		self.assertNotIn(plausibility.Code.MAPPING_UNFIT.value, {row.code for row in soll.hints})
+		not_compared = {plausibility.Code.MAPPING_UNFIT.value, plausibility.Code.OTHER_TAXATION.value}
+		self.assertFalse(not_compared & {row.code for row in soll.hints})
 		frappe.delete_doc("VAT Return", soll.name)
 		mapping = frappe.get_doc(MAPPING, COMPANY)
 		with helpers.ist_year(COMPANY, LATEST_YEAR):
@@ -172,4 +173,4 @@ class TestIstTwin(IntegrationTestCase):
 		with helpers.ist_year(COMPANY, YEAR):
 			ist = self.calculated()
 		self.assertEqual(ist.taxation, "Ist")
-		self.assertIn(plausibility.Code.MAPPING_UNFIT.value, {row.code for row in ist.hints})
+		self.assertIn(plausibility.Code.OTHER_TAXATION.value, {row.code for row in ist.hints})
