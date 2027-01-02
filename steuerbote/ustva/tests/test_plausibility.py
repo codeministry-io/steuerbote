@@ -1596,7 +1596,8 @@ class IstCaseHintsTest(TestCase):
 			),
 			ist_case(6, "Payment Entry:PE-1", facts=("RE-1",)): (
 				"Fall 6, Rechnung aus einem Jahr mit Soll: Die Zahlung gilt Rechnung RE-1 aus einem Jahr, das nach "
-				"vereinbarten Entgelten versteuert wird."
+				"vereinbarten Entgelten versteuert wird. Ihr Umsatz gehört in die Meldung der Rechnung und darf mit der "
+				"Zahlung nicht noch einmal in Kz 81 oder 86 stehen."
 			),
 			ist_case(7, "Payment Entry:PE-1", facts=("RE-1",)): (
 				"Fall 7, Rechnung vor dem Start: Die Zahlung gilt Rechnung RE-1, die vor „Bücher in ERPNext ab“ "
