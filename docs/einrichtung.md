@@ -98,6 +98,8 @@ Die Kontenzuordnung gilt für die Besteuerung des Jahres des neuesten Vordrucks 
 
 Bei einem eigenen Kontenrahmen nennt der Schritt nur „Gesamtsumme runden“. Die Umbuchung der Steuer bei Zahlung trägt die Buchhaltung in jedem Zahlungsbeleg ein, siehe [Buchung der Ist-Versteuerung](ustva-kennzahlen.md#buchung-der-ist-versteuerung); Steuerbote bucht sie nicht.
 
+Ob die Voraussetzungen des § 20 UStG vorliegen, prüft Steuerbote nicht: weder die Gestattung des Finanzamts noch die Grenze von 800.000 € Gesamtumsatz im Vorjahr. Der Schritt sagt das beim Anlegen der Zuordnung. Wird die Grenze überschritten, ändert das Unternehmen seine Besteuerung zum 1. Januar, siehe [Wechsel der Besteuerung](#wechsel-der-besteuerung).
+
 **Start im laufenden Betrieb bei Ist.** „Bücher in ERPNext ab“ und die Eröffnung gelten wie bei Soll, siehe [Start mit Steuerbote im laufenden Betrieb](#start-mit-steuerbote-im-laufenden-betrieb). Eine Zahlung auf eine Eröffnungsrechnung oder auf eine Rechnung, die vor „Bücher in ERPNext ab“ datiert, ist ein Fall, der die Meldung anhält (Fall 7, `IST-FALL-OFFEN`), bis eine Steuerberatung ihre Behandlung mit Quelle nennt.
 
 ### Weitere Schritte
