@@ -1100,6 +1100,7 @@ class HintsTest(TestCase):
 				Code.ASSET_SALE_TAX_FREE,
 				Code.BASE_WITHOUT_TAX,
 				Code.TAX_TEMPLATE_ON_DUE_ACCOUNT,
+				Code.IST_NOTICE,
 			},
 		)
 

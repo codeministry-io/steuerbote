@@ -105,6 +105,8 @@ class Code(StrEnum):
 	TAXATION_MIXED = "BESTEUERUNG-GEMISCHT"
 	SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST = "SONDERVORAUSZAHLUNG-OHNE-DAUERFRIST"
 	IST_CASE = "IST-FALL-OFFEN"
+	IST_NOTICE = "IST-FALL-HINWEIS"
+	IST_INVOICE_PAID = "IST-RECHNUNG-NACH-WECHSEL"
 	TAX_TEMPLATE_ON_DUE_ACCOUNT = "STEUERVORLAGE-FAELLIGES-KONTO"
 
 
@@ -153,6 +155,8 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.TAXATION_MIXED: Severity.ERROR,
 		Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST: Severity.ERROR,
 		Code.IST_CASE: Severity.ERROR,
+		Code.IST_NOTICE: Severity.WARNING,
+		Code.IST_INVOICE_PAID: Severity.HINT,
 		Code.TAX_TEMPLATE_ON_DUE_ACCOUNT: Severity.WARNING,
 	}
 )
@@ -476,13 +480,18 @@ def derived_base_hints(
 	"""A hint per base taken from the tax, because the lines of its voucher did not tell it, and per base of turnover,
 	which a voucher books without a revenue account (mapping.DERIVED_TURNOVER_KENNZAHLEN), in the order given. Bei Ist
 	a base of turnover enters its Kennzahl only with the payment, through the move of its tax to the due account (§ 13
-	Absatz 1 Nummer 1 Buchstabe b UStG, calculation.py), and the hint says so.
+	Absatz 1 Nummer 1 Buchstabe b UStG, calculation.py), and the hint says so. A base of turnover taken from the tax is
+	that of a payment of an invoice of a year bei Ist after the change to Soll (calculation.py), and has a hint of its
+	own.
 
 	The ledger keys a voucher as "<voucher type>:<voucher name>" (steuerbote.ledger), and the hint names both.
 	"""
 	found: list[Hint] = []
 	for base in derived:
 		if base.kennzahl in DERIVED_TURNOVER_KENNZAHLEN:
+			if base.from_tax:
+				found.append(_ist_invoice_hint(base, figures))
+				continue
 			found.append(_turnover_hint(base, figures, taxation))
 			continue
 		if not base.from_tax:
@@ -606,6 +615,17 @@ def _turnover_hint(base: DerivedBase, figures: Figures, taxation: Taxation) -> H
 	return Hint(Code.OUTPUT_TAX_WITHOUT_REVENUE, text, voucher_type, voucher_no)
 
 
+def _ist_invoice_hint(base: DerivedBase, figures: Figures) -> Hint:
+	text = (
+		f"Kz {base.kennzahl}: Der Beleg bucht {figures.money(base.tax)} Steuer einer Rechnung aus einem Jahr mit "
+		"Ist-Versteuerung mit der Zahlung auf das fällige Konto um. Steuerbote meldet die Bemessungsgrundlage von "
+		f"{figures.money(base.base)} zu {figures.percent(base.rate)} in diesem Zeitraum, obwohl das Jahr nach "
+		"vereinbarten Entgelten versteuert wird; bitte lassen Sie das von der Steuerberatung bestätigen."
+	)
+	voucher_type, _, voucher_no = (base.voucher or "").partition(":")
+	return Hint(Code.IST_INVOICE_PAID, text, voucher_type, voucher_no)
+
+
 # The decisions of residence.place() and the checks of calculate() on sections C and D as the hints say them.
 RESIDENCE_CODES: MappingProxyType[Problem, Code] = MappingProxyType(
 	{
@@ -694,19 +714,25 @@ IST_CASE_NAMES: MappingProxyType[Case, str] = MappingProxyType(
 		Case.ROUNDING_ADJUSTMENT: "Rundungsausgleich der Rechnung",
 		Case.INVOICE_WITHOUT_TAXES: "Rechnung ohne Steuerzeilen",
 		Case.WITHDRAWAL: "unentgeltliche Wertabgabe",
+		Case.RECEIVED_IN_ANOTHER_PERIOD: "Zahlungseingang in einem anderen Zeitraum",
+		Case.BASE_FROM_ROUNDED_TAX: "Bemessungsgrundlage aus gerundeter Steuer",
+		Case.IST_INVOICE_NOT_MOVED: "Rechnung aus einem Jahr mit Ist",
 	}
 )
 IST_CASE_HOLDS = "Steuerbote rechnet den Fall bei Ist nicht, bis seine Behandlung mit Quelle feststeht; die Voranmeldung hält an."
+IST_CASE_NOTICE = "Die Voranmeldung hält dafür nicht an."
 
 
 def ist_case_hints(cases: Iterable[IstCase], figures: Figures) -> list[Hint]:
 	"""An error per case bei Ist (receipts.find_cases), in the order given: the case by number and name, what shows it
-	and that the return holds until its treatment is settled with a source."""
+	and that the return holds until its treatment is settled with a source; a warning for a notice (receipts.NOTICES),
+	which holds nothing."""
 	found: list[Hint] = []
 	for case in cases:
 		voucher_type, _, voucher_no = (case.voucher or "").partition(":")
-		text = f"{ist_case_text(case, figures)} {IST_CASE_HOLDS}"
-		found.append(Hint(Code.IST_CASE, text, voucher_type, voucher_no, case.party))
+		code, ends = (Code.IST_CASE, IST_CASE_HOLDS) if case.holds else (Code.IST_NOTICE, IST_CASE_NOTICE)
+		text = f"{ist_case_text(case, figures)} {ends}"
+		found.append(Hint(code, text, voucher_type, voucher_no, case.party))
 	return found
 
 
@@ -720,11 +746,13 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 	facts = " und ".join(case.facts)
 	amount = None if case.amount is None else figures.money(case.amount)
 	posts = f"Der Beleg bucht auf Konto {facts}"
+	journal = (case.voucher or "").startswith("Journal Entry:")
+	receipt = "Die Journalbuchung" if journal else "Der Zahlungsbeleg"
 	match case.case:
 		case Case.ADVANCE if case.facts:
 			return f"Der Zahlungsbeleg ordnet {amount} keiner Rechnung zu; er nennt {facts}."
 		case Case.ADVANCE:
-			return f"Der Zahlungsbeleg nennt keine Rechnung oder lässt {amount} ohne Zuordnung."
+			return f"{receipt} nennt keine Rechnung oder lässt {amount} ohne Zuordnung."
 		case Case.FOREIGN_CURRENCY:
 			return f"Zahlung oder Rechnung lauten auf {facts}."
 		case Case.OTHER_RATE:
@@ -732,7 +760,10 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 		case Case.ACCOUNT_WITHOUT_PAIR:
 			return f"{posts}, dessen Steuer keine Umbuchung auf ein fälliges Konto trägt."
 		case Case.TURNOVER_WITHOUT_DUE_TAX:
-			return f"{posts}, einen Umsatz in Kz 87, 76, 77, 43, 48, 60 oder 45."
+			return (
+				f"{posts}, einen Umsatz in Kz 87, 76, 77, 43, 48, 60 oder 45. Steuerbote meldet ihn mit der Rechnung; "
+				"ob er bei Ist in den Zeitraum der Zahlung gehört, ist mit der Steuerberatung zu klären."
+			)
 		case Case.INVOICE_UNDER_SOLL:
 			return f"Die Zahlung gilt Rechnung {facts} aus einem Jahr, das nach vereinbarten Entgelten versteuert wird."
 		case Case.INVOICE_BEFORE_START:
@@ -762,9 +793,9 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 			)
 		case Case.PAYMENT_TO_CUSTOMER:
 			paid = f"an den Kunden zu Rechnung {facts}" if facts else f"{amount} an den Kunden"
-			return (
-				f"Der Zahlungsbeleg zahlt {paid}, ohne eine Gutschrift zu nennen, etwa eine Rücklastschrift."
-			)
+			if journal:
+				paid = f"zu Rechnung {facts}" if facts else f"mit {amount}"
+			return f"{receipt} {'belastet den Kunden' if journal else 'zahlt'} {paid}, ohne eine Gutschrift zu nennen, etwa eine Rücklastschrift."
 		case Case.PAYMENT_IN_INVOICE:
 			return "Die Rechnung ist in sich bezahlt (Kassenrechnung)."
 		case Case.WRITE_OFF:
@@ -796,6 +827,23 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 				f"{posts}, eine unentgeltliche Wertabgabe oder einen Sachbezug (§ 3 Abs. 1b und 9a UStG), deren Steuer "
 				"mit der Leistung entsteht (§ 13 Abs. 1 Nr. 2 UStG); wie sie bei Ist gebucht wird, auf dem nicht "
 				"fälligen oder dem fälligen Konto, nennt keine gelesene Quelle."
+			)
+		case Case.RECEIVED_IN_ANOTHER_PERIOD:
+			return (
+				f"Das Geld ist nach dem Zahlungsbeleg am {day_label(date.fromisoformat(facts))} eingegangen. "
+				"Steuerbote meldet die Steuer im Zeitraum des Buchungsdatums; bitte prüfen Sie das Buchungsdatum."
+			)
+		case Case.BASE_FROM_ROUNDED_TAX if case.amount is not None:
+			return (
+				"Die Bemessungsgrundlagen aus der umgebuchten Steuer ergeben "
+				f"{figures.money(abs(case.amount))} {'mehr' if case.amount > ZERO else 'weniger'} als die "
+				"vereinnahmten Entgelte, weil die Steuer jeder Zahlung auf Cent gerundet ist."
+			)
+		case Case.IST_INVOICE_NOT_MOVED:
+			return (
+				f"Die Zahlung gilt Rechnung {facts} aus einem Jahr, das nach vereinnahmten Entgelten versteuert "
+				"wurde, und bucht ihre Steuer nicht in der erwarteten Höhe vom nicht fälligen auf das fällige Konto "
+				"um; ohne die Umbuchung fehlt ihr Umsatz in Kz 81 oder 86."
 			)
 	return f"{posts}."
 
