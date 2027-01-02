@@ -13,7 +13,13 @@ from decimal import Decimal
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from steuerbote.invoices import RECEIPT_FIELDS, load_receipts, not_due_balances, open_sales_invoices
+from steuerbote.invoices import (
+	RECEIPT_FIELDS,
+	load_receipts,
+	not_due_balances,
+	open_sales_invoices,
+	opening_balances,
+)
 from steuerbote.tests.helpers import (
 	cancel_ist_payment,
 	insert_record,
@@ -24,6 +30,7 @@ from steuerbote.tests.helpers import (
 	post_customer_journal_entry,
 	post_ist_payment_entry,
 	post_ist_sales_invoice,
+	post_receivable,
 	post_sales_invoice,
 	unreconcile_payment,
 )
@@ -660,13 +667,13 @@ class SettlingTest(IntegrationTestCase):
 						self.open_items(), {"RE-G-1": ({"1766": d("190.00")}, {"1766": d("95.00")}, False)}
 					)
 
-	def test_a_cancelled_payment_is_nothing_received_before_a_credit_note(self):
+	def test_a_cancelled_payment_is_nothing_given_back_a_credit_note(self):
 		self.invoice("RE-G-1", "2027-01-10")
 		self.payment("ZE-G-1", "2027-01-20", ("RE-G-1", "1190.00", "190.00"))
 		self.credit_note("GS-G-1", "2027-01-21", "RE-G-1")
 		cancel_ist_payment("ZE-G-1", "2027-01-25")
 		(note,) = self.read().credit_notes
-		self.assertEqual(note.received_before, d("0.00"))
+		self.assertEqual(note.given_back, d("0.00"))
 
 	def test_a_credit_note_settled_with_its_invoice_keeps_its_tax_to_itself(self):
 		self.invoice("RE-G-1", "2027-01-10")
@@ -714,7 +721,7 @@ class SettlingTest(IntegrationTestCase):
 		self.offset("JV-G-1", "2027-01-16", "119.00")
 		self.credit_note("GS-G-2", "2027-01-17", "RE-G-1")
 		self.assertEqual(
-			{note.credit_note: note.received_before for note in self.read().credit_notes},
+			{note.credit_note: note.given_back for note in self.read().credit_notes},
 			{"Sales Invoice:GS-G-1": d("0.00"), "Sales Invoice:GS-G-2": d("0.00")},
 		)
 
@@ -736,3 +743,297 @@ class SettlingTest(IntegrationTestCase):
 		self.offset("JV-G-1", "2027-01-16", "119.00")
 		(journal,) = [row for row in self.read().receipts if row.payment == "Journal Entry:JV-G-1"]
 		self.assertEqual(journal.offsets, "")
+
+
+REDUCED = "Steuerbote Test Ist-Minderung GmbH"
+
+
+class ReductionsTest(IntegrationTestCase):
+	"""What takes tax off the account not yet due beside the moves of the payments: a cash discount in the Payment Entry,
+	a Journal Entry that writes a bad debt off, an opening entry, and what a credit note leaves to refund. Each case is
+	built as ERPNext 16 leaves its vouchers."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = make_ist_company(REDUCED, "STIM")
+		for number, label, root_type in (
+			("2400", "Forderungsverluste", "Expense"),
+			("4970", "Nebenkosten des Geldverkehrs", "Expense"),
+			("8736", "Gewährte Skonti 19 % USt", "Income"),
+			("1360", "Geldtransit", "Asset"),
+			("9000", "Saldenvorträge", "Liability"),
+		):
+			cls.accounts[number] = frappe.db.get_value(
+				"Account", {"company": REDUCED, "account_number": number}
+			) or make_account(REDUCED, number, label, root_type)
+		if not frappe.db.exists("Customer", CUSTOMER):
+			make_customer(CUSTOMER, "Germany")
+
+	def setUp(self):
+		frappe.db.savepoint("ist_reductions_test")
+		self.addCleanup(frappe.db.rollback, save_point="ist_reductions_test")
+
+	def invoice(self, name: str, day: str, net: str = "1000.00", tax: str = "190.00", **fields):
+		items = [("8400", net, "1766", tax)]
+		post_ist_sales_invoice(REDUCED, self.accounts, name, CUSTOMER, day, items, **fields)
+
+	def payment(self, name: str, day: str, paid, **fields):
+		"""A Payment Entry of (invoice, amount allocated, tax moved) per invoice."""
+		deductions = [(self.accounts[number], amount) for number, amount in fields.pop("deductions", ())]
+		post_ist_payment_entry(
+			REDUCED,
+			self.accounts,
+			name,
+			CUSTOMER,
+			day,
+			[(invoice, amount) for invoice, amount, _tax in paid],
+			[(invoice, "1766", "1776", tax) for invoice, _amount, tax in paid if tax],
+			deductions=deductions,
+			**fields,
+		)
+
+	def journal(self, name: str, day: str, *rows):
+		"""A Journal Entry of (account number, debit, credit) and, on the customer, its invoice or "" after them; what it
+		takes off an invoice or adds to it goes to the open items."""
+		post_customer_journal_entry(
+			REDUCED,
+			name,
+			day,
+			[
+				(
+					self.accounts[number],
+					debit,
+					credit,
+					CUSTOMER if invoice else None,
+					*[i for i in invoice if i],
+				)
+				for number, debit, credit, *invoice in rows
+			],
+		)
+		for _number, debit, credit, *invoice in rows:
+			if invoice and invoice[0]:
+				post_receivable(
+					REDUCED,
+					"Journal Entry",
+					name,
+					day,
+					self.accounts["1400"],
+					CUSTOMER,
+					invoice[0],
+					Decimal(debit) - Decimal(credit),
+				)
+
+	def read(self, period=FEBRUARY, charges=("4970",), taxation=ist_from_2027):
+		return load_receipts(REDUCED, *period, NOT_DUE, taxation, monthly_unfiled, charges=charges)
+
+	def receipts(self, *args, **kwargs) -> dict[str, Receipt]:
+		return {receipt.payment: receipt for receipt in self.read(*args, **kwargs).receipts}
+
+	def open_items(self, day: date = FEBRUARY[1]) -> dict[str, OpenInvoice]:
+		return {item.invoice: item for item in open_sales_invoices(REDUCED, day, NOT_DUE)}
+
+	def test_a_cash_discount_with_its_tax_leaves_no_rest(self):
+		"""1,190.00 less 2 %: ERPNext allocates 1,190.00 and deducts 20.00 from the revenue and 3.80 from the tax
+		(book_tax_discount_loss); 186.20 are moved, and the invoice has no tax left."""
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment(
+			"ZE-M-1",
+			"2027-02-05",
+			[("RE-M-1", "1190.00", "186.20")],
+			deductions=[("8736", "20.00"), ("1766", "3.80")],
+		)
+		receipt = self.receipts()["Payment Entry:ZE-M-1"]
+		self.assertEqual(dict(receipt.reduced), {"1766": d("3.80")})
+		self.assertEqual(dict(receipt.invoice_tax), {"1766": d("190.00")})
+		self.assertEqual(receipt.deductions, d("23.80"))
+		self.assertEqual(self.open_items(), {})
+		self.assertEqual(not_due_balances(REDUCED, FEBRUARY[1], NOT_DUE)["1766"], d("0.00"))
+
+	def test_the_deductions_of_a_payment_of_two_invoices_name_theirs(self):
+		for name in ("RE-M-1", "RE-M-2"):
+			self.invoice(name, "2027-01-10")
+		self.payment(
+			"ZE-M-1",
+			"2027-02-05",
+			[("RE-M-1", "1190.00", "186.20"), ("RE-M-2", "1190.00", "190.00")],
+			deductions=[("1766", "3.80")],
+		)
+		self.assertEqual(sorted(self.open_items()), ["RE-M-1"])
+		frappe.db.set_value("Payment Entry Deduction", "ZE-M-1-deduction-1", "description", "Skonto RE-M-1")
+		self.assertEqual(self.open_items(), {})
+
+	def test_a_charge_of_the_bank_is_no_discount(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment(
+			"ZE-M-1", "2027-02-05", [("RE-M-1", "1190.00", "190.00")], deductions=[("4970", "10.00")]
+		)
+		self.assertEqual(self.receipts()["Payment Entry:ZE-M-1"].deductions, d("0.00"))
+		self.assertEqual(self.receipts(charges=())["Payment Entry:ZE-M-1"].deductions, d("10.00"))
+
+	def test_a_bad_debt_written_off_with_its_tax_leaves_no_rest(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		self.journal(
+			"JV-M-1",
+			"2027-02-06",
+			("2400", "1000.00", "0"),
+			("1766", "190.00", "0"),
+			("1400", "0", "1190.00", "RE-M-1"),
+		)
+		self.assertEqual(list(self.open_items(date(2027, 2, 5))), ["RE-M-1"])
+		self.assertEqual(self.open_items(), {})
+
+	def test_a_write_off_of_a_part_lowers_the_tax_of_the_later_payment(self):
+		"""Of 1,190.00 a half is written off with its 95.00; the payment of the other half settles the invoice and moves
+		the 95.00 that are left. A Journal Entry that names the invoice only in the remark of its row counts as well."""
+		self.invoice("RE-M-1", "2027-01-10")
+		self.journal("JV-M-1", "2027-02-06", ("2400", "500.00", "0"), ("1400", "0", "500.00", "RE-M-1"))
+		self.journal("JV-M-2", "2027-02-06", ("1766", "95.00", "0"), ("2400", "0", "95.00"))
+		self.journal("JV-M-3", "2027-02-06", ("2400", "95.00", "0"), ("1400", "0", "95.00", "RE-M-1"))
+		frappe.db.set_value("Journal Entry Account", "JV-M-2-1", "user_remark", "Ausfall zu RE-M-1")
+		self.payment("ZE-M-1", "2027-02-10", [("RE-M-1", "595.00", "95.00")])
+		receipt = self.receipts()["Payment Entry:ZE-M-1"]
+		self.assertEqual(
+			(dict(receipt.invoice_tax), receipt.settles, dict(receipt.reduced)),
+			({"1766": d("95.00")}, True, {}),
+		)
+		self.assertEqual(self.open_items(), {})
+
+	def test_a_returned_direct_debit_as_a_journal_entry_is_a_payment_to_the_customer(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment("ZE-M-1", "2027-01-20", [("RE-M-1", "1190.00", "190.00")])
+		self.journal("JV-M-1", "2027-02-06", ("1400", "1190.00", "0", "RE-M-1"), ("1200", "0", "1190.00"))
+		self.journal("JV-M-2", "2027-02-07", ("1400", "50.00", "0", ""), ("1360", "0", "50.00"))
+		found = self.receipts()
+		self.assertEqual(
+			(found["Journal Entry:JV-M-1"].to_customer, found["Journal Entry:JV-M-1"].invoice),
+			(True, "RE-M-1"),
+		)
+		other = found["Journal Entry:JV-M-2"]
+		self.assertEqual((other.to_customer, other.invoice, other.unallocated), (True, "", d("50.00")))
+
+	def test_a_journal_entry_that_invoices_or_opens_the_books_pays_nobody(self):
+		self.journal("JV-M-1", "2027-02-06", ("1400", "119.00", "0", ""), ("8400", "0", "119.00"))
+		self.journal("JV-M-2", "2027-02-06", ("1400", "119.00", "0", ""), ("9000", "0", "119.00"))
+		self.journal("JV-M-3", "2027-02-06", ("1400", "0", "119.00", ""), ("9000", "119.00", "0"))
+		for name in ("JV-M-2", "JV-M-3"):
+			frappe.db.set_value("Journal Entry", name, "is_opening", "Yes")
+		self.assertEqual(self.receipts(), {})
+
+	def test_a_receipt_over_a_clearing_account_without_an_invoice_is_an_advance(self):
+		"""A payment service settles into an account in transit, which has no account type of a bank."""
+		self.journal("JV-M-1", "2027-02-06", ("1360", "1190.00", "0"), ("1400", "0", "1190.00", ""))
+		receipt = self.receipts()["Journal Entry:JV-M-1"]
+		self.assertEqual(
+			(receipt.invoice, receipt.unallocated, receipt.to_customer), ("", d("1190.00"), False)
+		)
+
+	def test_the_cents_between_a_credit_note_and_the_moves_are_named_as_rounding(self):
+		"""100.03 + 19.01 less a credit note of 20.02 + 3.80 with an open amount of its own: the payment of 95.22 moves
+		15.20, and the tax after the note is 15.21."""
+		self.invoice("RE-M-1", "2027-01-10", "100.03", "19.01")
+		self.invoice(
+			"GS-M-1",
+			"2027-01-15",
+			"-20.02",
+			"-3.80",
+			is_return=1,
+			return_against="RE-M-1",
+			update_outstanding_for_self=1,
+		)
+		self.payment("ZE-M-1", "2027-02-05", [("RE-M-1", "95.22", "15.20")])
+		item = self.open_items()["RE-M-1"]
+		self.assertEqual((item.settled, item.rounding, item.refundable), (True, d("0.01"), False))
+		self.assertTrue(item.explains(item.rest("1766")))
+
+	def test_a_credit_note_after_the_payment_is_refundable_and_gives_back_what_was_paid(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment("ZE-M-1", "2027-01-20", [("RE-M-1", "1190.00", "190.00")])
+		for own in (0, 1):
+			with self.subTest(own=own):
+				name = f"GS-M-{own}"
+				frappe.db.savepoint("credit_note")
+				self.invoice(
+					name,
+					"2027-02-01",
+					"-200.00",
+					"-38.00",
+					is_return=1,
+					return_against="RE-M-1",
+					update_outstanding_for_self=own,
+				)
+				(note,) = self.read().credit_notes
+				self.assertEqual(note.given_back, d("238.00"))
+				item = self.open_items()["RE-M-1"]
+				self.assertEqual(
+					(item.settled, item.refundable, item.rest("1766")), (True, True, d("-38.00"))
+				)
+				frappe.db.rollback(save_point="credit_note")
+
+	def test_a_credit_note_over_the_open_rest_gives_nothing_back(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment("ZE-M-1", "2027-01-20", [("RE-M-1", "500.00", "79.83")])
+		self.invoice("GS-M-1", "2027-02-01", "-579.83", "-110.17", is_return=1, return_against="RE-M-1")
+		(note,) = self.read().credit_notes
+		self.assertEqual(note.given_back, d("0.00"))
+		self.assertEqual(self.open_items(), {})
+
+	def test_a_credit_note_without_an_invoice_is_refundable_until_it_is_paid(self):
+		self.invoice("GS-M-1", "2027-02-01", "-100.00", "-19.00", is_return=1)
+		item = self.open_items()["GS-M-1"]
+		self.assertEqual((item.refundable, item.rest("1766")), (True, d("-19.00")))
+
+	def test_an_opening_balance_goes_with_the_payments_of_the_opening_invoices(self):
+		self.journal("JV-M-1", "2027-01-01", ("9000", "209.00", "0"), ("1766", "0", "209.00"))
+		frappe.db.set_value("GL Entry", {"voucher_no": "JV-M-1"}, "is_opening", "Yes")
+		frappe.db.set_value("Journal Entry", "JV-M-1", "is_opening", "Yes")
+		post_sales_invoice(
+			REDUCED,
+			"RE-M-1",
+			CUSTOMER,
+			"2026-12-10",
+			[(self.accounts["1400"], "1190.00", 0), (self.accounts["9000"], 0, "1190.00")],
+			items=[(self.accounts["9000"], "1190.00")],
+			is_opening="Yes",
+		)
+		self.assertEqual(opening_balances(REDUCED, FEBRUARY[1], NOT_DUE), {"1766": d("209.00")})
+		self.payment("ZE-M-1", "2027-02-05", [("RE-M-1", "1190.00", "190.00")])
+		self.assertEqual(opening_balances(REDUCED, FEBRUARY[1], NOT_DUE), {"1766": d("19.00")})
+		self.assertEqual(opening_balances(COMPANY, FEBRUARY[1], NOT_DUE), {})
+
+	def test_a_payment_before_its_invoice_finds_it_open(self):
+		"""An advance allocated to the invoice later: the invoice is open with its whole amount, and the move with the
+		word „Anzahlung“ is that of the one invoice."""
+		self.payment("ZE-M-1", "2027-02-10", [("RE-M-1", "1190.00", "190.00")])
+		self.invoice("RE-M-1", "2027-03-05")
+		frappe.db.set_value(
+			"Advance Taxes and Charges", {"parent": "ZE-M-1"}, "description", "Anzahlung 19 %"
+		)
+		receipt = self.receipts()["Payment Entry:ZE-M-1"]
+		self.assertEqual((receipt.outstanding, receipt.settles), (d("1190.00"), True))
+		self.assertEqual(self.open_items(MARCH[1]), {})
+
+	def test_money_received_in_another_period_than_posted_is_named_with_its_day(self):
+		self.invoice("RE-M-1", "2027-01-10")
+		for name, reference, expected in (
+			("ZE-M-1", "2027-01-31", date(2027, 1, 31)),
+			("ZE-M-2", "2027-02-02", None),
+			("ZE-M-3", None, None),
+		):
+			with self.subTest(reference=reference):
+				self.payment(name, "2027-02-01", [("RE-M-1", "119.00", "19.00")], reference_date=reference)
+				self.assertEqual(self.receipts()[f"Payment Entry:{name}"].received_on, expected)
+
+	def test_a_cancelled_payment_of_a_deleted_invoice_is_read(self):
+		"""ERPNext lets a cancelled invoice be deleted whose payments are cancelled; the payment keeps its name."""
+		self.invoice("RE-M-1", "2027-01-10")
+		self.payment("ZE-M-1", "2027-01-20", [("RE-M-1", "1190.00", "190.00")])
+		cancel_ist_payment("ZE-M-1", "2027-02-03", immutable=False)
+		for doctype, filters in (
+			("Sales Invoice", {"name": "RE-M-1"}),
+			("GL Entry", {"voucher_no": "RE-M-1"}),
+			("Payment Ledger Entry", {"voucher_no": "RE-M-1"}),
+		):
+			frappe.db.delete(doctype, filters)
+		receipt = self.receipts()["Payment Entry:ZE-M-1"]
+		self.assertEqual((receipt.invoice, receipt.cancelled_on), ("RE-M-1", date(2027, 2, 3)))
