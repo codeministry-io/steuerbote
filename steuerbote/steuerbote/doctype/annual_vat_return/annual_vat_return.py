@@ -72,7 +72,6 @@ from steuerbote.steuerbote.doctype.annual_vat_return import bridge, layout, reve
 from steuerbote.steuerbote.doctype.elster_transmission.transmission import Transmittable
 from steuerbote.steuerbote.doctype.vat_return import bridge as vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
-	MAPPING_DOCTYPE,
 	SiteFigures,
 	require_mapping_of_the_taxation,
 	settings_for,
@@ -451,8 +450,9 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 
 	def _require_the_taxation_of_the_year(self) -> None:
 		"""A return goes to the Finanzamt only with the taxation its year has in the tax regime of the company now, and
-		with none where a day of the year is unknown or the taxation changes within it: its mapping
-		is for that taxation (require_mapping_of_the_taxation), and Berechnen computed its lines and Kz 133 under it.
+		with none where a day of the year is unknown or the taxation changes within it: Berechnen computed its lines and
+		Kz 133 under it, with a mapping for it. What the mapping is for since then changes none of them, so the return of
+		the last year before a change is filed after it.
 		After a change of the taxation of the year the lines read the turnover of the other taxation, the vereinbarten
 		instead of the vereinnahmten Entgelte or the other way round (§ 16 Abs. 1 Satz 1, § 20 UStG), so the return is
 		calculated again first."""
@@ -465,9 +465,6 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 					company_identity.TaxationUnsettled,
 					title=_("Annual VAT Return"),
 				)
-		if frappe.db.exists(MAPPING_DOCTYPE, self.company):
-			mapping = frappe.db.get_value(MAPPING_DOCTYPE, self.company, "taxation")
-			require_mapping_of_the_taxation(self.company, Taxation(mapping or Taxation.SOLL), year)
 		if self._taxation() is not of_the_year:
 			frappe.throw(
 				_(

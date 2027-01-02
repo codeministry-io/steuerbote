@@ -243,6 +243,8 @@ IST_CASE = (
 	"the return holds."
 )
 IST_CASE_WITHOUT_VOUCHER = "{0} Steuerbote does not compute the case bei Ist until its treatment is settled with a source; the return holds."
+IST_NOTICE = "{0} Voucher {1}. Steuerbote reports it all the same; the return does not hold for it."
+IST_NOTICE_WITHOUT_VOUCHER = "{0} Steuerbote reports it all the same; the return does not hold for it."
 RELEASED = (
 	"Account {0} releases {1} euros of the balance of {2} euros it carried into {3}: such a bridge into a later "
 	"Voranmeldung does not hold the return."
@@ -263,6 +265,10 @@ MESSAGES = (
 	KLEINUNTERNEHMER,
 	SWITCH_MISSING,
 	SWITCH_OTHER,
+	IST_CASE,
+	IST_CASE_WITHOUT_VOUCHER,
+	IST_NOTICE,
+	IST_NOTICE_WITHOUT_VOUCHER,
 	RELEASED,
 	BEFORE_START,
 	PRIOR_PAYMENT,
@@ -662,16 +668,22 @@ def own_findings(result: AnnualResult, split: Split, kleinunternehmer: bool = Fa
 def ist_case_findings(cases: Iterable[IstCase], figures: Figures) -> tuple[Finding, ...]:
 	"""An error per case bei Ist of the run over the year (UstvaResult.ist_cases), which holds the return as it holds a
 	Voranmeldung (AnnualResult.ready): the case by number and name with what shows it, in the words of the hint of the
-	Voranmeldung (plausibility.ist_case_text), and its voucher with the party."""
+	Voranmeldung (plausibility.ist_case_text), and its voucher with the party. A notice (receipts.NOTICES) is a hint
+	that holds nothing."""
 	found = []
 	for case in cases:
 		text = ist_case_text(case, figures)
+		code, severity, template, without_voucher = (
+			("SB-IST-FALL", Severity.ERROR, IST_CASE, IST_CASE_WITHOUT_VOUCHER)
+			if case.holds
+			else ("SB-IST-HINWEIS", Severity.HINT, IST_NOTICE, IST_NOTICE_WITHOUT_VOUCHER)
+		)
 		if case.voucher is None:
-			found.append(Finding("SB-IST-FALL", Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (text,)))
+			found.append(Finding(code, severity, without_voucher, (text,)))
 			continue
 		voucher = case.voucher.replace(":", " ", 1)
 		named = f"{voucher}, {case.party}" if case.party else voucher
-		found.append(Finding("SB-IST-FALL", Severity.ERROR, IST_CASE, (text, named)))
+		found.append(Finding(code, severity, template, (text, named)))
 	return tuple(found)
 
 

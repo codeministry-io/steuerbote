@@ -3,7 +3,7 @@
 - The ledger of the calendar year, the Besteuerungszeitraum (§ 16 Absatz 1 Satz 2 UStG), and that of each
   Voranmeldungszeitraum of it, through steuerbote/vat_periods.py as the Voranmeldung reads it, and the run of the
   Voranmeldung on each period with the VAT Return Mapping of the year (period_runs): the reconciliation sets the
-  return against them. For a year the tax regime taxes bei Ist-Versteuerung (taxation_for), the payments
+  return against them. For a year the tax regime taxes bei Ist-Versteuerung (taxation_for) or after one, the payments
   received in the year (year_receipts) and in each period, as the Voranmeldung reads them (payments_received).
 - The change of the accounts not yet due in a year bei Ist-Versteuerung (not_due_change), which the hint on the
   Umsatzerlöse names.
@@ -25,6 +25,7 @@
 
 import os
 from collections.abc import Collection, Iterable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -47,8 +48,10 @@ from steuerbote.steuerbote.doctype.annual_vat_return import bridge, revenue
 from steuerbote.steuerbote.doctype.vat_return.vat_return import DOCTYPE as VAT_RETURN
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	FILED,
+	after_years_bei_ist,
 	payments_received,
 	payments_received_between,
+	reads_payments,
 	settings_for,
 	tax_of_payment_for,
 )
@@ -62,7 +65,6 @@ from steuerbote.ustva import (
 	Period,
 	Rhythm,
 	StatutoryTax,
-	Taxation,
 	UstvaResult,
 	calculate,
 )
@@ -89,20 +91,33 @@ def year_lines(company: str, year: int) -> list[LedgerLine]:
 def year_receipts(company: str, year: int, mapping: Mapping) -> Receipts | None:
 	"""Bei Ist-Versteuerung the payments received in the calendar year with the rows of their tables of taxes, and at
 	its end the invoices with tax not yet due and the balance of each account not yet due, as the Voranmeldung reads
-	them for its period (payments_received); None for a year taxed bei Soll."""
+	them for its period (payments_received); None for a year taxed bei Soll without years bei Ist before it.
+
+	A payment cancelled in the calendar year it was received in is left out: whether it changed a Voranmeldung already
+	filed is a case of the Voranmeldungen (Case.CANCELLATION), and the year holds neither its tax nor its Entgelt."""
 	start, end = date(year, 1, 1), date(year, DECEMBER, LAST_OF_DECEMBER)
-	return payments_received_between(
+	read = payments_received_between(
 		settings_for(company), mapping, year, start, end, VatLedger(company, start, end)
+	)
+	if read is None:
+		return None
+	return replace(
+		read,
+		receipts=tuple(
+			receipt
+			for receipt in read.receipts
+			if receipt.cancelled_on is None or receipt.cancelled_on.year != receipt.posting_date.year
+		),
 	)
 
 
 def not_due_change(company: str, year: int, mapping: Mapping) -> revenue.NotDue | None:
-	"""Bei Ist-Versteuerung the accounts not yet due of the mapping (receipts.transfer_pairs) and how much the tax on
+	"""Bei Ist-Versteuerung, and under Soll after years bei Ist, the accounts not yet due of the mapping (receipts.transfer_pairs) and how much the tax on
 	them changed in the calendar year, credit less debit from the end of the year before to the end of the year;
-	None for a year taxed bei Soll."""
-	if settings_for(company).taxation_for(year) is not Taxation.IST:
-		return None
+	None for any other year and for a chart whose accounts are not known."""
 	accounts = tuple(dict.fromkeys(pair.not_due for pair in transfer_pairs(mapping)))
+	if not (reads_payments(mapping) and accounts):
+		return None
 	before = closing_balances(company, date(year - 1, DECEMBER, LAST_OF_DECEMBER), accounts)
 	after = closing_balances(company, date(year, DECEMBER, LAST_OF_DECEMBER), accounts)
 	return revenue.NotDue(accounts, sum((before[account] - after[account] for account in accounts), ZERO))
@@ -116,7 +131,8 @@ def annual_split(company: str, year: int) -> Split:
 				"{0} has no VAT Return Mapping. Create one for the company, for example from the defaults of its chart, before calculating a VAT Return."
 			).format(company)
 		)
-	return frappe.get_doc(MAPPING_DOCTYPE, company).to_split(year)
+	split = frappe.get_doc(MAPPING_DOCTYPE, company).to_split(year)
+	return replace(split, mapping=after_years_bei_ist(company, year, split.mapping))
 
 
 def period_runs(
@@ -128,7 +144,7 @@ def period_runs(
 ) -> dict[Period, UstvaResult]:
 	"""The run of the Voranmeldung on today's ledger of each period, as Berechnen of a VAT Return runs it without the
 	Sondervorauszahlung, which the reconciliation takes from Kz 39 of the filed return, with the tax of the bases at a
-	statutory rate as the settings choose it and, for a year taxed bei Ist, the payments received in the period."""
+	statutory rate as the settings choose it and, for a year taxed bei Ist or after one, the payments received in the period."""
 	periods = list(periods)
 	if not periods:
 		return {}
