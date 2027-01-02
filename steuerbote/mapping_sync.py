@@ -27,6 +27,12 @@ and the body of a file of an earlier version reads as before. annual_rows_for_ac
 the rows for the annual return of the defaults of a chart for the accounts a company has. check_annual_rows is what
 saving a mapping checks of them.
 
+Bei Ist-Versteuerung (Taxation.IST) a rule may give the base of Kz 81 or 86 from a due tax account (base_from_tax,
+steuerbote.ustva.mapping), and the rows give the mapping of the taxation they are for. A rule holds base_from_tax as
+row, item and row of the defaults only when it gives such a base, so that the rows, the items and the stored defaults
+of every mapping of Soll read as they did before. For the same reason the file of a mapping names its taxation only bei
+Ist (file_body, taxation_of_file_body).
+
 A row holds what Frappe stores: an empty Float field is 0, an empty Data or Select field is "" or None,
 and a rule's account number is the one fetched from its account. The DocType's own validate runs before
 Frappe checks the mandatory fields, so a row can still lack a value here.
@@ -50,6 +56,7 @@ from steuerbote.ustva import (
 	Mapping,
 	MappingError,
 	Side,
+	Taxation,
 	TaxCheck,
 	WatchedAccount,
 	WatchLevel,
@@ -72,6 +79,8 @@ ANNUAL_FIELD = "annual_field"
 ANNUAL_RULE = "annual_rule"
 RULE_FIELDS = ("kennzahl", "side", "tax_rate", "also_kennzahl", "also_side")
 CHECK_FIELDS = ("base_accounts", "tax_accounts", "side", "derived_base", "derived_base_eu")
+# A rule holds base_from_tax only when it gives the base of its Kennzahl from a due tax account, bei Ist.
+OPTIONAL_RULE_FIELDS = ("base_from_tax",)
 # A check holds derived_base and derived_base_eu only when it names one, as item, as row of the defaults and in the
 # body, so that the items, the stored defaults and the files of a mapping without one read as they did before it.
 OPTIONAL_CHECK_FIELDS = ("derived_base", "derived_base_eu")
@@ -115,14 +124,16 @@ def rows_to_mapping(
 	check_rows: Iterable[Row],
 	watched_rows: Iterable[Row],
 	year: int,
+	taxation: Taxation = Taxation.SOLL,
 ) -> Mapping:
-	"""The core Mapping of the rows, validated against the form of ``year``; raises MappingError."""
+	"""The core Mapping of the rows for a taxation, validated against the form of ``year``; raises MappingError."""
 	return Mapping(
 		chart=chart,
 		rules=tuple(_rule(row) for row in rule_rows),
 		checks=tuple(_check(row) for row in check_rows),
 		watched=tuple(_watched(row) for row in watched_rows),
 		year=year,
+		taxation=taxation,
 	)
 
 
@@ -131,8 +142,9 @@ def defaults_for_accounts(
 	year: int,
 	existing_numbers: Set[str],
 	levels: ReadOnlyMapping[str, str | None] = MappingProxyType({}),
+	taxation: Taxation = Taxation.SOLL,
 ) -> DefaultRows:
-	"""The default mapping of ``chart`` reduced to the account numbers a company has, as rows.
+	"""The default mapping of ``chart`` for a taxation reduced to the account numbers a company has, as rows.
 
 	A rule or a watched account stays when its account exists. A watched account keeps the level the
 	company gave it, ``levels`` by account number, and takes the level of the defaults otherwise. A check
@@ -140,7 +152,7 @@ def defaults_for_accounts(
 	it would compare nothing. ``missing`` lists, sorted, the accounts of the defaults that do not exist; it
 	informs and changes nothing.
 	"""
-	mapping = default_mapping(chart, year)
+	mapping = default_mapping(chart, year, taxation)
 	return DefaultRows(
 		rule_rows=[_rule_row(rule) for rule in mapping.rules if rule.account_number in existing_numbers],
 		check_rows=[
@@ -223,10 +235,12 @@ def items_of_mapping(mapping: Mapping) -> dict[Key, Fields]:
 	)
 
 
-def default_items(chart: str, year: int, existing_numbers: Set[str]) -> dict[Key, Fields]:
-	"""What Vorgaben laden takes over from the defaults of a chart for a company with these accounts, as items: the
-	levels are those of the defaults, not those a company gave its watched accounts."""
-	defaults = defaults_for_accounts(chart, year, existing_numbers)
+def default_items(
+	chart: str, year: int, existing_numbers: Set[str], taxation: Taxation = Taxation.SOLL
+) -> dict[Key, Fields]:
+	"""What Vorgaben laden takes over from the defaults of a chart for a taxation for a company with these accounts, as
+	items: the levels are those of the defaults, not those a company gave its watched accounts."""
+	defaults = defaults_for_accounts(chart, year, existing_numbers, taxation=taxation)
 	return items_of_rows(defaults.rule_rows, defaults.check_rows, defaults.watched_rows)
 
 
@@ -263,14 +277,16 @@ def annual_split(
 	watched_rows: Iterable[Row],
 	annual_rows: Iterable[Row],
 	year: int,
+	taxation: Taxation = Taxation.SOLL,
 ) -> Split:
-	"""The line of the annual return of ``year`` for each account of the rows, with the defaults of the chart by role.
+	"""The line of the annual return of ``year`` for each account of the rows, with the defaults of the chart by role,
+	the rows read for ``taxation``, the taxation the mapping is for.
 
 	Raises MappingError for rows the core of the Voranmeldung refuses, SplitError for an annual field or a row for the
 	annual return that does not fit, and UnknownYearError for a year without its form.
 	"""
 	rule_rows = tuple(rule_rows)
-	mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year)
+	mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year, taxation)
 	roles = role_defaults(chart, year) if chart in ANNUAL_CHARTS else None
 	return split(mapping, choices_of_rows(rule_rows), roles, annual_rules_of_rows(annual_rows))
 
@@ -282,9 +298,11 @@ def check_annual_rows(
 	watched_rows: Iterable[Row],
 	annual_rows: Iterable[Row],
 	year: int,
+	taxation: Taxation = Taxation.SOLL,
 ) -> None:
 	"""Refuse an annual field, a paragraph or a row for the annual return only that does not fit form USt 2 A of
-	``year``: SplitError, or MappingError for a row the core cannot read.
+	``year``: SplitError, or MappingError for a row the core cannot read. The rows are read for ``taxation``, the
+	taxation the mapping is for, as the Voranmeldung reads them.
 
 	The Voranmeldung needs no line of the annual return, so an account whose Kennzahl splits into lines without a
 	default, such as Kz 64, and that has neither an annual field nor a role naming one of them, is left to the annual
@@ -297,7 +315,7 @@ def check_annual_rows(
 	rule_rows = tuple(rule_rows)
 	choices, annual = choices_of_rows(rule_rows), annual_rules_of_rows(annual_rows)
 	try:
-		mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year)
+		mapping = rows_to_mapping(chart, rule_rows, check_rows, watched_rows, year, taxation)
 	except MappingError:
 		return
 	catalogue = annual_catalogue_for(year)
@@ -320,7 +338,7 @@ def check_annual_rows(
 		mapped = mapping.rule_for(annual_rule.account_number)
 		if mapped is not None and mapped not in rules:
 			raise SplitError(ANNUAL_MAPPED, annual_rule.account_number, mapped.kennzahl)
-	checked = Mapping(chart, tuple(rules), mapping.checks, mapping.watched, year)
+	checked = Mapping(chart, tuple(rules), mapping.checks, mapping.watched, year, taxation=taxation)
 	split(checked, choices, roles, annual)
 
 
@@ -393,14 +411,14 @@ def items_of_body(body: Any) -> dict[Key, Fields]:
 		rows = body.get(part, [])
 		if not isinstance(rows, list):
 			raise MappingError(f"{part} must be a list")
-		optional = set(OPTIONAL_CHECK_FIELDS) if part == "checks" else set()
+		optional = {"checks": set(OPTIONAL_CHECK_FIELDS), "rules": set(OPTIONAL_RULE_FIELDS)}.get(part, set())
 		for row in rows:
 			if not isinstance(row, dict) or not set(fields) <= set(row) <= {*fields, *optional}:
 				raise MappingError(f"each of the {part} holds {', '.join(fields)}")
 			for name, value in row.items():
 				if not _plain(
 					value, list_of_numbers=part == "checks" and name in ("base_accounts", "tax_accounts")
-				):
+				) or (name in OPTIONAL_RULE_FIELDS and value != "1"):
 					raise MappingError(f"{part}: {name} cannot be {value!r}")
 	rules = {row["account_number"]: row for row in body["rules"]}
 	for choice in body.get("annual_fields", []):
@@ -421,21 +439,38 @@ def items_of_body(body: Any) -> dict[Key, Fields]:
 def file_body(
 	items: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]],
 	defaults: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]] | None,
+	taxation: Taxation = Taxation.SOLL,
 ) -> dict[str, Any]:
 	"""The body of the file of a mapping (steuerbote.mappings.transfer): its rows, and the rows of the defaults it took
-	over, None for a mapping that knows none."""
-	return {
+	over, None for a mapping that knows none; bei Ist also the taxation, so that the file of a mapping of Soll stays as
+	it was."""
+	body = {
 		"mapping": body_of_items(items),
 		"defaults": None if defaults is None else body_of_items(defaults),
 	}
+	return body | {"taxation": Taxation.IST.value} if Taxation(taxation) is Taxation.IST else body
 
 
 def items_of_file_body(body: Any) -> tuple[dict[Key, Fields], dict[Key, Fields] | None]:
 	"""The items of the mapping and of its defaults that file_body wrote; raises MappingError for another shape."""
-	if not isinstance(body, dict) or set(body) != {"mapping", "defaults"}:
-		raise MappingError("the body of the file holds mapping and defaults")
+	if not isinstance(body, dict) or not {"mapping", "defaults"} <= set(body) <= {
+		"mapping",
+		"defaults",
+		"taxation",
+	}:
+		raise MappingError("the body of the file holds mapping and defaults, and bei Ist the taxation")
 	defaults = body["defaults"]
 	return items_of_body(body["mapping"]), None if defaults is None else items_of_body(defaults)
+
+
+def taxation_of_file_body(body: ReadOnlyMapping[str, Any]) -> Taxation:
+	"""The taxation of the mapping of a file: Ist where file_body named it, else Soll; raises MappingError for another
+	value."""
+	if "taxation" not in body:
+		return Taxation.SOLL
+	if body["taxation"] != Taxation.IST.value:
+		raise MappingError(f"the taxation of the file is Ist or not named, not {body['taxation']!r}")
+	return Taxation.IST
 
 
 def dump_items(items: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]]) -> str:
@@ -483,6 +518,7 @@ def _parts_of_items(items: ReadOnlyMapping[Key, ReadOnlyMapping[str, str | None]
 					"account_number": key,
 					**{name: fields[name] for name in RULE_FIELDS},
 					"tax_rate": Decimal(rate) if rate else None,
+					**{name: fields[name] for name in OPTIONAL_RULE_FIELDS if name in fields},
 				}
 			)
 	return parts
@@ -501,7 +537,7 @@ def _plain(value: Any, list_of_numbers: bool) -> bool:
 
 
 def _rule_fields(rule: AccountRule) -> Fields:
-	return {
+	fields: Fields = {
 		"place": RULE,
 		"kennzahl": rule.kennzahl,
 		"side": rule.side.value,
@@ -509,6 +545,9 @@ def _rule_fields(rule: AccountRule) -> Fields:
 		"also_kennzahl": rule.also_kennzahl,
 		"also_side": rule.also_side.value if rule.also_side else None,
 	}
+	if rule.base_from_tax:
+		fields["base_from_tax"] = "1"
+	return fields
 
 
 def _check_fields(check: TaxCheck) -> Fields:
@@ -542,6 +581,7 @@ def _rule(row: Row) -> AccountRule:
 		tax_rate=_tax_rate(row.get("tax_rate"), where),
 		also_kennzahl=_text(row.get("also_kennzahl")) or None,
 		also_side=_side(also_side, where) if also_side else None,
+		base_from_tax=_checked(row.get("base_from_tax")),
 	)
 
 
@@ -604,6 +644,11 @@ def _tax_rate(value: Any, where: str) -> Decimal | None:
 	return None if rate.is_zero() else rate
 
 
+def _checked(value: Any) -> bool:
+	"""A Check field as Frappe stores it, 1 or 0, or as the text of an item, "1"; anything else is not checked."""
+	return value in (1, "1")
+
+
 def _text(value: Any) -> str:
 	return "" if value is None else str(value).strip()
 
@@ -614,7 +659,7 @@ def _one_line(value: Any) -> str | None:
 
 
 def _rule_row(rule: AccountRule) -> dict[str, Any]:
-	return {
+	row = {
 		"account_number": rule.account_number,
 		"kennzahl": rule.kennzahl,
 		"side": rule.side.value,
@@ -622,6 +667,9 @@ def _rule_row(rule: AccountRule) -> dict[str, Any]:
 		"also_kennzahl": rule.also_kennzahl,
 		"also_side": rule.also_side.value if rule.also_side else None,
 	}
+	if rule.base_from_tax:
+		row["base_from_tax"] = 1
+	return row
 
 
 def _check_row(check: TaxCheck, existing_numbers: Set[str]) -> dict[str, Any] | None:

@@ -5,8 +5,10 @@ ERPNext's test records or on another module's data.
 """
 
 from collections.abc import Iterable
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import frappe
 from erpnext.accounts.utils import get_fiscal_year
@@ -14,6 +16,9 @@ from frappe.model.document import Document
 from frappe.utils import getdate
 
 from steuerbote.ledger import EXCLUDE_FIELD
+
+if TYPE_CHECKING:
+	from collections.abc import Iterator
 
 ROOT_ACCOUNTS = {
 	"Asset": "Assets",
@@ -194,6 +199,8 @@ def set_identity(company: str, **values) -> Document:
 	what is not given stays. A company of the tests has only the accounts it needs, so the save keeps ERPNext from making
 	its chart of accounts and warehouses, as make_company does."""
 	doc = frappe.get_doc("Company", company)
+	if "tax_regimes" in values:
+		values["tax_regimes"] = _with_the_ist_years(company, values["tax_regimes"])
 	for fieldname, value in values.items():
 		if isinstance(value, list | tuple):
 			doc.set(fieldname, [dict(row) for row in value])
@@ -589,6 +596,323 @@ def post_customer_journal_entry(
 	return name
 
 
+# Bei Ist-Versteuerung an invoice books its tax on an account of output tax not yet due, and each payment moves the tax
+# it receives to the due account (DATEV Dok.-Nr. 1080673); the pairs of SKR03 after DATEV Dok.-Nr. 1034841.
+IST_ACCOUNTS = {
+	"1200": ("Bank", "Asset", {"account_type": "Bank"}),
+	"1400": ("Forderungen aus Lieferungen und Leistungen", "Asset", {"account_type": "Receivable"}),
+	"1761": ("Umsatzsteuer nicht fällig 7 %", "Liability", {"account_type": "Tax"}),
+	"1766": ("Umsatzsteuer nicht fällig 19 %", "Liability", {"account_type": "Tax"}),
+	"1771": ("Umsatzsteuer 7 %", "Liability", {"account_type": "Tax"}),
+	"1776": ("Umsatzsteuer 19 %", "Liability", {"account_type": "Tax"}),
+	"8300": ("Erlöse 7 % USt", "Income", {}),
+	"8400": ("Erlöse 19 % USt", "Income", {}),
+}
+
+
+def make_ist_company(name: str, abbr: str) -> dict[str, str]:
+	"""An invented company of SKR03 with the accounts of output tax not yet due and due, marked as Tax, a bank and a
+	receivable account; returns the account of each number."""
+	make_company(name, abbr)
+	return {
+		number: frappe.db.get_value("Account", {"company": name, "account_number": number})
+		or make_account(name, number, label, root_type, **fields)
+		for number, (label, root_type, fields) in IST_ACCOUNTS.items()
+	}
+
+
+def post_receivable(
+	company: str,
+	voucher_type: str,
+	voucher_no: str,
+	posting_date: str,
+	account: str,
+	customer: str,
+	against: str,
+	amount: Amount,
+) -> None:
+	"""A Payment Ledger Entry, as ERPNext keeps the open amount of a Sales Invoice: the invoice itself adds its total
+	against itself, a credit note or payment takes its amount off the invoice it is against (a negative amount)."""
+	insert_record(
+		"Payment Ledger Entry",
+		company=company,
+		posting_date=posting_date,
+		account_type="Receivable",
+		account=account,
+		party_type="Customer",
+		party=customer,
+		voucher_type=voucher_type,
+		voucher_no=voucher_no,
+		against_voucher_type=voucher_type if against == voucher_no else "Sales Invoice",
+		against_voucher_no=against,
+		amount=amount,
+		amount_in_account_currency=amount,
+		account_currency=frappe.db.get_value("Company", company, "default_currency"),
+		delinked=0,
+		docstatus=1,
+	)
+
+
+def post_ist_sales_invoice(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	items: Iterable[tuple[str, Amount, str, Amount]],
+	**fields,
+) -> str:
+	"""A submitted Sales Invoice bei Ist with one item per (revenue number, net amount, number of the account not yet
+	due, tax), its tax rows on the accounts not yet due, its GL Entries and its open amount; a credit note gives
+	negative amounts and ``is_return`` with ``return_against``, and takes its total off that invoice, or keeps an open
+	amount of its own with ``update_outstanding_for_self``, which ERPNext 16 sets on every new credit note."""
+	items = [(revenue, Decimal(str(net)), not_due, Decimal(str(tax))) for revenue, net, not_due, tax in items]
+	total = sum((net + tax for _revenue, net, _not_due, tax in items), Decimal("0"))
+	taxes: dict[str, Decimal] = {}
+	for _revenue, _net, not_due, tax in items:
+		taxes[not_due] = taxes.get(not_due, Decimal("0")) + tax
+	receivable = accounts["1400"]
+	rows = [(receivable, max(total, 0), max(-total, 0))]
+	rows += [(accounts[revenue], max(-net, 0), max(net, 0)) for revenue, net, _not_due, _tax in items]
+	rows += [(accounts[not_due], max(-tax, 0), max(tax, 0)) for not_due, tax in taxes.items()]
+	post_sales_invoice(
+		company,
+		name,
+		customer,
+		posting_date,
+		rows,
+		items=[(accounts[revenue], net) for revenue, net, _not_due, _tax in items],
+		taxes=[(accounts[not_due], tax) for not_due, tax in taxes.items()],
+		currency=frappe.db.get_value("Company", company, "default_currency"),
+		grand_total=total,
+		base_grand_total=total,
+		outstanding_amount=total,
+		debit_to=receivable,
+		**fields,
+	)
+	against = name if fields.get("update_outstanding_for_self") else fields.get("return_against") or name
+	post_receivable(company, "Sales Invoice", name, posting_date, receivable, customer, against, total)
+	return name
+
+
+def post_ist_payment_entry(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	allocations: Iterable[tuple[str, Amount]],
+	moves: Iterable[tuple[str, str, str, Amount]] = (),
+	unallocated: Amount = 0,
+	payment_type: str = "Receive",
+	deductions: Iterable[tuple[str, Amount]] = (),
+	orders: Iterable[tuple[str, Amount]] = (),
+	**fields,
+) -> str:
+	"""A submitted Payment Entry of a customer bei Ist that pays the Sales Invoices per (invoice, amount allocated) and
+	moves their tax per (invoice, number not yet due, due number, amount): two rows of its table of taxes, charge type
+	Actual and not included in the paid amount, Deduct on the account not yet due and Add on the due one, each naming
+	the invoice in its description. Its GL Entries are the receipt on the bank and the rows of the move, each with a
+	counter row on the bank that cancel out, as ERPNext 16 posts them; its Payment Ledger Entries take the amounts off
+	the invoices. ``payment_type`` Pay makes it a payment to the customer, ``deductions`` gives it a row per (account,
+	amount) of its table of deductions, ``orders`` a row of its references per (Sales Order, amount allocated), which
+	ERPNext 16 counts as allocated and posts against the payment itself, as an advance, and ``fields`` go to the Payment
+	Entry, such as the currency of its accounts. An amount allocated to a credit note and the move of its tax are
+	negative; the ledger then books the move on the other side, as ERPNext 16 turns negative entries around."""
+	allocations = [(invoice, Decimal(str(amount))) for invoice, amount in allocations]
+	orders = [(order, Decimal(str(amount))) for order, amount in orders]
+	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
+	unallocated = Decimal(str(unallocated))
+	ordered = sum((amount for _order, amount in orders), Decimal(0))
+	paid = sum((amount for _invoice, amount in allocations), unallocated + ordered)
+	bank, receivable = accounts["1200"], accounts["1400"]
+	currency = frappe.db.get_value("Company", company, "default_currency")
+	insert_record(
+		"Payment Entry",
+		name=name,
+		company=company,
+		posting_date=posting_date,
+		payment_type=payment_type,
+		party_type="Customer",
+		party=customer,
+		party_name=customer,
+		paid_from=receivable,
+		paid_to=bank,
+		paid_from_account_currency=fields.pop("paid_from_account_currency", currency),
+		paid_to_account_currency=fields.pop("paid_to_account_currency", currency),
+		paid_amount=paid,
+		received_amount=paid,
+		base_paid_amount=paid,
+		base_received_amount=paid,
+		total_allocated_amount=paid - unallocated,
+		base_total_allocated_amount=paid - unallocated,
+		unallocated_amount=unallocated,
+		docstatus=1,
+		**fields,
+	)
+	for index, (invoice, amount) in enumerate(allocations, start=1):
+		insert_record(
+			"Payment Entry Reference",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="references",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Invoice",
+			reference_name=invoice,
+			allocated_amount=amount,
+		)
+		post_receivable(company, "Payment Entry", name, posting_date, receivable, customer, invoice, -amount)
+	for index, (order, amount) in enumerate(orders, start=len(allocations) + 1):
+		insert_record(
+			"Payment Entry Reference",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="references",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Order",
+			reference_name=order,
+			allocated_amount=amount,
+		)
+	if unallocated or ordered:
+		post_receivable(
+			company, "Payment Entry", name, posting_date, receivable, customer, name, -(unallocated + ordered)
+		)
+	for index, (account, amount) in enumerate(deductions, start=1):
+		insert_record(
+			"Payment Entry Deduction",
+			name=f"{name}-deduction-{index}",
+			parent=name,
+			parenttype="Payment Entry",
+			parentfield="deductions",
+			idx=index,
+			docstatus=1,
+			account=account,
+			amount=amount,
+		)
+	rows = [(bank, paid, 0), (receivable, 0, paid)]
+	index = 0
+	for invoice, not_due, due, amount in moves:
+		for account, add_deduct in ((not_due, "Deduct"), (due, "Add")):
+			index += 1
+			insert_record(
+				"Advance Taxes and Charges",
+				name=f"{name}-tax-{index}",
+				parent=name,
+				parenttype="Payment Entry",
+				parentfield="taxes",
+				idx=index,
+				docstatus=1,
+				charge_type="Actual",
+				account_head=accounts[account],
+				add_deduct_tax=add_deduct,
+				included_in_paid_amount=0,
+				tax_amount=amount,
+				base_tax_amount=amount,
+				description=f"Umbuchung {invoice}",
+			)
+		moved, returned = max(amount, Decimal(0)), max(-amount, Decimal(0))
+		rows += [
+			(accounts[not_due], moved, returned),
+			(bank, returned, moved),
+			(accounts[due], returned, moved),
+			(bank, moved, returned),
+		]
+	post_ledger(company, "Payment Entry", name, posting_date, rows)
+	return name
+
+
+def cancel_ist_payment(name: str, cancelled_on: str, immutable: bool = True) -> None:
+	"""Cancel a Payment Entry bei Ist on a day, as cancel_voucher does, with „Unveränderliches Hauptbuch aktivieren“ or
+	without it, and reverse its Payment Ledger Entries as create_payment_ledger_entry of ERPNext 16 does
+	(erpnext/accounts/utils.py): with the immutable ledger the entries stand and their reversals are posted on the day
+	of the cancellation, none of them delinked; without it the reversals keep the date, and all are delinked."""
+	cancel_voucher(
+		"Payment Entry",
+		name,
+		immutable_on=cancelled_on if immutable else None,
+		at=f"{cancelled_on} 10:00:00",
+	)
+	filters = {"voucher_type": "Payment Entry", "voucher_no": name}
+	entries = frappe.get_all(
+		"Payment Ledger Entry",
+		filters=filters,
+		fields=["company", "posting_date", "account", "party", "against_voucher_no", "amount"],
+	)
+	for entry in entries:
+		post_receivable(
+			entry.company,
+			"Payment Entry",
+			name,
+			cancelled_on if immutable else entry.posting_date,
+			entry.account,
+			entry.party,
+			entry.against_voucher_no,
+			-Decimal(str(entry.amount)),
+		)
+	if not immutable:
+		frappe.db.set_value("Payment Ledger Entry", filters, "delinked", 1)
+
+
+def offset_credit_note(
+	company: str,
+	accounts: dict[str, str],
+	name: str,
+	customer: str,
+	posting_date: str,
+	invoice: str,
+	credit_note: str,
+	amount: Amount,
+	money: Amount = 0,
+) -> str:
+	"""The Journal Entry of the type Credit Note with which the Payment Reconciliation of ERPNext 16 sets an amount of a
+	credit note off against an invoice (reconcile_dr_cr_note in
+	erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.py): one row takes it off the invoice, one
+	off the credit note, and no money moves. ``money`` adds an amount received on the bank in the same voucher, which
+	ERPNext never makes itself, on the invoice."""
+	receivable = accounts["1400"]
+	credit = Decimal(str(amount)) + Decimal(str(money))
+	rows = [(receivable, 0, credit, customer, invoice), (receivable, amount, 0, customer, credit_note)]
+	if money:
+		rows.append((accounts["1200"], money, 0, None))
+	post_customer_journal_entry(company, name, posting_date, rows)
+	frappe.db.set_value("Journal Entry", name, {"voucher_type": "Credit Note", "is_system_generated": 1})
+	for against, taken in ((invoice, -credit), (credit_note, amount)):
+		post_receivable(company, "Journal Entry", name, posting_date, receivable, customer, against, taken)
+	return name
+
+
+def unreconcile_payment(company: str, name: str, payment: str, invoices: Iterable[str]) -> str:
+	"""A submitted Unreconcile Payment that undoes the allocation of the Payment Entry to the invoices, as ERPNext 16
+	leaves it: the references and the Payment Ledger Entries against the invoices are gone, the amount is not
+	allocated, and the rows of the move stand."""
+	insert_record(
+		"Unreconcile Payment",
+		name=name,
+		company=company,
+		voucher_type="Payment Entry",
+		voucher_no=payment,
+		docstatus=1,
+	)
+	for index, invoice in enumerate(invoices, start=1):
+		insert_record(
+			"Unreconcile Payment Entries",
+			name=f"{name}-{index}",
+			parent=name,
+			parenttype="Unreconcile Payment",
+			parentfield="allocations",
+			idx=index,
+			docstatus=1,
+			reference_doctype="Sales Invoice",
+			reference_name=invoice,
+			unlinked=1,
+		)
+	return name
+
+
 def acknowledge_errors(doc: Document, reason: str) -> Document:
 	"""Acknowledge every error of the findings of an annual document that may be, for the reason, as a company files it
 	nonetheless (steuerbote/jahresmeldung/acknowledgements.py); returns the document reloaded."""
@@ -598,3 +922,77 @@ def acknowledge_errors(doc: Document, reason: str) -> Document:
 		doc.acknowledge_finding(name, reason)
 	doc.reload()
 	return doc
+
+
+REGIME_ROW = "Company Tax Regime"
+AGREED = "Agreed Consideration"
+RECEIVED = "Received Consideration"
+# The years ist_year makes Ist, by company: set_identity gives a tax regime it writes within the block their taxation.
+IST_YEARS: dict[str, set[int]] = {}
+
+
+@contextmanager
+def ist_year(company: str, year: int) -> Iterator[None]:
+	"""Within the block, one calendar year of one company is bei Ist: the row of the year in its tax regime in
+	ERP-Germany names received consideration, as that of a company bei Ist does, and company_identity.year_taxation
+	reads it as it reads any row. Every other year and company keep their taxation.
+
+	A company with a row for the year gets it changed, one without gets a row, and a tax regime written within the block
+	(set_identity, make_settings) is written with it. After the block the year is by agreed consideration again, or
+	without a row where it had none. Use it as ``with ist_year(company, 2027):`` or through ``self.enterContext``; code
+	outside the tests never calls it.
+	"""
+	years = IST_YEARS.setdefault(company, set())
+	if year in years:
+		yield
+		return
+	years.add(year)
+	row = _regime_row(company, year)
+	added = None
+	if row is None and frappe.db.exists("Company", company):
+		(values,) = regime_rows(received=[year], first=year, last=year)
+		added = insert_record(
+			REGIME_ROW, parent=company, parenttype="Company", parentfield="tax_regimes", idx=year, **values
+		)
+	elif row is not None:
+		_set_taxation(row, RECEIVED)
+	frappe.clear_document_cache("Company", company)
+	try:
+		yield
+	finally:
+		years.discard(year)
+		row = _regime_row(company, year)
+		if row is not None and row.name == added:
+			frappe.db.delete(REGIME_ROW, {"name": added})
+		elif row is not None:
+			_set_taxation(row, AGREED)
+		frappe.clear_document_cache("Company", company)
+
+
+def _regime_row(company: str, year: int) -> Document | None:
+	"""The row of the tax regime that covers the calendar year; the tests write one row a year (regime_rows)."""
+	rows = frappe.get_all(
+		REGIME_ROW,
+		filters={"parent": company, "parenttype": "Company", "from_date": f"{year}-01-01"},
+		fields=["name", "to_date"],
+	)
+	if not rows:
+		return None
+	(row,) = rows
+	assert getdate(row.to_date) == date(year, 12, 31), (
+		f"{company}: the row of {year} covers more than its year"
+	)
+	return row
+
+
+def _set_taxation(row: Document, taxation: str) -> None:
+	frappe.db.set_value(REGIME_ROW, row.name, "vat_taxation", taxation, update_modified=False)
+
+
+def _with_the_ist_years(company: str, rows: Iterable[dict]) -> list[dict]:
+	"""The rows of a tax regime, with received consideration in the years ist_year makes Ist."""
+	starts = {f"{year}-01-01" for year in IST_YEARS.get(company, ())}
+	return [
+		{**row, "vat_taxation": RECEIVED} if str(row.get("from_date")) in starts else dict(row)
+		for row in rows
+	]
