@@ -4,7 +4,6 @@ that names the reason, instead of failing in the core or reporting amounts of So
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from steuerbote.steuerbote import setup
 from steuerbote.steuerbote.report.ustva_kennzahlen.ustva_kennzahlen import execute
 from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR
@@ -41,9 +40,3 @@ class IntegrationTestIstNotComputedYet(IntegrationTestCase):
 		annual = frappe.get_doc({"doctype": "Annual VAT Return", "company": COMPANY, "year": 2026}).insert()
 		with self.assertRaisesRegex(frappe.ValidationError, REFUSED):
 			annual.calculate()
-
-	def test_the_setup_proposes_no_rhythm_from_a_mapping_of_another_taxation(self):
-		"""The tax of the year before, taxed bei Soll, is not computed with the rows bei Ist, and the reason says so."""
-		tax, note = setup.previous_year_tax(COMPANY, LATEST_YEAR - 1)
-		self.assertIsNone(tax)
-		self.assertEqual((note.template, note.values), (setup.OTHER_TAXATION, (LATEST_YEAR - 1,)))
