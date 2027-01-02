@@ -195,6 +195,30 @@ def kennzahl_rows(
 	return rows
 
 
+def override_rows(
+	catalogue: ReadOnlyMapping[str, Kennzahl], overrides: ReadOnlyMapping[str, Override]
+) -> list[dict[str, Any]]:
+	"""A row per override alone, for a return without a result: the user's amounts and reasons stay, and the basis each
+	was made against, while no Kennzahl gets an amount."""
+	rows = []
+	for number, kennzahl in catalogue.items():
+		if number in overrides:
+			override = overrides[number]
+			rows.append(
+				{
+					**_description(kennzahl),
+					"amount": ZERO,
+					"reported": ZERO,
+					"tax": ZERO,
+					"override": override.amount,
+					"override_reason": override.reason,
+					"override_basis": _basis(override, ZERO),
+					"override_basis_unknown": int(override.basis_unknown),
+				}
+			)
+	return rows
+
+
 def _basis(override: Override | None, amount: Decimal) -> Decimal:
 	if override is None:
 		return ZERO

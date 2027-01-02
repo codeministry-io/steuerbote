@@ -27,7 +27,7 @@ from steuerbote.tests.helpers import (
 	set_identity,
 	tax_number_row,
 )
-from steuerbote.ustva import Period
+from steuerbote.ustva import Period, Taxation
 from steuerbote.ustva.obligations import PeriodRegime
 
 COMPANY = "Steuerbote Test Identität Umsatzsteuer GmbH"
@@ -236,6 +236,87 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
 		self.assertIn("BESTEUERUNG-UNBEKANNT", [row.code for row in doc.hints])
 		self.assertEqual(str(doc.deadline), "2026-06-10")
+
+	def held(self, month: int, code: str) -> None:
+		"""Berechnen leaves no amount of the ledger and names the code, and no remark lets the return be filed, checked
+		through ERiC, sent or made into the file for Mein ELSTER."""
+		doc = self.calculated(month)
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		self.assertEqual([row.code for row in doc.hints], [code])
+		self.assertEqual((doc.kennzahlen, doc.checks, doc.unmapped, doc.comparison), ([], [], [], []))
+		doc.remarks = "Von der Steuerberatung geprüft"
+		doc.save()
+		for check in (doc._check_fit_for_filing, doc.check_transmittable, doc._require_import_file):
+			with self.subTest(check=check.__name__), self.assertRaises(company_identity.TaxationUnsettled):
+				check()
+
+	def test_no_remark_lifts_the_hold_of_an_unknown_regime_and_the_return_has_no_amounts(self):
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=regime_rows(first=2027, last=2027))
+		self.held(1, "BESTEUERUNG-UNBEKANNT")
+
+	def test_a_period_before_the_first_row_of_its_year_holds_although_the_year_is_known(self):
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		(row,) = regime_rows(first=2026, last=2026)
+		set_identity(COMPANY, tax_regimes=[{**row, "from_date": "2026-07-01"}])
+		self.held(2, "BESTEUERUNG-UNBEKANNT")
+
+	def test_a_year_with_both_taxations_holds(self):
+		"""The permission of § 20 UStG covers the whole calendar year (UStAE 20.1 Abs. 1 Satz 4)."""
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=self.mixed(2026))
+		self.held(3, "BESTEUERUNG-GEMISCHT")
+
+	@staticmethod
+	def mixed(year: int) -> list[dict]:
+		(row,) = regime_rows(first=year, last=year)
+		return [
+			{**row, "to_date": f"{year}-06-30"},
+			{**row, "from_date": f"{year}-07-01", "vat_taxation": "Received Consideration"},
+		]
+
+	def test_a_held_return_is_calculated_again_once_the_regime_is_entered(self):
+		"""The empty return of a year that turns out to be Soll is no nil return: it is filed only after Berechnen."""
+		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
+		self.restore_identity()
+		set_identity(COMPANY, tax_regimes=[])
+		doc = self.calculated(4)
+		set_identity(COMPANY, tax_regimes=regime_rows())
+		doc.remarks = "Nachgetragen"
+		doc.save()
+		with self.assertRaisesRegex(frappe.ValidationError, "so it holds no Kennzahlen: calculate it again"):
+			doc._check_fit_for_filing()
+		doc.calculate()
+		doc.reload()
+		self.assertIn("81", [row.kennzahl for row in doc.kennzahlen])
+		doc._check_fit_for_filing()
+
+	def test_the_taxation_of_a_year_comes_from_the_known_days_of_the_year(self):
+		self.restore_identity()
+		(row,) = regime_rows(first=2027, last=2027, received=[2027])
+		set_identity(COMPANY, tax_regimes=[*self.mixed(2026), {**row, "from_date": "2027-05-12"}])
+		self.assertIs(company_identity.year_taxation(COMPANY, 2027), Taxation.IST)
+		self.assertIs(company_identity.settled_taxation(COMPANY, 2027), Taxation.IST)
+		for year, sentence in (
+			(2025, "is unknown"),
+			(2026, "changes between agreed and received consideration"),
+		):
+			with self.subTest(year=year):
+				self.assertIsNone(company_identity.settled_taxation(COMPANY, year))
+				with self.assertRaisesRegex(company_identity.TaxationUnsettled, sentence):
+					company_identity.year_taxation(COMPANY, year)
+
+	def test_a_row_without_a_taxation_steuerbote_knows_reads_as_unknown(self):
+		self.restore_identity()
+		name = frappe.db.get_value("Company Tax Regime", {"parent": COMPANY, "from_date": "2026-01-01"})
+		frappe.db.set_value("Company Tax Regime", name, "vat_taxation", "Something Else")
+		frappe.clear_document_cache("Company", COMPANY)
+		self.assertIsNone(company_identity.regime(COMPANY, date(2026, 3, 1)))
+		with self.assertRaises(company_identity.TaxationUnsettled):
+			company_identity.year_taxation(COMPANY, 2026)
 
 	def test_a_voranmeldung_by_received_consideration_holds(self):
 		self.enterContext(self.freeze_time(AFTER_2026, tick=True))

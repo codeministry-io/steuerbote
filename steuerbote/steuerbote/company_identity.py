@@ -35,9 +35,10 @@ from enum import StrEnum
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, cstr, escape_html, flt, getdate
+from frappe.utils import cint, cstr, escape_html, flt, formatdate, getdate
 
 from steuerbote.steuerbote.doctype.annual_filing_settings import rules
+from steuerbote.ustva import Taxation
 
 IDENTITY = "erp_germany.identity"
 TAX_IDS = "erp_germany.tax_ids"
@@ -47,6 +48,7 @@ ECONOMIC_ID = "Economic ID"
 VAT = "VAT"
 INCOME_AND_TRADE_TAXES = "Income and Trade Taxes"
 ALL_TAXES = "All Taxes"
+AGREED = "Agreed Consideration"
 RECEIVED = "Received Consideration"
 MANAGING_DIRECTOR = "Managing Director"
 GERMANY = "Germany"
@@ -78,6 +80,11 @@ RECEIVED_CONSIDERATION = (
 	"{0} taxes by received consideration (§ 20 UStG) on {1}, as its tax regime says; Steuerbote computes the "
 	"Umsatzsteuer by agreed consideration only."
 )
+TAXATION_MIXED = (
+	"The tax regime of {0} changes between agreed and received consideration within {1}, on {2}. The permission of § 20 "
+	"UStG covers whole calendar years (UStAE 20.1 Abs. 1 Satz 4), so Steuerbote computes no Umsatzsteuer for {1}. "
+	"Correct the Taxation in the table Tax Regime on the tab Legal and Tax of the company {0}."
+)
 SHAREHOLDER_TAX_NUMBER = (
 	"Row {0} of the shareholders: the Steuernummer fits neither the form of the notice of its Bundesland nor the "
 	"13-digit form."
@@ -99,6 +106,7 @@ MESSAGES = (
 	REGIME_BEFORE_FIRST_ROW,
 	ADDRESS_WITHOUT_COUNTRY,
 	RECEIVED_CONSIDERATION,
+	TAXATION_MIXED,
 	SHAREHOLDER_TAX_NUMBER,
 )
 
@@ -351,17 +359,21 @@ def elster_tax_number(state: str | None, number: str | None) -> str | None:
 
 
 def regime(company: str, day: date) -> Regime | None:
-	"""The tax regime of the company on the day; None where no row of it covers the day, which means unknown."""
+	"""The tax regime of the company on the day; None where no row of it covers the day, which means unknown, or where
+	its row names no taxation Steuerbote knows, which says as little."""
 	row = _function(IDENTITY, "tax_regime")(company, getdate(day))
-	return None if row is None else _regime(row)
+	return None if row is None or not _is_readable(row) else _regime(row)
 
 
 def regimes(company: str, first: date, last: date) -> tuple[RegimePeriod, ...]:
 	"""The rows of the tax regime of the company that cover a day from ``first`` through ``last``, in the order of their
-	days (erp_germany.identity.tax_regimes); a day of the span none covers is unknown."""
+	days (erp_germany.identity.tax_regimes); a day of the span none covers is unknown, and so is one whose row names no
+	taxation Steuerbote knows."""
 	rows = _function(IDENTITY, "tax_regimes")(company, getdate(first), getdate(last))
 	return tuple(
-		RegimePeriod(getdate(row["from_date"]), _date(row.get("to_date")), _regime(row)) for row in rows
+		RegimePeriod(getdate(row["from_date"]), _date(row.get("to_date")), _regime(row))
+		for row in rows
+		if _is_readable(row)
 	)
 
 
@@ -418,12 +430,57 @@ def regime_on(periods: tuple[RegimePeriod, ...], day: date) -> Regime | None:
 	return next((period.regime for period in periods if period.covers(day)), None)
 
 
+def _is_readable(row) -> bool:
+	"""Whether the row names one of the two taxations; read as agreed consideration, any other value would be a guess."""
+	return row.get("vat_taxation") in (AGREED, RECEIVED)
+
+
 def _regime(row) -> Regime:
 	return Regime(
 		small_business=bool(cint(row.get("small_business"))),
 		received_consideration=row.get("vat_taxation") == RECEIVED,
 		permanent_extension=bool(cint(row.get("permanent_extension"))),
 	)
+
+
+class TaxationUnsettled(frappe.ValidationError):
+	"""The tax regime does not say whether a calendar year is taxed by agreed or by received consideration: it is
+	unknown, or it changes within the year. No return is computed or filed then, and no remark makes up for it."""
+
+
+def taxation_changes(periods: tuple[RegimePeriod, ...]) -> list[tuple[date, Taxation]]:
+	"""The taxation of the first period and each change of it after, with the first day of the period that has it."""
+	found: list[tuple[date, Taxation]] = []
+	for period in periods:
+		taxation = Taxation.IST if period.regime.received_consideration else Taxation.SOLL
+		if not found or found[-1][1] is not taxation:
+			found.append((period.first, taxation))
+	return found
+
+
+def year_taxation(company: str, year: int) -> Taxation:
+	"""The Besteuerung of a calendar year of the company: Soll taxes the vereinbarte Entgelte (§ 16 Abs. 1 Satz 1 UStG),
+	Ist the vereinnahmten (§ 20 UStG). The one reader of it, from the tax regime in ERP-Germany.
+
+	The permission of § 20 UStG „erstreckt sich wegen des Prinzips der Abschnittsbesteuerung stets auf das volle
+	Kalenderjahr“ (UStAE 20.1 Abs. 1 Satz 4), so the days of the year the regime knows give the taxation of all of
+	them, as in the year a company begins; that the period of a return is known is for its caller to ask. A year
+	without a known day, or with both taxations, raises TaxationUnsettled: neither is ever taken for Soll."""
+	start = year_day(year)
+	changes = taxation_changes(regimes(company, start, date(year, 12, 31)))
+	if len(changes) == 1:
+		return changes[0][1]
+	if changes:
+		message = _(TAXATION_MIXED).format(company, year, formatdate(changes[1][0]))
+	else:
+		message = _(REGIME_UNKNOWN).format(company, formatdate(start))
+	frappe.throw(message, TaxationUnsettled, title=_("Tax Regime"))
+
+
+def settled_taxation(company: str, year: int) -> Taxation | None:
+	"""year_taxation, but None where the regime does not settle it, for what is only compared and never filed."""
+	changes = taxation_changes(regimes(company, year_day(year), date(year, 12, 31)))
+	return changes[0][1] if len(changes) == 1 else None
 
 
 def year_day(year: int) -> date:

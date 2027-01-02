@@ -266,6 +266,26 @@ class ReadyOfTest(TestCase):
 		self.assertFalse(bridge.ready_of(self.PASSED, [], [], provisional=True))
 
 
+class OverrideRowsTest(TestCase):
+	"""The Kennzahlen of a return whose taxation the tax regime does not settle: the overrides alone."""
+
+	def test_an_override_stays_with_its_reason_and_basis_and_without_an_amount_of_the_ledger(self):
+		overrides = {
+			"66": bridge.Override(d("12.00"), "Beleg fehlt", d("10.00")),
+			"81": bridge.Override(d("900"), "Rechnung doppelt", None),
+		}
+		rows = bridge.override_rows(KENNZAHLEN, overrides)
+		self.assertEqual([row["kennzahl"] for row in rows], ["81", "66"])
+		self.assertEqual({(row["amount"], row["reported"], row["tax"]) for row in rows}, {(d("0"),) * 3})
+		self.assertEqual(
+			[(row["override"], row["override_reason"], row["override_basis"]) for row in rows],
+			[(d("900"), "Rechnung doppelt", d("0")), (d("12.00"), "Beleg fehlt", d("10.00"))],
+		)
+
+	def test_a_return_without_overrides_has_no_kennzahl(self):
+		self.assertEqual(bridge.override_rows(KENNZAHLEN, {}), [])
+
+
 class OverridesOfTest(TestCase):
 	def test_rows_with_a_reason_override(self):
 		rows = [

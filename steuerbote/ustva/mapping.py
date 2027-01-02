@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
 
 from steuerbote.ustva.kennzahlen import BALANCE_KENNZAHL, LATEST_YEAR, Effect, Kennzahl, catalogue_for
 from steuerbote.ustva.rounding import HUNDRED, ZERO, require_decimal
@@ -30,6 +30,14 @@ from steuerbote.ustva.rounding import HUNDRED, ZERO, require_decimal
 
 class MappingError(ValueError):
 	pass
+
+
+class Taxation(StrEnum):
+	"""Die Besteuerung of the VAT Return Settings: nach vereinbarten Entgelten (Soll, § 16 Absatz 1 Satz 1 UStG) or
+	nach vereinnahmten Entgelten (Ist, § 20 UStG)."""
+
+	SOLL = "Soll"
+	IST = "Ist"
 
 
 class Side(Enum):
