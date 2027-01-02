@@ -2,7 +2,7 @@
 Steuernummer in the 13 digits of ELSTER for every state, by the one conversion of the family (erp_germany.tax_ids),
 the scope and the Finanzamt a filing goes under, the tax regime in three states, the private data past permission
 level 1 only for what builds a filing, ERiC's check of a new Steuernummer when the company is saved, and the
-Voranmeldung that holds where the regime is unknown or by received consideration."""
+Voranmeldung that holds where the regime is unknown."""
 
 from datetime import date
 from unittest.mock import patch
@@ -241,7 +241,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		"""Berechnen leaves no amount of the ledger and names the code, and no remark lets the return be filed, checked
 		through ERiC, sent or made into the file for Mein ELSTER."""
 		doc = self.calculated(month)
-		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		self.assertEqual((doc.ready, doc.status, doc.taxation or ""), (0, "Berechnet", ""))
 		self.assertEqual([row.code for row in doc.hints], [code])
 		self.assertEqual((doc.kennzahlen, doc.checks, doc.unmapped, doc.comparison), ([], [], [], []))
 		doc.remarks = "Von der Steuerberatung geprüft"
@@ -291,6 +291,7 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 			doc._check_fit_for_filing()
 		doc.calculate()
 		doc.reload()
+		self.assertEqual(doc.taxation, "Soll")
 		self.assertIn("81", [row.kennzahl for row in doc.kennzahlen])
 		doc._check_fit_for_filing()
 
@@ -364,13 +365,17 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 		with self.assertRaises(company_identity.TaxationUnsettled):
 			company_identity.year_taxation(COMPANY, 2026)
 
-	def test_a_voranmeldung_by_received_consideration_holds(self):
+	def test_a_voranmeldung_by_received_consideration_is_not_computed_with_a_mapping_for_soll(self):
+		"""The mapping reads the agreed Entgelte from the revenue accounts, so Berechnen refuses it for a year the regime
+		taxes by received consideration and leaves no amount."""
 		self.enterContext(self.freeze_time(AFTER_2026, tick=True))
 		self.restore_identity()
 		set_identity(COMPANY, tax_regimes=regime_rows(received=[2026]))
-		doc = self.calculated(6)
-		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
-		self.assertIn("IST-VERSTEUERUNG", [row.code for row in doc.hints])
+		doc = self.new_return(6)
+		with self.assertRaisesRegex(frappe.ValidationError, "is for the taxation Soll, but the tax regime"):
+			doc.calculate()
+		doc.reload()
+		self.assertEqual((doc.ready, doc.status, doc.kennzahlen), (0, "Entwurf", []))
 
 	def test_the_dauerfristverlaengerung_of_the_regime_moves_the_deadline(self):
 		self.restore_identity()

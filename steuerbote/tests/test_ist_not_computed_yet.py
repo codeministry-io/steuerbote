@@ -33,19 +33,6 @@ class IntegrationTestIstNotComputedYet(IntegrationTestCase):
 		mapping.insert()
 		self.assertEqual(mapping.taxation, "Ist")
 
-	def test_the_voranmeldung_refuses_the_mapping(self):
-		vat_return = frappe.get_doc(
-			{
-				"doctype": "VAT Return",
-				"company": COMPANY,
-				"year": LATEST_YEAR,
-				"rhythm": "monthly",
-				"period_index": 1,
-			}
-		).insert()
-		with self.assertRaisesRegex(frappe.ValidationError, REFUSED):
-			vat_return.calculate()
-
 	def test_the_report_refuses_the_mapping(self):
 		with self.assertRaisesRegex(frappe.ValidationError, REFUSED):
 			execute({"company": COMPANY, "year": LATEST_YEAR, "rhythm": "monthly", "period_index": 1})

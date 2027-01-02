@@ -78,8 +78,8 @@ UNSETTLED_TAXATION = (Code.REGIME_UNKNOWN, Code.TAXATION_MIXED)
 def regime_hints(
 	period: Period, regime: PeriodRegime | None, sondervorauszahlung: Decimal = ZERO
 ) -> list[Hint]:
-	"""Errors for a period whose regime is unknown or taxed by received consideration, and for a Sondervorauszahlung of
-	the year in its last Voranmeldung without the Dauerfristverlängerung."""
+	"""Errors for a period whose regime is unknown, and for a Sondervorauszahlung of the year in its last Voranmeldung
+	without the Dauerfristverlängerung."""
 	start = day_label(period.start)
 	if regime is None:
 		text = (
@@ -88,13 +88,6 @@ def regime_hints(
 		)
 		return [Hint(Code.REGIME_UNKNOWN, text)]
 	hints = []
-	if regime.received_consideration:
-		text = (
-			f"Das Unternehmen versteuert am {start} nach vereinnahmten Entgelten (§ 20 UStG); Steuerbote berechnet die "
-			"Voranmeldung nur nach vereinbarten Entgelten (§ 16 Abs. 1 UStG). Geben Sie diese Voranmeldung außerhalb von "
-			"Steuerbote ab, oder pflegen Sie die Besteuerung, wenn sie nicht stimmt."
-		)
-		hints.append(Hint(Code.RECEIVED_CONSIDERATION, text))
 	if sondervorauszahlung and not regime.permanent_extension and period.next().year != period.year:
 		text = (
 			f"Für {period.year} ist eine Sondervorauszahlung erfasst, aber die Besteuerung am {start} nennt keine "

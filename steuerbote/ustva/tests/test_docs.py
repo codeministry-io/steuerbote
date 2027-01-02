@@ -139,3 +139,28 @@ class DocTablesTest(TestCase):
 			self.assertEqual(shown, with_ranges(ignored, ranges), chart)
 			for row in rows:
 				self.assertTrue(row[2], f"{chart} {row[0]}: reason")
+
+
+class IstDocTest(TestCase):
+	"""The page bei Ist shows the closed list of cases as receipts.py has it, and says of the rounding of the tax share
+	of a part payment that no primary source names it."""
+
+	def test_the_case_table_shows_every_case_and_14_as_retired(self):
+		from steuerbote.ustva.receipts import Case
+
+		(rows,) = [
+			rows
+			for header, rows in tables(section("### So rechnet Steuerbote bei Ist"))
+			if header == ["Nr.", "Fall"]
+		]
+		self.assertEqual([int(row[0]) for row in rows], list(range(1, 26)))
+		retired = {
+			int(number): text for number, text in rows if int(number) not in {case.value for case in Case}
+		}
+		self.assertEqual(list(retired), [14])
+		self.assertTrue(retired[14].startswith("entfallen"), retired[14])
+
+	def test_the_rounding_of_the_share_is_named_as_an_assumption_without_primary_source(self):
+		text = section("### Offen zur Ist-Versteuerung")
+		self.assertIn("keine Primärquelle; Annahme des Betreibers, vorläufig", text)
+		self.assertNotIn("Fall 14", text)

@@ -55,12 +55,9 @@ class RegimeHintsTest(TestCase):
 		self.assertIn("am 1. November 2026 ist nicht erfasst", hint.text)
 		self.assertIn("Reiter „Recht und Steuern“ in der Tabelle „Besteuerung“", hint.text)
 
-	def test_received_consideration_holds_the_return(self):
-		(hint,) = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True))
-		self.assertIs(hint.code, Code.RECEIVED_CONSIDERATION)
-		self.assertIs(SEVERITIES[hint.code], Severity.ERROR)
-		self.assertIn("§ 20 UStG", hint.text)
-		self.assertIn("am 1. Oktober 2026", hint.text)
+	def test_received_consideration_holds_no_return(self):
+		"""Kz 81 and 86 come from the payments of a year taxed so (§ 20 UStG)."""
+		self.assertEqual(regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True)), [])
 
 	def test_a_sondervorauszahlung_without_the_extension_holds_the_last_return_of_the_year(self):
 		(hint,) = regime_hints(Period.month(2026, 12), PeriodRegime(), Decimal("500.00"))
@@ -70,12 +67,9 @@ class RegimeHintsTest(TestCase):
 		self.assertEqual(regime_hints(NOVEMBER, PeriodRegime(), Decimal("500.00")), [])
 		self.assertEqual(regime_hints(Period.month(2026, 12), PeriodRegime(), Decimal("0")), [])
 
-	def test_both_errors_come_together(self):
-		hints = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True), Decimal("1.00"))
-		self.assertEqual(
-			[hint.code for hint in hints],
-			[Code.RECEIVED_CONSIDERATION, Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST],
-		)
+	def test_received_consideration_does_not_hide_the_sondervorauszahlung(self):
+		(hint,) = regime_hints(FOURTH_QUARTER, PeriodRegime(received_consideration=True), Decimal("1.00"))
+		self.assertIs(hint.code, Code.SONDERVORAUSZAHLUNG_WITHOUT_DAUERFRIST)
 
 	def test_a_year_with_both_taxations_holds_every_return_of_it(self):
 		hint = mixed_taxation_hint(2027)
