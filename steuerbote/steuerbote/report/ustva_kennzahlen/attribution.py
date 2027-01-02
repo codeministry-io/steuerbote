@@ -17,6 +17,9 @@ once more for tax it moves for no invoice. Each part has the base of its tax, ta
 their sum rounded once (rounding.base_from_tax), so the parts are rounded to cents with rounding.apportion_cents and add
 up to it. This splits the Kennzahl for the report only and decides nothing of the base.
 
+Under Soll after years bei Ist a Payment Entry that moves the tax of invoices of those years stands behind Kz 81 and 86
+beside the revenue accounts, with the base of its tax and, where it pays one of them, that invoice.
+
 report_rows() turns the result and the contributions into the rows of the report in the order of the form:
 a row per Kennzahl, followed by its vouchers one level deeper, and the sums the form computes itself in
 lines 37, 45 and 48. Their wording follows the form USt 1 A 2026 (BMF letter of 29 December 2025,
@@ -119,7 +122,7 @@ def contributions(
 ) -> dict[str, list[Contribution]]:
 	"""The contributions of the lines to each Kennzahl, vouchers in the order of their first line; ``vouchers`` holds
 	the suppliers of the vouchers of sections C and D, which send a derived base to Kz 46 or 84 as in calculate().
-	Bei Ist ``receipts`` are the moves per payment and invoice of the result of calculate() (UstvaResult.receipts)."""
+	Bei Ist and after years bei Ist ``receipts`` are the moves per payment and invoice of the result of calculate() (UstvaResult.receipts)."""
 	lines = tuple(lines)
 	postings: dict[tuple[str, str | None], _Postings] = {}
 	first_line: dict[str | None, int] = {}
@@ -162,6 +165,7 @@ def contributions(
 			base.postings.credit += total.credit
 			base.base += total.balance(rule.side)
 	checks = {check.label: check for check in mapping.checks}
+	booked = _booked_by_invoice(receipts)
 	for found_base in derive_bases(lines, mapping, vouchers):
 		if found_base.kennzahl in from_tax:
 			continue
@@ -169,9 +173,16 @@ def contributions(
 		shown = [account for account in accounts if (account, found_base.voucher) in postings]
 		debit = sum((postings[(account, found_base.voucher)].debit for account in shown), ZERO)
 		credit = sum((postings[(account, found_base.voucher)].credit for account in shown), ZERO)
+		paid = booked.get((found_base.voucher or "", found_base.rate), [])
 		found.setdefault(found_base.kennzahl, []).append(
 			Contribution(
-				found_base.kennzahl, found_base.voucher, tuple(shown), debit, credit, found_base.base
+				found_base.kennzahl,
+				found_base.voucher,
+				tuple(shown),
+				debit,
+				credit,
+				found_base.base,
+				paid[0][0] if len(paid) == 1 else None,
 			)
 		)
 		tax_kennzahl = mapping.catalogue[found_base.kennzahl].tax_kennzahl
@@ -192,7 +203,6 @@ def contributions(
 				tax_from_base(base.base, rate),
 			)
 		)
-	booked = _booked_by_invoice(receipts)
 	for kennzahl, by_voucher in moved.items():
 		found[kennzahl] = _moves(kennzahl, mapping.catalogue[kennzahl].rate, by_voucher, booked)
 	for items in found.values():
