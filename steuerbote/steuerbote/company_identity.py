@@ -449,9 +449,11 @@ class TaxationUnsettled(frappe.ValidationError):
 
 
 def taxation_changes(periods: tuple[RegimePeriod, ...]) -> list[tuple[date, Taxation]]:
-	"""The taxation of the first period and each change of it after, with the first day of the period that has it."""
+	"""The taxation of the first period and each change of it after, with the first day of the period that has it. The
+	days of a Kleinunternehmer count only where the periods have no others: no Umsatzsteuer is calculated for its
+	turnover (§ 19 Abs. 1 UStG), so the taxation its row names, the default of the field, taxes nothing."""
 	found: list[tuple[date, Taxation]] = []
-	for period in periods:
+	for period in [period for period in periods if not period.regime.small_business] or periods:
 		taxation = Taxation.IST if period.regime.received_consideration else Taxation.SOLL
 		if not found or found[-1][1] is not taxation:
 			found.append((period.first, taxation))
