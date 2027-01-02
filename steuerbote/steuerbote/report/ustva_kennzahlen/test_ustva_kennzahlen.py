@@ -579,6 +579,11 @@ class TestUStVAKennzahlenIst(IntegrationTestCase):
 		with (
 			patch.object(company_identity, "year_taxation", lambda _company, year: of_the_year[year]),
 			patch.object(company_identity, "settled_taxation", lambda _company, year: of_the_year[year]),
+			patch.object(
+				company_identity,
+				"comparable",
+				lambda _company, year, taxation: of_the_year[year] is taxation,
+			),
 		):
 			rows = self.rows()
 		self.assertEqual(
@@ -623,3 +628,69 @@ class TestUStVAKennzahlenIst(IntegrationTestCase):
 		result = run("UStVA Kennzahlen", filters=ist_filters(1), is_tree=True, parent_field="parent_kennzahl")
 		kz81 = next(row for row in result["result"] if row.get("kennzahl") == "81" and not row.get("indent"))
 		self.assertEqual(money(kz81["reported"]), money(1500))
+
+
+AFTER_IST_COMPANY = "Steuerbote Test Kennzahlenbericht Wechsel GmbH"
+
+
+class TestUStVAKennzahlenAfterIst(IntegrationTestCase):
+	"""Under Soll after a year bei Ist (2026) the report shows the payment of an invoice of that year behind Kz 81 beside
+	the revenue of the month; a year without a row in the tax regime is compared as under Soll."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_ist_company(AFTER_IST_COMPANY, "STKW")
+		if not frappe.db.exists("Customer", IST_CUSTOMER):
+			helpers.make_customer(IST_CUSTOMER, "Germany")
+		if not frappe.db.exists("VAT Return Settings", AFTER_IST_COMPANY):
+			make_settings(AFTER_IST_COMPANY, [(2026, "monthly", 1)])
+		if not frappe.db.exists("VAT Return Mapping", AFTER_IST_COMPANY):
+			make_mapping(AFTER_IST_COMPANY)
+		for year in (2026, 2027):
+			helpers.ensure_fiscal_year(AFTER_IST_COMPANY, f"{year}-01-01")
+		frappe.cache.delete_value("fiscal_years")
+
+	def setUp(self):
+		frappe.db.savepoint("ustva_kennzahlen_after_ist_test")
+		self.addCleanup(frappe.db.rollback, save_point="ustva_kennzahlen_after_ist_test")
+
+	def invoice(self, name: str, day: str, net: str, tax_account: str, tax: str) -> None:
+		helpers.post_ist_sales_invoice(
+			AFTER_IST_COMPANY, self.accounts, name, IST_CUSTOMER, day, [("8400", net, tax_account, tax)]
+		)
+
+	def test_the_payment_of_an_invoice_of_the_year_bei_ist_stands_behind_kz_81(self):
+		self.enterContext(helpers.ist_year(AFTER_IST_COMPANY, 2026))
+		self.invoice("RE-KW-1", "2026-12-10", "1000", "1766", "190")
+		self.invoice("RE-KW-2", "2027-01-10", "300", "1776", "57")
+		helpers.post_ist_payment_entry(
+			AFTER_IST_COMPANY,
+			self.accounts,
+			"ZE-KW-1",
+			IST_CUSTOMER,
+			"2027-01-12",
+			[("RE-KW-1", "1190")],
+			[("RE-KW-1", "1766", "1776", "190")],
+		)
+		_columns, rows = execute({**ist_filters(1), "company": AFTER_IST_COMPANY})
+		self.assertEqual(
+			[
+				(row["voucher_no"], row["party"], row.get("paid_invoice"), money(row["amount"]))
+				for row in rows
+				if row["kennzahl"] == "81"
+			],
+			[
+				(None, None, None, money(1300)),
+				("RE-KW-2", IST_CUSTOMER, None, money(300)),
+				("ZE-KW-1", IST_CUSTOMER, "RE-KW-1", money(1000)),
+			],
+		)
+
+	def test_a_year_without_a_row_is_compared_as_under_soll(self):
+		self.invoice("RE-KW-3", "2026-12-10", "400", "1776", "76")
+		frappe.db.delete(helpers.REGIME_ROW, {"parent": AFTER_IST_COMPANY, "from_date": ["<", "2027-01-01"]})
+		frappe.clear_document_cache("Company", AFTER_IST_COMPANY)
+		_columns, rows = execute({**ist_filters(1), "company": AFTER_IST_COMPANY})
+		(row,) = [row for row in rows if row["kennzahl"] == "81"]
+		self.assertEqual((money(row["previous_period"]), row["previous_year"]), (money(400), money(0)))
