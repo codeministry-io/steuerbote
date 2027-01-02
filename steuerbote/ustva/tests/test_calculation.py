@@ -1851,6 +1851,23 @@ class IstDueAccountCheckTest(TestCase):
 			],
 		)
 
+	def test_the_defaults_hold_a_journal_entry_on_the_due_account(self):
+		"""The defaults bei Ist of SKR03 and SKR04 (defaults.py): the due accounts 1776 and 3806, and an unentgeltliche
+		Wertabgabe at 19 % among the base accounts of their check."""
+		from steuerbote.ustva.defaults import IST_SKR03, IST_SKR04
+
+		for mapping, due, withdrawal in ((IST_SKR03, "1776", "8910"), (IST_SKR04, "3806", "4620")):
+			with self.subTest(chart=mapping.chart):
+				lines = [
+					line("1200", "19.00", voucher="Journal Entry:JV-1"),
+					line(due, credit="19.00", voucher="Journal Entry:JV-1"),
+				]
+				check, result = self.check(lines, mapping=mapping)
+				self.assertEqual([dev.voucher for dev in check.deviations], ["Journal Entry:JV-1"])
+				self.assertEqual(check.tax_accounts, (due,))
+				self.assertIn(withdrawal, check.base_accounts)
+				self.assertFalse(result.ready)
+
 	def test_under_soll_there_is_no_such_check(self):
 		labels = [check.label for check in calculate([], SKR03).checks]
 		self.assertNotIn("Fällige Umsatzsteuer 19 %", labels)
