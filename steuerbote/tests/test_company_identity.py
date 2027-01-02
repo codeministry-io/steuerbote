@@ -309,6 +309,24 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				with self.assertRaisesRegex(company_identity.TaxationUnsettled, sentence):
 					company_identity.year_taxation(COMPANY, year)
 
+	def test_the_days_of_a_small_business_do_not_mix_the_taxation_of_a_year(self):
+		"""A Kleinunternehmer calculates no Umsatzsteuer (§ 19 Abs. 1 UStG), so the taxation its row names taxes nothing:
+		the year has the taxation of its regular days, and that of the row where it has none."""
+		self.restore_identity()
+		(row,) = regime_rows(first=2026, last=2026)
+		small = {**row, "to_date": "2026-06-30", "small_business": 1}
+		regular = {**row, "from_date": "2026-07-01"}
+		received = {"vat_taxation": "Received Consideration"}
+		for rows, taxation in (
+			([small, {**regular, **received}], Taxation.IST),
+			([{**small, **received}, regular], Taxation.SOLL),
+			([{**row, **received, "small_business": 1}], Taxation.IST),
+		):
+			with self.subTest(taxation=taxation, rows=len(rows)):
+				set_identity(COMPANY, tax_regimes=rows)
+				self.assertIs(company_identity.year_taxation(COMPANY, 2026), taxation)
+				self.assertIs(company_identity.settled_taxation(COMPANY, 2026), taxation)
+
 	def test_a_row_without_a_taxation_steuerbote_knows_reads_as_unknown(self):
 		self.restore_identity()
 		name = frappe.db.get_value("Company Tax Regime", {"parent": COMPANY, "from_date": "2026-01-01"})
