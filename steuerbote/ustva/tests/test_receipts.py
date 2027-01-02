@@ -1216,6 +1216,15 @@ class ReducedByThePaymentTest(TestCase):
 		self.assertEqual(rows[0].transfers[0].expected, d("186.20"))
 		self.assertFalse(checked((paid,), pair("PE-1", "RE-1", "190.00"))[0][0].passed)
 
+	def test_the_consideration_received_is_the_amount_paid_less_its_tax(self):
+		paid = replace(
+			receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),
+			reduced={"1766": d("3.80")},
+			deductions=d("23.80"),
+		)
+		_checks, rows = checked((paid,), pair("PE-1", "RE-1", "186.20"))
+		self.assertEqual((rows[0].derived_base, rows[0].received_base), (d("980.00"), d("980.00")))
+
 	def test_a_part_payment_moves_its_share_less_what_the_discount_takes(self):
 		paid = replace(
 			receipt("PE-1", "RE-1", "595.00", {"1766": "190.00"}, settles=False), reduced={"1766": d("1.90")}
@@ -1324,6 +1333,16 @@ class SollAfterIstTest(TestCase):
 		result = calculate(lines, AFTER_IST, receipts=Receipts())
 		self.assertEqual(result.reported("81"), d("0"))
 		self.assertEqual(result.unmapped, ("1766",))
+
+	def test_lines_without_a_voucher_are_no_move(self):
+		lines = [LedgerLine("1766", d("19.00"), d("0")), LedgerLine("1776", d("0"), d("19.00"))]
+		result = calculate(lines, AFTER_IST, receipts=Receipts())
+		self.assertEqual((result.derived, result.unmapped), ((), ("1766",)))
+
+	def test_a_journal_entry_on_such_an_invoice_is_case_20_and_moves_nothing_expected(self):
+		self.assertEqual(
+			[c.case.value for c in self.paid(None, payment="Journal Entry:JV-1").ist_cases], [20]
+		)
 
 	def test_a_posting_on_revenue_too_is_no_move(self):
 		voucher = "Journal Entry:JV-1"

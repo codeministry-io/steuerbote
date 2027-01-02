@@ -19,8 +19,16 @@ The move expected per payment, invoice and rate:
 - the payment that settles it moves the rest of the tax not yet due of the invoice, its tax on the account not yet due
   after its credit notes less its earlier moves, so that the moves of an invoice add up to its tax on the cent.
 
+What the payment itself takes off the account not yet due beside the move, the tax of a cash discount ERPNext books with
+it (``Receipt.reduced``), lowers the move expected: the tax of 1,190.00 paid with a discount of 23.80 is moved with
+186.20, and 3.80 are gone with the discount. Earlier reductions of the invoice, such as the write-off of a bad debt,
+lower its tax as its credit notes do.
+
+An amount received before the supply has no invoice to name. Its payment moves the tax with the word „Anzahlung“ in the
+description (ADVANCE_WORD), and once it is allocated to exactly one invoice, the move is that of this invoice.
+
 They are compared on the cent, without tolerance, whatever the tolerance per voucher of the settings. The share is
-rounded to cents half up: no primary source names a rounding of the share (keine Primärquelle; Annahme des Betreibers,
+rounded to cents half up: no primary source names a rounding of the share (keine Primärquelle; Annahme,
 vorläufig; ERP-Germany computes it, erp_germany.vat_share), and the rest on the settling payment keeps the moves of an invoice at
 its tax. The share takes the whole amount allocated as Entgelt and tax at the one rate, so it holds only for an
 invoice whose every part carries that rate: every account the invoice credits in the ledger
@@ -35,34 +43,49 @@ moves.
 At the end of the period the balance of each account not yet due is compared with the tax not yet due of the Sales
 Invoices open on that day, per rate: the tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
 1080673), so the balance is the tax of the open invoices after their credit notes less their moves up to that day.
-Again without tolerance: the rests are what the invoices and the moves booked, rounded shares included. A settled
-invoice with a rest on the account not yet due, and an open one moved beyond its tax, is a Deviation naming the
-invoice; a difference no invoice explains is a Deviation without a voucher. The result is one CheckResult per rate,
+Again without tolerance: the rests are what the invoices, the moves and the reductions booked, rounded shares
+included. A settled invoice with a rest on the account not yet due, and an open one moved beyond its tax, is a Deviation
+naming the invoice; a difference no invoice explains is a Deviation without a voucher. Three rests are none:
+
+- of an invoice with a credit note that was set off beside it, the cents its rounded moves and the tax of the note can
+  differ by (``OpenInvoice.rounding``), which no later payment moves;
+- of an invoice or a credit note the customer has an amount to come from (``OpenInvoice.refundable``), the tax moved
+  that the refund takes back (§ 17 Absatz 2 Nummer 3 UStG), until it is paid;
+- the balance an opening entry brought into the books, which belongs to no Sales Invoice, less what payments moved of
+  it since (``Receipts.opening_balances``).
+
+The result is one CheckResult per rate,
 „Nicht fällige Umsatzsteuer 19 % gegen offene Posten“ and the same for 7 %.
 
 Some cases need a treatment that no source read for this module settles. Until a Steuerberatung names it with its
 source, each of them is named with its number, its voucher and its facts (find_cases), and holds the return, so that
-none is computed silently. The list is closed:
+none is computed silently. Cases 5, 26 and 27 are notices (NOTICES): they are named in the same way and hold nothing,
+since no tax is missing in the return. The list is closed:
 
 1. a payment before the invoice: a Payment Entry of a customer that names no invoice or leaves an amount allocated to
    no invoice, also one allocated to a Sales Order, which ERPNext counts as allocated, and a Journal Entry that credits
-   a customer with money received or as an advance without naming an invoice; the tax of an amount received before the
-   supply falls due in the period it is received (§ 13 Absatz 1 Nummer 1 Buchstabe a Satz 4 UStG);
+   a customer without naming an invoice; the tax of an amount received before the supply falls due in the period it is
+   received, as of every other amount received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG). Its rate does not follow
+   from the payment, so the case holds the return also where the payment moves the tax;
 2. a payment or an invoice in a currency other than the company's;
 3. a turnover at a rate other than 19 and 7 %, Kz 35 and 36 (USt 1 A 2026 line 16);
 4. a posting on an account of output tax that no move pairs with a due account: SKR03 1760, 1762 and 1764, SKR04 3810,
    3812 and 3814 (given by the caller with their case, ``Receipts.case_accounts``);
 5. a turnover in Kz 87, 76, 77, 43, 48, 60 or 45 (USt 1 A 2026 lines 15, 17, 18, 22, 23, 34 and 36), which no account
-   of output tax not yet due carries;
-6. a payment of an invoice of a year under Soll;
-7. a payment of an invoice dated before „Bücher in ERPNext ab“ or of an opening invoice;
+   of output tax not yet due carries: a notice, since they carry no output tax; only the period they are reported in,
+   that of the invoice or of the payment, is open;
+6. a payment of an invoice of a year under Soll that moves tax or whose invoice has tax not yet due; without either the
+   tax fell due with the supply (§ 13 Absatz 1 Nummer 1 Buchstabe a UStG), and the payment makes none due;
+7. a payment of an invoice dated before „Bücher in ERPNext ab“ or of an opening invoice, unless it is one of a year
+   under Soll as in case 6;
 8. a posting on the clearing account of the change to the Ist-Versteuerung, SKR03 1390, SKR04 1490;
 9. a cash discount or another reduction of the revenue: a deduction in the Payment Entry or a posting on such an
    account;
 10. a bad debt: a posting on an account of bad debts;
 11. an overpayment: an amount allocated above the rest of the invoice, which is less the open amounts of its credit
     notes that the payment leaves open;
-12. a credit note on an invoice already paid, or a refund to a customer.
+12. a credit note on an invoice already paid that gives back an amount received, or a refund to a customer; one that
+    only lowers what is still open gives nothing back.
 
 Trial bookings of the move in ERPNext 16 showed more cases outside the first scope, numbered on:
 
@@ -74,7 +97,8 @@ Trial bookings of the move in ERPNext 16 showed more cases outside the first sco
 15. the cancellation of a Payment Entry on a day outside the period of the payment, or after that period is filed,
     whether it is filed or not; a cancellation in the period of the payment before it is filed leaves nothing, as every
     cancelled voucher;
-16. a payment to a customer that names no credit note, such as a returned direct debit;
+16. a payment to a customer that names no credit note, such as a returned direct debit, as a Payment Entry or as a
+    Journal Entry that debits the customer;
 17. a payment in the invoice itself (is_pos);
 18. a write-off in the invoice (write_off_amount);
 19. an allocation undone (Unreconcile Payment), also while the Payment Entry and its move stand and only the reference
@@ -97,15 +121,28 @@ The defaults bei Ist add one more (defaults.IST_CASE_ACCOUNTS):
     tax falls due with the supply (§ 13 Absatz 1 Nummer 2 UStG), and no source read for these defaults says how it is
     booked bei Ist, on the account not yet due or on the due one.
 
+Three more came with the review of the whole chain:
+
+26. a payment whose money was received in another period than that of its posting date, which the return takes: a
+    notice;
+27. moves whose bases add up to another base than the consideration received by a euro or more, since the tax of each
+    payment is rounded to cents: a notice;
+28. under Soll after years bei Ist, a payment of an invoice of such a year that does not move the tax expected, or whose
+    tax not yet due stands on an account Steuerbote does not know.
+
+Under Soll after years bei Ist (``Mapping.ist_invoices``) only the payments of the invoices of those years are checked
+and named, and no other case: everything else is as in any year under Soll.
+
 The tax falls due with the consideration received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG); what is received in
 these cases, and in which period, is the open question.
 
 This module is pure Python and never imports Frappe.
 """
 
+from collections import Counter
 from collections.abc import Iterable
 from collections.abc import Mapping as ReadOnlyMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import IntEnum
@@ -122,6 +159,8 @@ from steuerbote.ustva.rounding import (
 	to_cents,
 )
 
+# The word in the description of a move that has no invoice to name yet, see the module.
+ADVANCE_WORD = "Anzahlung"
 ACTUAL = "Actual"
 ADD = "Add"
 DEDUCT = "Deduct"
@@ -155,7 +194,17 @@ class Case(IntEnum):
 	ROUNDING_ADJUSTMENT = 23
 	INVOICE_WITHOUT_TAXES = 24
 	WITHDRAWAL = 25
+	RECEIVED_IN_ANOTHER_PERIOD = 26
+	BASE_FROM_ROUNDED_TAX = 27
+	IST_INVOICE_NOT_MOVED = 28
 
+
+NOTICES = frozenset(
+	{Case.TURNOVER_WITHOUT_DUE_TAX, Case.RECEIVED_IN_ANOTHER_PERIOD, Case.BASE_FROM_ROUNDED_TAX}
+)
+"""The cases that are named and hold no return."""
+# From which difference of the bases case 27 names it: the form takes the base in full euros.
+NOTICED_DIFFERENCE = Decimal(1)
 
 # The Kennzahlen whose accounts make a case of every posting: other rates (Kz 35, 36) and the turnover without output
 # tax not yet due (USt 1 A 2026 lines 15 to 18, 22, 23, 34 and 36).
@@ -210,7 +259,8 @@ class Receipt:
 	period was filed, the invoices whose allocation to the payment was undone, and the numbers of the accounts the
 	invoice credits in the ledger, or a credit note debits (``invoice_accounts``), its revenue and its tax among
 	them; and the credit note a Journal Entry only sets off against its invoice (``offsets``). The amounts of a credit
-	note are negative."""
+	note are negative. ``reduced`` is what the payment takes off the accounts not yet due beside its move, and
+	``received_on`` the day the money was received where it lies in another period than the posting date."""
 
 	payment: str
 	posting_date: date
@@ -235,6 +285,8 @@ class Receipt:
 	other_references: tuple[str, ...] = ()
 	invoice_accounts: tuple[str, ...] = ()
 	offsets: str = ""
+	reduced: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
+	received_on: date | None = None
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
@@ -247,7 +299,7 @@ class Receipt:
 		require_cents(self.deductions)
 		if self.outstanding is not None:
 			require_cents(self.outstanding)
-		for name in ("invoice_tax", "transferred_before"):
+		for name in ("invoice_tax", "transferred_before", "reduced"):
 			object.__setattr__(self, name, _amounts(getattr(self, name)))
 
 	@property
@@ -260,6 +312,11 @@ class Receipt:
 			and self.cancelled_on is None
 			and not self.payment.startswith(JOURNAL_ENTRY)
 		)
+
+	@property
+	def taxed_under_soll(self) -> bool:
+		"""Whether the invoice is one of a year under Soll without tax not yet due: its tax fell due with the supply."""
+		return self.invoice_taxation is Taxation.SOLL and not any(self.invoice_tax.values())
 
 	@property
 	def cancelled_outside(self) -> bool:
@@ -278,15 +335,16 @@ class Receipt:
 
 @dataclass(frozen=True, slots=True)
 class CreditNote:
-	"""A credit note of the period on an invoice, and the amount received on that invoice before it."""
+	"""A credit note of the period on an invoice, and the amount received on that invoice before it that it gives
+	back: what it takes off the invoice beyond the amount still open."""
 
 	credit_note: str
 	invoice: str
 	party: str
-	received_before: Decimal
+	given_back: Decimal
 
 	def __post_init__(self) -> None:
-		require_cents(self.received_before)
+		require_cents(self.given_back)
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,30 +377,50 @@ class IstCase:
 	facts: tuple[str, ...] = ()
 	amount: Decimal | None = None
 
+	@property
+	def holds(self) -> bool:
+		"""Whether the case holds the return rather than being a notice (NOTICES)."""
+		return self.case not in NOTICES
+
 
 @dataclass(frozen=True, slots=True)
 class OpenInvoice:
 	"""A Sales Invoice with tax on an account not yet due at the end of the period: its tax per such account after its
-	credit notes, its moves per such account up to that day, and whether it is settled on that day."""
+	credit notes, its moves per such account up to that day, and whether it is settled on that day; what other vouchers
+	took off these accounts for it (``reduced``), the cents its rounded moves may miss its tax by (``rounding``) and
+	whether the customer has an amount to come from it (``refundable``)."""
 
 	invoice: str
 	invoice_tax: ReadOnlyMapping[str, Decimal]
 	transferred: ReadOnlyMapping[str, Decimal]
 	settled: bool
+	reduced: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
+	rounding: Decimal = ZERO
+	refundable: bool = False
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "invoice_tax", _amounts(self.invoice_tax))
 		object.__setattr__(self, "transferred", _amounts(self.transferred))
+		object.__setattr__(self, "reduced", _amounts(self.reduced))
+		require_cents(self.rounding)
 
 	def rest(self, account: str) -> Decimal:
 		"""The tax of the invoice still on ``account``."""
-		return to_cents(self.invoice_tax[account] - self.transferred.get(account, ZERO))
+		gone = self.transferred.get(account, ZERO) + self.reduced.get(account, ZERO)
+		return to_cents(self.invoice_tax[account] - gone)
+
+	def explains(self, rest: Decimal) -> bool:
+		"""Whether the invoice is meant to have this rest at the end of the period, see the module."""
+		if self.refundable:
+			return rest <= ZERO
+		return abs(rest) <= self.rounding if self.settled else rest >= ZERO
 
 
 @dataclass(frozen=True, slots=True)
 class Receipts:
 	"""What the caller read of the payments received in the period, and at its end the invoices with tax not yet due
-	and the balance of each account not yet due (credit less debit)."""
+	and the balance of each account not yet due (credit less debit), with the part of it an opening entry brought
+	(``opening_balances``)."""
 
 	receipts: tuple[Receipt, ...] = ()
 	transfers: tuple[TransferLine, ...] = ()
@@ -351,12 +429,14 @@ class Receipts:
 	credit_notes: tuple[CreditNote, ...] = ()
 	case_accounts: ReadOnlyMapping[str, Case] = field(default_factory=dict)
 	invoices: tuple[SalesInvoice, ...] = ()
+	opening_balances: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "receipts", tuple(self.receipts))
 		object.__setattr__(self, "transfers", tuple(self.transfers))
 		object.__setattr__(self, "open_invoices", tuple(self.open_invoices))
 		object.__setattr__(self, "not_due_balances", _amounts(self.not_due_balances))
+		object.__setattr__(self, "opening_balances", _amounts(self.opening_balances))
 		object.__setattr__(self, "credit_notes", tuple(self.credit_notes))
 		object.__setattr__(self, "case_accounts", MappingProxyType(dict(self.case_accounts)))
 		object.__setattr__(self, "invoices", tuple(self.invoices))
@@ -364,12 +444,14 @@ class Receipts:
 
 @dataclass(frozen=True, slots=True)
 class TransferPair:
-	"""An account of the output tax not yet due, the due accounts its tax moves to, and their rate and Kennzahl."""
+	"""An account of the output tax not yet due, the due accounts its tax moves to, their rate and Kennzahl, and the
+	label of the Verprobung it was found by."""
 
 	not_due: str
 	due: tuple[str, ...]
 	rate: Decimal
 	kennzahl: str
+	label: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,7 +472,8 @@ class Transfer:
 @dataclass(frozen=True, slots=True)
 class ReceiptCheck:
 	"""Per payment and invoice its moves, the base derived from them (move / rate, rounding.base_from_tax) and the
-	consideration received (amount allocated less the moves)."""
+	consideration received: the amount allocated less the moves and, for a payment of one invoice, its deductions, which
+	ERPNext allocates with the amount paid."""
 
 	payment: str
 	invoice: str
@@ -405,7 +488,10 @@ class ReceiptCheck:
 
 def transfer_pairs(mapping: Mapping) -> tuple[TransferPair, ...]:
 	"""The accounts not yet due of a mapping bei Ist: the tax accounts of each Verprobung whose base accounts feed one
-	Kennzahl that takes its base from due accounts (mapping.from_tax); none under Soll."""
+	Kennzahl that takes its base from due accounts (mapping.from_tax). Under Soll those of the invoices of earlier years
+	bei Ist (``Mapping.ist_invoices``) whose due account a Verprobung of Kz 81 or 86 checks; none without such a year."""
+	if mapping.taxation is not Taxation.IST:
+		return tuple(_pairs_of_ist_years(mapping))
 	pairs = (
 		(check, kennzahlen.pop(), account)
 		for check in mapping.checks
@@ -414,11 +500,26 @@ def transfer_pairs(mapping: Mapping) -> tuple[TransferPair, ...]:
 	)
 	return tuple(
 		TransferPair(
-			account, tuple(rule.account_number for rule in due), mapping.catalogue[kennzahl].rate, kennzahl
+			account,
+			tuple(rule.account_number for rule in due),
+			mapping.catalogue[kennzahl].rate,
+			kennzahl,
+			check.label,
 		)
-		for _check, kennzahl, account in pairs
+		for check, kennzahl, account in pairs
 		if (due := mapping.from_tax(kennzahl))
 	)
+
+
+def _pairs_of_ist_years(mapping: Mapping) -> Iterable[TransferPair]:
+	for not_due, due in mapping.ist_invoices or ():
+		for check in mapping.checks:
+			kennzahlen = {mapping.rule_for(base).kennzahl for base in check.base_accounts}
+			own = tuple(account for account in due if account in check.tax_accounts)
+			if own and len(kennzahlen) == 1 and kennzahlen <= set(NOT_DUE_KENNZAHLEN):
+				(kennzahl,) = kennzahlen
+				yield TransferPair(not_due, own, mapping.catalogue[kennzahl].rate, kennzahl, check.label)
+				break
 
 
 def check_receipts(
@@ -426,9 +527,11 @@ def check_receipts(
 ) -> tuple[tuple[CheckResult, ...], tuple[ReceiptCheck, ...]]:
 	"""The checks of the moves per rate and the moves per payment and invoice, see the module; ``tax_of_payment``
 	computes the move expected of a payment."""
+	receipts = _of_the_taxation(receipts, mapping)
 	pairs = transfer_pairs(mapping)
 	bases = _bases(mapping, pairs)
 	lines = _lines_by_invoice(receipts)
+	invoices_of = Counter(receipt.payment for receipt in receipts.receipts)
 	rows: list[ReceiptCheck] = []
 	found: dict[Decimal, list[tuple[TransferPair, Receipt, Transfer, Decimal]]] = {
 		pair.rate: [] for pair in pairs
@@ -450,6 +553,8 @@ def check_receipts(
 			)
 			transfers.append(transfer)
 			found[pair.rate].append((pair, receipt, transfer, deducted))
+		# The deductions belong to the payment, so only a payment of one invoice tells whose they are.
+		reduction = receipt.deductions if invoices_of[receipt.payment] == 1 else ZERO
 		moved = _sum_amounts(transfer.booked for transfer in transfers)
 		derived = _sum_amounts(base_from_tax(transfer.booked, transfer.rate) for transfer in transfers)
 		rows.append(
@@ -458,30 +563,67 @@ def check_receipts(
 				receipt.invoice,
 				tuple(transfers),
 				derived,
-				to_cents(receipt.allocated - moved),
+				to_cents(receipt.allocated - reduction - moved),
 			)
 		)
 	moves = tuple(_check(rate, entries, pairs) for rate, entries in found.items())
 	return moves + tuple(_open_items(rate, receipts, pairs) for rate in found), tuple(rows)
 
 
+def _of_the_taxation(receipts: Receipts, mapping: Mapping) -> Receipts:
+	"""What the mapping checks of the payments: everything bei Ist, and under Soll the payments of the invoices of years
+	bei Ist with their moves and what these invoices leave on the accounts not yet due, see the module."""
+	if mapping.taxation is Taxation.IST:
+		return receipts
+	paid = tuple(
+		replace(receipt, unallocated=ZERO, other_references=())
+		for receipt in receipts.receipts
+		if receipt.invoice and receipt.invoice_taxation is Taxation.IST
+	)
+	payments = {receipt.payment for receipt in paid}
+	return replace(
+		receipts,
+		receipts=paid,
+		transfers=tuple(line for line in receipts.transfers if line.payment in payments),
+		credit_notes=(),
+		case_accounts={},
+		invoices=(),
+	)
+
+
 def find_cases(
-	receipts: Receipts, mapping: Mapping, postings: ReadOnlyMapping[str, Iterable[str | None]]
+	receipts: Receipts,
+	mapping: Mapping,
+	postings: ReadOnlyMapping[str, Iterable[str | None]],
+	rows: Iterable[ReceiptCheck] = (),
 ) -> tuple[IstCase, ...]:
 	"""The cases of the period in the order of their numbers, each voucher once per case, see the module.
 
-	``postings`` names per account the vouchers that post on it in the period, None for lines without a voucher.
+	``postings`` names per account the vouchers that post on it in the period, None for lines without a voucher, and
+	``rows`` are the moves per payment and invoice of check_receipts.
 	"""
 	found = _Cases()
+	rows = tuple(rows)
+	receipts = _of_the_taxation(receipts, mapping)
 	pairs = transfer_pairs(mapping)
 	bases = _bases(mapping, pairs)
+	lines = _lines_by_invoice(receipts)
 	for receipt in receipts.receipts:
-		_receipt_cases(receipt, found, bases)
+		_receipt_cases(receipt, found, bases, moves=(receipt.payment, receipt.invoice) in lines)
 	_transfer_cases(receipts, pairs, found)
+	plain = {
+		(receipt.payment, receipt.invoice)
+		for receipt in receipts.receipts
+		if len(receipt.invoice_tax) == 1 and not receipt.deductions and not _other_part(receipt, bases)
+	}
+	_rounding_case((row for row in rows if (row.payment, row.invoice) in plain), found)
+	if mapping.taxation is not Taxation.IST:
+		_ist_year_cases(receipts, mapping, pairs, rows, found)
+		return found.in_order()
 	for invoice in receipts.invoices:
 		_invoice_cases(invoice, mapping, pairs, found)
 	for note in receipts.credit_notes:
-		if note.received_before:
+		if note.given_back:
 			found.name(Case.CREDIT_AFTER_PAYMENT, note.credit_note, note.party, (note.invoice,))
 	for account, vouchers in postings.items():
 		case = receipts.case_accounts.get(account) or _kennzahl_case(mapping, account)
@@ -525,7 +667,9 @@ def _receipt_cases(
 	receipt: Receipt,
 	found: _Cases,
 	bases: ReadOnlyMapping[str, frozenset[str]],
+	moves: bool,
 ) -> None:
+	"""``moves`` says whether the payment has rows that move tax of the invoice."""
 	if receipt.cancelled_inside:
 		return
 	payment, party = receipt.payment, receipt.party
@@ -540,24 +684,59 @@ def _receipt_cases(
 		found.name(Case.CANCELLATION, payment, party, (*named, str(receipt.cancelled_on)))
 	if receipt.currency:
 		found.name(Case.FOREIGN_CURRENCY, payment, party, (receipt.currency,))
+	if receipt.received_on is not None:
+		found.name(Case.RECEIVED_IN_ANOTHER_PERIOD, payment, party, (str(receipt.received_on),))
 	if receipt.deductions:
 		found.name(Case.DISCOUNT, payment, party, amount=receipt.deductions)
 	if not receipt.invoice:
 		return
 	invoice = (receipt.invoice,)
-	if receipt.payment.startswith(JOURNAL_ENTRY) and not receipt.offsets:
+	if receipt.payment.startswith(JOURNAL_ENTRY) and not receipt.offsets and not receipt.to_customer:
 		found.name(Case.JOURNAL_PAYMENT, payment, party, invoice)
 	if receipt.received and not receipt.settles:
 		_part_payment_cases(receipt, found, bases)
 	if receipt.to_customer and receipt.invoice_is_return:
 		found.name(Case.CREDIT_AFTER_PAYMENT, payment, party, invoice)
-	if receipt.invoice_taxation is Taxation.SOLL:
+	taxed = receipt.taxed_under_soll and not moves
+	if receipt.invoice_taxation is Taxation.SOLL and not taxed:
 		found.name(Case.INVOICE_UNDER_SOLL, payment, party, invoice)
-	if receipt.invoice_before_start:
+	if receipt.invoice_before_start and not taxed:
 		found.name(Case.INVOICE_BEFORE_START, payment, party, invoice)
 	if receipt.outstanding is not None and _beyond(receipt.allocated, receipt.outstanding):
 		above = to_cents(receipt.allocated - receipt.outstanding)
 		found.name(Case.OVERPAYMENT, payment, party, invoice, above, adds=True)
+
+
+def _rounding_case(rows: Iterable[ReceiptCheck], found: _Cases) -> None:
+	"""Case 27, over the payments of invoices at one rate whose moves are the ones expected, so that no discount, no part
+	without tax and no error is taken for a rounding."""
+	difference = _sum_amounts(
+		row.difference
+		for row in rows
+		if row.transfers and all(transfer.difference == ZERO for transfer in row.transfers)
+	)
+	if abs(difference) >= NOTICED_DIFFERENCE:
+		found.name(Case.BASE_FROM_ROUNDED_TAX, None, amount=difference)
+
+
+def _ist_year_cases(
+	receipts: Receipts,
+	mapping: Mapping,
+	pairs: Iterable[TransferPair],
+	rows: Iterable[ReceiptCheck],
+	found: _Cases,
+) -> None:
+	"""Case 28: under Soll the payments of invoices of years bei Ist that do not move the tax expected."""
+	known = {pair.not_due for pair in pairs}
+	missed = {(row.payment, row.invoice) for row in rows if any(t.difference for t in row.transfers)}
+	for receipt in receipts.receipts:
+		if not receipt.received:
+			continue
+		unknown = not mapping.ist_invoices or any(
+			tax and account not in known for account, tax in receipt.invoice_tax.items()
+		)
+		if unknown or (receipt.payment, receipt.invoice) in missed:
+			found.name(Case.IST_INVOICE_NOT_MOVED, receipt.payment, receipt.party, (receipt.invoice,))
 
 
 def _beyond(allocated: Decimal, rest: Decimal) -> bool:
@@ -592,7 +771,10 @@ def _transfer_cases(receipts: Receipts, pairs: tuple[TransferPair, ...], found: 
 	for line in receipts.transfers:
 		party = parties.get(line.payment, "")
 		words = set(line.description.split())
-		named = referenced.get(line.payment, set()) & words
+		invoices = referenced.get(line.payment, set())
+		named = _named(line, invoices)
+		if ADVANCE_WORD in words and not invoices:
+			named = {""}
 		if len(named) != 1:
 			if not words & undone.get(line.payment, set()):
 				found.name(Case.MOVE_WITHOUT_INVOICE, line.payment, party, (line.description,))
@@ -607,6 +789,16 @@ def _transfer_cases(receipts: Receipts, pairs: tuple[TransferPair, ...], found: 
 		if deducted != added:
 			facts = (account, *not_due[account].due)
 			found.name(Case.ROW_OUTSIDE_FORM, payment, parties.get(payment, ""), facts)
+
+
+def _named(line: TransferLine, invoices: set[str]) -> set[str]:
+	"""The invoices of its payment the description of a row names; the move of an advance, which names none, is that of
+	the one invoice its payment was allocated to since."""
+	words = set(line.description.split())
+	named = invoices & words
+	if not named and ADVANCE_WORD in words and len(invoices) == 1:
+		return set(invoices)
+	return named
 
 
 def _invoice_cases(
@@ -658,12 +850,15 @@ def _open_items(rate: Decimal, receipts: Receipts, pairs: tuple[TransferPair, ..
 				continue
 			rest = item.rest(account)
 			all_rests += rest
-			if item.settled or rest < ZERO:
-				if rest:
-					deviations.append(Deviation(f"{SALES_INVOICE}{item.invoice}", ZERO.quantize(CENT), rest))
+			if not item.explains(rest):
+				deviations.append(Deviation(f"{SALES_INVOICE}{item.invoice}", ZERO.quantize(CENT), rest))
 				continue
 			open_tax += rest
-			postings += 1
+			postings += not item.settled or bool(rest)
+	opening = _sum_amounts(receipts.opening_balances.get(account, ZERO) for account in accounts)
+	if opening > ZERO:
+		all_rests += opening
+		open_tax += opening
 	balance = _sum_amounts(receipts.not_due_balances.get(account, ZERO) for account in accounts)
 	if balance != all_rests:
 		deviations.append(Deviation(None, to_cents(open_tax), balance))
@@ -691,10 +886,11 @@ def _lines_by_invoice(receipts: Receipts) -> dict[tuple[str, str], list[Transfer
 	"""The rows of the form of a move by payment and the one invoice of the payment their description names."""
 	referenced: dict[str, set[str]] = {}
 	for receipt in receipts.receipts:
-		referenced.setdefault(receipt.payment, set()).add(receipt.invoice)
+		if receipt.invoice:
+			referenced.setdefault(receipt.payment, set()).add(receipt.invoice)
 	found: dict[tuple[str, str], list[TransferLine]] = {}
 	for line in receipts.transfers:
-		named = referenced.get(line.payment, set()) & set(line.description.split())
+		named = _named(line, referenced.get(line.payment, set()))
 		if line.moves and len(named) == 1:
 			found.setdefault((line.payment, named.pop()), []).append(line)
 	return found
@@ -709,9 +905,15 @@ def _expected(
 	"""The move of a payment for the rate of ``pair``, see the module. A share beyond what the earlier moves left of the
 	tax of the invoice, which the function refuses, is expected as what they left: whatever else the payment moves is a
 	deviation. The function knows no negative share, so an amount paid back takes its share from the tax moved before,
-	and a payment of a credit note is computed on the amounts without their sign."""
+	and a payment of a credit note is computed on the amounts without their sign. What the payment takes off the account
+	beside the move is not left to move (``Receipt.reduced``)."""
 	if not receipt.settles and (len(receipt.invoice_tax) != 1 or _other_part(receipt, bases)):
 		return None
+	reduced = receipt.reduced.get(pair.not_due, ZERO)
+	return to_cents(_share(receipt, pair, tax_of_payment) - reduced)
+
+
+def _share(receipt: Receipt, pair: TransferPair, tax_of_payment: TaxOfPayment) -> Decimal:
 	tax = receipt.invoice_tax[pair.not_due]
 	transferred = receipt.transferred_before.get(pair.not_due, ZERO)
 	if not receipt.settles and receipt.allocated < ZERO:
@@ -732,13 +934,14 @@ def _expected(
 
 
 def _bases(mapping: Mapping, pairs: Iterable[TransferPair]) -> ReadOnlyMapping[str, frozenset[str]]:
-	"""Per account not yet due the base accounts of the Verprobungen that check it."""
+	"""Per account not yet due the base accounts of the Verprobungen that check it, or under Soll its due account."""
+	ist = mapping.taxation is Taxation.IST
 	return MappingProxyType(
 		{
 			pair.not_due: frozenset(
 				account
 				for check in mapping.checks
-				if pair.not_due in check.tax_accounts
+				if (pair.not_due in check.tax_accounts if ist else pair.label == check.label)
 				for account in check.base_accounts
 			)
 			for pair in pairs

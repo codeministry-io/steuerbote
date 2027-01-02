@@ -24,6 +24,10 @@ yet due to the due one (DATEV Dok.-Nr. 1080673). The base of Kz 81 and 86 („Be
 Anleitung USt 1 E 2026 to lines 13 to 16) is therefore the tax that fell due in the period divided by the rate: a rule
 with ``base_from_tax`` maps the due account to the Kennzahl, and the other rules of that Kennzahl, the revenue accounts,
 only take part in the Verprobung against the account not yet due (calculation.py).
+
+A mapping under Soll for a company that was taxed bei Ist before names the accounts that still hold the tax of the
+invoices of those years (``ist_invoices``): a payment of such an invoice makes its tax fall due as before the change
+(calculation.py).
 """
 
 from collections.abc import Iterable
@@ -211,9 +215,14 @@ class Mapping:
 	watched: tuple[WatchedAccount, ...] = ()
 	year: int = LATEST_YEAR
 	taxation: Taxation = Taxation.SOLL
+	ist_invoices: tuple[tuple[str, tuple[str, ...]], ...] | None = None
+	"""Only under Soll after years bei Ist: the accounts not yet due of the chart, each with its due accounts; empty for
+	a chart whose accounts are unknown, None without such a year."""
 
 	def __post_init__(self) -> None:
 		object.__setattr__(self, "taxation", Taxation(self.taxation))
+		if self.ist_invoices is not None and self.taxation is Taxation.IST:
+			raise MappingError("ist_invoices is only for Soll")
 		object.__setattr__(self, "rules", tuple(self.rules))
 		object.__setattr__(self, "checks", tuple(self.checks))
 		object.__setattr__(self, "watched", _watched(self.watched))

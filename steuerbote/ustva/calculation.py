@@ -103,9 +103,18 @@ tax of Kz 81 and 86 is the balance of their due accounts, per voucher; from the 
 for every base at a statutory rate. Every
 other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of § 13b UStG among them, is computed as
 under Soll.
+
+After a change from Ist to Soll the Ist-Versteuerung holds on for the turnover of its years (UStAE 13.6 Abs. 3), and no
+turnover may stay untaxed through the change (§ 20 Satz 3 UStG): the payment of an invoice of a year bei Ist moves its
+tax from the account not yet due to the due one in a year under Soll too. For a mapping that names these accounts
+(``Mapping.ist_invoices``), a voucher that takes an amount off such an account and adds the same to its due account,
+without revenue, gives its base to Kz 81 or 86 from the tax, as a derived base of the Verprobung, and the watched
+account not yet due counts without it. Its payments are checked like those bei Ist, and one that does not move the tax
+expected is a case (receipts.py). That the turnover belongs to Kz 81 and 86 of the period of the payment is an
+assumption to be confirmed by a Steuerberatung (keine Primärquelle für die Kennzahl; Annahme, vorläufig).
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -370,9 +379,13 @@ class UstvaResult:
 
 	@property
 	def ready(self) -> bool:
-		"""Every Verprobung passes, no account watched at the blocking level has a balance and no case bei Ist is
-		open."""
-		return not self.unmapped and not self.ist_cases and all(check.passed for check in self.checks)
+		"""Every Verprobung passes, no account watched at the blocking level has a balance and no case bei Ist that
+		holds the return is open."""
+		return (
+			not self.unmapped
+			and not any(case.holds for case in self.ist_cases)
+			and all(check.passed for check in self.checks)
+		)
 
 	def reported(self, kennzahl: str) -> Decimal:
 		value = self.values.get(kennzahl)
@@ -389,6 +402,7 @@ def calculate(
 	taxes: ReadOnlyMapping[str, Decimal] | None = None,
 	receipts: Receipts | None = None,
 	tax_of_payment: TaxOfPayment | None = None,
+	checked: bool = True,
 ) -> UstvaResult:
 	"""Aggregate the ledger into Kennzahlen, derive the taxes the form derives, and balance Kennzahl 83.
 
@@ -413,12 +427,19 @@ def calculate(
 
 	``receipts`` are the payments received of the period with the rows of their tables of taxes. Bei Ist they are
 	needed, their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts), and the cases
-	that wait for a source are named (receipts.find_cases); under Soll there are none to give. ``tax_of_payment`` is the
+	that wait for a source are named (receipts.find_cases); under Soll they are needed after years bei Ist
+	(``Mapping.ist_invoices``), for the payments of the invoices of those years, and there are none to give without
+	such a year. ``tax_of_payment`` is the
 	function of ERP-Germany that computes the tax of a payment, which the caller looks up; the core has none of its own.
+
+	With ``checked`` False, for a period that is only compared, the result has the Kennzahlen and their sums alone: no
+	Verprobung, no account, no finding and no case, and bei Ist no payments are needed, since no Kennzahl comes from them.
 	"""
-	if mapping.taxation is Taxation.IST and receipts is None:
+	if checked and receipts is None and mapping.taxation is Taxation.IST:
 		raise ValueError("bei Ist calculate needs the payments received of the period")
-	if mapping.taxation is not Taxation.IST and receipts is not None:
+	if checked and receipts is None and mapping.ist_invoices is not None:
+		raise ValueError("after years bei Ist calculate needs the payments received on their invoices")
+	if receipts is not None and mapping.taxation is not Taxation.IST and mapping.ist_invoices is None:
 		raise ValueError("the payments received are only for Ist")
 	if receipts is not None and tax_of_payment is None:
 		raise ValueError("bei Ist calculate needs the function that computes the tax of a payment")
@@ -457,6 +478,17 @@ def calculate(
 	balance = to_cents(output_tax - input_tax + other_tax - sondervorauszahlung)
 	values[BALANCE_KENNZAHL] = KennzahlValue(BALANCE_KENNZAHL, balance, balance)
 
+	if not checked:
+		return UstvaResult(
+			values=MappingProxyType(values),
+			checks=(),
+			unmapped=(),
+			output_tax=to_cents(output_tax),
+			input_tax=to_cents(input_tax),
+			other_tax=to_cents(other_tax),
+			sondervorauszahlung=to_cents(sondervorauszahlung),
+		)
+
 	receipt_checks: tuple[CheckResult, ...] = ()
 	receipt_rows: tuple[ReceiptCheck, ...] = ()
 	ist_cases: tuple[IstCase, ...] = ()
@@ -466,18 +498,22 @@ def calculate(
 		from steuerbote.ustva.receipts import check_receipts, find_cases, transfer_pairs
 
 		receipt_checks, receipt_rows = check_receipts(receipts, mapping, tax_of_payment)
-		moving = _moving_payments(ledger, transfer_pairs(mapping))
-		ist_cases = find_cases(receipts, mapping, ledger.postings())
+		if mapping.taxation is Taxation.IST:
+			moving = _moving_payments(ledger, transfer_pairs(mapping))
+		ist_cases = find_cases(receipts, mapping, ledger.postings(), receipt_rows)
 	checks = tuple(
 		_check(check, mapping, ledger, tolerance, derived.get(check.label, ()), moving)
 		for check in mapping.checks
 	)
 	checks += tuple(_check(check, mapping, ledger, tolerance, (), moving) for check in _due_checks(mapping))
 	checks += receipt_checks
+	moves = _moves_of_ist_years(ledger, mapping)
 	return UstvaResult(
 		values=MappingProxyType(values),
 		checks=checks,
-		unmapped=tuple(sorted(a for a in mapping.watched_at(WatchLevel.BLOCKING) if ledger.has_balance(a))),
+		unmapped=tuple(
+			sorted(a for a in mapping.watched_at(WatchLevel.BLOCKING) if ledger.has_balance(a, moves.keys()))
+		),
 		output_tax=to_cents(output_tax),
 		input_tax=to_cents(input_tax),
 		other_tax=to_cents(other_tax),
@@ -554,8 +590,10 @@ class _Ledger:
 	def vouchers(self, account_number: str) -> ReadOnlyMapping[str | None, _Total]:
 		return self._by_account.get(account_number, {})
 
-	def has_balance(self, account_number: str) -> bool:
-		return sum((t.balance(Side.DEBIT) for t in self.vouchers(account_number).values()), ZERO) != ZERO
+	def has_balance(self, account_number: str, without: Collection[str | None] = ()) -> bool:
+		"""Whether the account has a balance, leaving out the vouchers ``without``."""
+		totals = self.vouchers(account_number).items()
+		return sum((t.balance(Side.DEBIT) for voucher, t in totals if voucher not in without), ZERO) != ZERO
 
 	def account_balance(self, account_number: str) -> AccountBalance:
 		totals = self.vouchers(account_number).values()
@@ -712,13 +750,21 @@ def purchase_vouchers(lines: Iterable[LedgerLine], mapping: Mapping) -> tuple[st
 def _derive(
 	ledger: _Ledger, mapping: Mapping, vouchers: ReadOnlyMapping[str, Voucher] | None
 ) -> dict[str, tuple[DerivedBase, ...]]:
-	"""The derived bases of each Verprobung with a derived_base, by its label."""
+	"""The derived bases of each Verprobung with a derived_base, and of the moves of the tax of invoices of years bei
+	Ist, by its label."""
 	found: dict[str, tuple[DerivedBase, ...]] = {}
+	moves = _moves_of_ist_years(ledger, mapping)
 	for check in mapping.checks:
+		moved = tuple(base for bases in moves.values() for base in bases if base.label == check.label)
 		if check.derived_base is None:
+			if moved:
+				found[check.label] = moved
 			continue
 		if mapping.derives_turnover(check):
-			found[check.label] = _turnover(check, ledger, mapping)
+			turnover = _turnover(check, ledger, mapping, moves.keys())
+			found[check.label] = tuple(
+				sorted((*turnover, *moved), key=lambda base: ledger.first_line(base.voucher))
+			)
 			continue
 		kennzahl, rate, side = check.derived_base, mapping.derived_rate(check), mapping.base_side(check)
 		booked: dict[str | None, Decimal] = {}
@@ -734,8 +780,45 @@ def _derive(
 	return found
 
 
-def _turnover(check: TaxCheck, ledger: _Ledger, mapping: Mapping) -> tuple[DerivedBase, ...]:
-	"""The bases of the output tax the vouchers book beyond the tax of their base accounts, see the module."""
+def _moves_of_ist_years(ledger: _Ledger, mapping: Mapping) -> dict[str, tuple[DerivedBase, ...]]:
+	"""Under Soll after years bei Ist, by voucher the bases of the tax it moves from an account not yet due to its due
+	one, see the module: a voucher that takes the same amount off the one as it adds to the other, for every such pair
+	it posts on, and books no base of the Verprobung."""
+	if mapping.ist_invoices is None:
+		return {}
+	from steuerbote.ustva.receipts import transfer_pairs
+
+	checks = {check.label: check for check in mapping.checks}
+	found: dict[str, tuple[DerivedBase, ...]] = {}
+	differs: set[str] = set()
+	for pair in transfer_pairs(mapping):
+		check = checks[pair.label]
+		for voucher, total in ledger.vouchers(pair.not_due).items():
+			if voucher is None:
+				continue
+			tax = sum(
+				(
+					ledger.vouchers(due).get(voucher, _Total()).balance(check.side)
+					for due in check.tax_accounts
+				),
+				ZERO,
+			)
+			based = any(voucher in ledger.vouchers(account) for account in check.base_accounts)
+			if based or not tax or tax != total.balance(Side.DEBIT):
+				differs.add(voucher)
+				continue
+			base = DerivedBase(
+				check.label, voucher, pair.kennzahl, pair.rate, tax, base_from_tax(tax, pair.rate), ()
+			)
+			found[voucher] = (*found.get(voucher, ()), base)
+	return {voucher: bases for voucher, bases in found.items() if voucher not in differs}
+
+
+def _turnover(
+	check: TaxCheck, ledger: _Ledger, mapping: Mapping, moving: Collection[str] = ()
+) -> tuple[DerivedBase, ...]:
+	"""The bases of the output tax the vouchers book beyond the tax of their base accounts, see the module, without
+	the vouchers ``moving`` the tax of an invoice of a year bei Ist."""
 	rate, side = mapping.derived_rate(check), mapping.base_side(check)
 	booked: dict[str | None, Decimal] = {}
 	for account_number in check.tax_accounts:
@@ -749,7 +832,7 @@ def _turnover(check: TaxCheck, ledger: _Ledger, mapping: Mapping) -> tuple[Deriv
 	found: list[DerivedBase] = []
 	for voucher in sorted(booked, key=ledger.first_line):
 		remaining = booked[voucher] - to_cents(carried.get(voucher, ZERO))
-		if voucher is None or remaining <= DERIVATION_TOLERANCE:
+		if voucher is None or voucher in moving or remaining <= DERIVATION_TOLERANCE:
 			continue
 		accounts = _lines_of_the_base(voucher, remaining, rate, side, ledger, mapping)
 		if accounts:
