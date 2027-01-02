@@ -10,9 +10,8 @@ each draft VAT Return must be equal. The facts of the companies are not compared
 values written down there. One company is meant to change: the one that never stated its Kleinunternehmer status
 (REFUSED), whose regime is unknown after the move. A fresh Berechnen of its draft must name the code of REFUSED after
 the move and not before, and its other parts are not compared; without a draft of it the comparison proves nothing
-of that and fails. The year 2025 has a catalogue of Kennzahlen now and had none in 0.16.3, so the hint on the comparison
-with it changes from NO_CATALOGUE to MAPPING_UNFIT where the mapping names a Kennzahl the form of 2025 lacks; every
-other code must stay. Each difference is named by its document and key, never by its values, which hold
+of that and fails. The year 2025 has a catalogue of Kennzahlen now and had none in 0.16.3, so Berechnen compares a
+draft of 2026 with it and its hint NO_CATALOGUE goes; every other code must stay. Each difference is named by its document and key, never by its values, which hold
 Steuernummern. The exit code is 1 on a difference or when nothing was built before, which would prove nothing.
 """
 
@@ -22,7 +21,6 @@ from pathlib import Path
 
 SECTIONS = ("documents", "calculations", "deadlines")
 NO_CATALOGUE = "KEIN-KATALOG"
-MAPPING_UNFIT = "ZUORDNUNG-JAHRGANG"
 REFUSED = {"Steuerbote E2E Ohne Status GmbH": "BESTEUERUNG-UNBEKANNT"}
 
 
@@ -32,7 +30,7 @@ def _codes(entry: dict) -> set[str]:
 
 
 def _same_but_the_catalogue_of_2025(old: object, new: object) -> bool:
-	"""Whether the codes of a draft differ only in the hint on the comparison with 2025, one for one."""
+	"""Whether the codes of a draft differ only in the hint that 2025 is not compared, which goes."""
 	if not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys():
 		return False
 	return all(
@@ -40,7 +38,7 @@ def _same_but_the_catalogue_of_2025(old: object, new: object) -> bool:
 		or (
 			isinstance(value, list)
 			and isinstance(new[key], list)
-			and sorted(MAPPING_UNFIT if code == NO_CATALOGUE else code for code in value) == sorted(new[key])
+			and sorted(code for code in value if code != NO_CATALOGUE) == sorted(new[key])
 		)
 		for key, value in old.items()
 	)

@@ -84,18 +84,18 @@ class CompareTest(TestCase):
 		)
 		self.assertNotIn("9181", " ".join(found))
 
-	def test_the_hint_on_the_comparison_with_2025_changes_with_its_catalogue_and_no_other_code_does(self):
+	def test_the_hint_that_2025_is_not_compared_goes_with_its_catalogue_and_no_other_code_changes(self):
 		before, after = (json.loads(json.dumps(BEFORE)) for _ in range(2))
 		draft = "VAT Return/A"
 		before["calculations"][draft]["codes"] = {"hints": ["KEIN-KATALOG", "X"], "findings": "text"}
-		after["calculations"][draft]["codes"] = {"hints": ["X", "ZUORDNUNG-JAHRGANG"], "findings": "text"}
+		after["calculations"][draft]["codes"] = {"hints": ["X"], "findings": "text"}
 		self.assertEqual(differences(before, after), ([], 3))
 		for codes in (
-			{"hints": ["X"], "findings": "text"},
-			{"hints": ["ZUORDNUNG-JAHRGANG"], "findings": "text"},
-			{"hints": ["X", "Y", "ZUORDNUNG-JAHRGANG"], "findings": "text"},
-			{"hints": ["X", "ZUORDNUNG-JAHRGANG"], "findings": "other"},
-			{"hints": ["X", "ZUORDNUNG-JAHRGANG"]},
+			{"hints": [], "findings": "text"},
+			{"hints": ["X", "ZUORDNUNG-JAHRGANG"], "findings": "text"},
+			{"hints": ["X", "Y"], "findings": "text"},
+			{"hints": ["X"], "findings": "other"},
+			{"hints": ["X"]},
 		):
 			with self.subTest(codes=codes):
 				after["calculations"][draft]["codes"] = codes
