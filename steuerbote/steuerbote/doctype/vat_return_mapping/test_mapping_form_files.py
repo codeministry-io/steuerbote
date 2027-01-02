@@ -348,4 +348,14 @@ class IstFormFilesTest(TestCase):
 		self.assertEqual(field["depends_on"], 'eval:parent.taxation == "Ist"')
 		mapping = json.loads((FOLDER / "vat_return_mapping.json").read_text("utf-8"))
 		(taxation,) = (field for field in mapping["fields"] if field["fieldname"] == "taxation")
-		self.assertEqual(taxation["depends_on"], 'eval:doc.taxation == "Ist"')
+		self.assertEqual(
+			taxation["depends_on"], 'eval:doc.taxation == "Ist" || doc.chart == "Eigener Kontenrahmen"'
+		)
+		self.assertEqual(taxation["read_only_depends_on"], 'eval:doc.chart != "Eigener Kontenrahmen"')
+
+	def test_a_company_with_years_of_both_taxations_chooses_that_of_the_defaults(self):
+		choose = self.function("choose_taxation")
+		self.assertIn("if (taxations.length < 2) {\n\t\tuse();", choose)
+		self.assertIn('frm.call("load_defaults", { taxation })', self.function("load_defaults"))
+		self.assertIn('frm.call("compare_with_defaults", { taxation })', self.function("update_defaults"))
+		self.assertIn("taxation,", self.function("take_over_defaults"))

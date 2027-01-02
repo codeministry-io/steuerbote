@@ -309,6 +309,34 @@ class IntegrationTestCompanyIdentity(IntegrationTestCase):
 				with self.assertRaisesRegex(company_identity.TaxationUnsettled, sentence):
 					company_identity.year_taxation(COMPANY, year)
 
+	def test_whether_the_rows_of_a_mapping_may_be_compared_with_a_year(self):
+		"""A year without a row is compared as one of Soll, the rule of § 16 Abs. 1 Satz 1 UStG, as before the taxation
+		was read; a year of the other taxation or of both never is."""
+		days = [(date(2026, 1, 1), date(2026, 6, 30)), (date(2026, 7, 1), None)]
+		for received, expected in (
+			([False, False], (True, False)),
+			([True, True], (False, True)),
+			([False, True], (False, False)),
+			([], (True, False)),
+		):
+			rows = tuple(
+				company_identity.RegimePeriod(
+					first,
+					last,
+					company_identity.Regime(
+						small_business=False, received_consideration=ist, permanent_extension=False
+					),
+				)
+				for (first, last), ist in zip(days, received, strict=False)
+			)
+			with self.subTest(received=received):
+				with patch.object(company_identity, "regimes", return_value=rows):
+					found = tuple(
+						company_identity.comparable(COMPANY, 2026, taxation)
+						for taxation in (Taxation.SOLL, Taxation.IST)
+					)
+				self.assertEqual(found, expected)
+
 	def test_the_days_of_a_small_business_do_not_mix_the_taxation_of_a_year(self):
 		"""A Kleinunternehmer calculates no Umsatzsteuer (§ 19 Abs. 1 UStG), so the taxation its row names taxes nothing:
 		the year has the taxation of its regular days, and that of the row where it has none."""

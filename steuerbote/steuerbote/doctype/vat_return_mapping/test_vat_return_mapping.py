@@ -1,11 +1,13 @@
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from steuerbote.mapping_sync import ACCOUNT
 from steuerbote.mappings import diff
+from steuerbote.steuerbote.doctype.vat_return_mapping import vat_return_mapping
 from steuerbote.steuerbote.doctype.vat_return_mapping.vat_return_mapping import presented
 from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR, AccountRule, Mapping, Side, TaxCheck, WatchedAccount, WatchLevel
@@ -307,8 +309,15 @@ class IntegrationTestIstMapping(IntegrationTestCase):
 		field = frappe.get_meta("VAT Return Mapping").get_field("taxation")
 		self.assertEqual(
 			(field.fieldtype, field.options, field.default, field.read_only, field.depends_on),
-			("Select", "Soll\nIst", "Soll", 1, 'eval:doc.taxation == "Ist"'),
+			(
+				"Select",
+				"Soll\nIst",
+				"Soll",
+				0,
+				'eval:doc.taxation == "Ist" || doc.chart == "Eigener Kontenrahmen"',
+			),
 		)
+		self.assertEqual(field.read_only_depends_on, 'eval:doc.chart != "Eigener Kontenrahmen"')
 		column = frappe.get_meta("VAT Return Mapping Rule").get_field("base_from_tax")
 		self.assertEqual(
 			(column.fieldtype, column.default, column.in_list_view, column.depends_on),
@@ -419,8 +428,66 @@ class IntegrationTestIstMapping(IntegrationTestCase):
 			mapping.to_mapping(LATEST_YEAR).from_tax("81"),
 			(AccountRule("1776", "81", Side.CREDIT, base_from_tax=True),),
 		)
-		with self.assertRaisesRegex(frappe.ValidationError, "account 1776: base_from_tax is only for Ist"):
+		mapping.save()
+		self.assertEqual(mapping.taxation, "Ist")
+
+	def test_a_stored_mapping_of_a_chart_of_its_own_keeps_its_taxation_until_the_user_changes_it(self):
+		"""After the company changed to Ist the rows of Soll stay a mapping of Soll that can be saved; the user changes
+		the taxation in the form, where base_from_tax then shows, and adds the due accounts."""
+		mapping = self.new_mapping("Eigener Kontenrahmen")
+		mapping.append("rules", {"account": self.ist_accounts["8400"], "kennzahl": "81", "side": "credit"})
+		mapping.insert()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
 			mapping.save()
+			self.assertEqual(mapping.taxation, "Soll")
+			mapping.taxation = "Ist"
+			mapping.append(
+				"rules",
+				{
+					"account": self.ist_accounts["1776"],
+					"kennzahl": "81",
+					"side": "credit",
+					"base_from_tax": 1,
+				},
+			)
+			mapping.save()
+		stored = frappe.get_doc("VAT Return Mapping", IST_COMPANY)
+		self.assertEqual(stored.taxation, "Ist")
+		self.assertEqual(len(stored.to_mapping(LATEST_YEAR).from_tax("81")), 1)
+
+	def test_the_user_chooses_the_taxation_of_the_defaults_for_an_open_return_of_the_year_before(self):
+		"""After a change the company has returns of both taxations to file: the form offers both, and the defaults
+		of the earlier one go into the mapping and back."""
+		mapping = self.new_mapping()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.load_defaults()
+			mapping.insert()
+			mapping.run_method("onload")
+			self.assertEqual(mapping.get_onload("taxations"), ["Soll", "Ist"])
+			for taxation, version in (("Soll", "SKR03 2026.4"), ("Ist", "SKR03 Ist 2026.1")):
+				with self.subTest(taxation=taxation):
+					comparison = mapping.compare_with_defaults(taxation=taxation)
+					self.assertEqual((comparison["taxation"], comparison["version"]), (taxation, version))
+					chosen = [difference["id"] for difference in comparison["differences"]]
+					mapping.update_from_defaults(chosen, taxation=taxation)
+					self.assertEqual((mapping.taxation, mapping.defaults_version), (taxation, version))
+			mapping.load_defaults(taxation="Soll")
+			self.assertEqual(mapping.taxation, "Soll")
+			with self.assertRaisesRegex(frappe.ValidationError, "no taxation"):
+				mapping.load_defaults(taxation="Cash")
+		mapping.run_method("onload")
+		self.assertEqual(mapping.get_onload("taxations"), ["Soll"])
+
+	def test_a_file_bei_ist_is_checked_for_the_annual_return_of_its_taxation(self):
+		"""What saving the mapping refuses, the dialog of the differences refuses before it proposes anything."""
+		mapping = self.new_mapping()
+		with helpers.ist_year(IST_COMPANY, LATEST_YEAR):
+			mapping.load_defaults()
+		mapping.insert()
+		text = mapping.export_mapping()["content"]
+		with patch.object(vat_return_mapping, "check_annual_rows") as check:
+			mapping.compare_with_file(content=text)
+		self.assertIs(check.call_args.args[-1], Taxation.IST)
 
 	def test_the_file_of_a_mapping_bei_ist_names_its_taxation_and_the_import_takes_it_over(self):
 		mapping = self.new_mapping()
