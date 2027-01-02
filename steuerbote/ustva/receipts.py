@@ -260,7 +260,8 @@ class Receipt:
 	invoice credits in the ledger, or a credit note debits (``invoice_accounts``), its revenue and its tax among
 	them; and the credit note a Journal Entry only sets off against its invoice (``offsets``). The amounts of a credit
 	note are negative. ``reduced`` is what the payment takes off the accounts not yet due beside its move, and
-	``received_on`` the day the money was received where it lies in another period than the posting date."""
+	``received_on`` the day the money was received where it lies in another period than the posting date; ``earlier`` the
+	number of the payments of the invoice before this one, whose rounded shares can use up its tax."""
 
 	payment: str
 	posting_date: date
@@ -287,6 +288,7 @@ class Receipt:
 	offsets: str = ""
 	reduced: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
 	received_on: date | None = None
+	earlier: int = 0
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
@@ -920,14 +922,24 @@ def _share(receipt: Receipt, pair: TransferPair, tax_of_payment: TaxOfPayment) -
 		tax, transferred = (-tax, -transferred) if tax < ZERO else (transferred, ZERO)
 		try:
 			share = tax_of_payment(
-				-receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=False
+				-receipt.allocated,
+				pair.rate,
+				tax=tax,
+				transferred=transferred,
+				settles=False,
+				earlier=receipt.earlier,
 			)
 		except ValueError:
 			share = tax - transferred
 		return to_cents(-share)
 	try:
 		return tax_of_payment(
-			receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=receipt.settles
+			receipt.allocated,
+			pair.rate,
+			tax=tax,
+			transferred=transferred,
+			settles=receipt.settles,
+			earlier=receipt.earlier,
 		)
 	except ValueError:
 		return to_cents(tax - transferred)

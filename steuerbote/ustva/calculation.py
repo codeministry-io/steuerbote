@@ -154,8 +154,8 @@ if TYPE_CHECKING:
 PAYMENT_ENTRY = "Payment Entry:"
 
 # The tax a payment carries (erp_germany.vat_share.tax_of_payment): of an amount and a rate in percent, with the ``tax``
-# of the invoice, what its earlier payments ``transferred`` of it, and whether the payment ``settles`` the invoice;
-# ValueError where the amount would carry more than is left of the tax.
+# of the invoice, what its ``earlier`` payments, their number, ``transferred`` of it, and whether the payment
+# ``settles`` the invoice; ValueError where the amount would carry more than is left of the tax.
 type TaxOfPayment = Callable[..., Decimal]
 
 # Leaves room for books that round a document's tax differently, half to even or per item.
