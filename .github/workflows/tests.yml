@@ -28,7 +28,7 @@ env:
   # ERP-Germany, a required app of Steuerbote, at a commit of its branch; the checkouts name the same commit as their
   # ref, which steuerbote/tests/test_workflows.py compares.
   ERP_GERMANY_BRANCH: main
-  ERP_GERMANY_COMMIT: 5146c63545c918a242f81c64f08f0180e78a8b88
+  ERP_GERMANY_COMMIT: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
 
 jobs:
   core:
@@ -192,7 +192,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: 5146c63545c918a242f81c64f08f0180e78a8b88
+          ref: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
           path: erp-germany
           persist-credentials: false
 
@@ -428,7 +428,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: 5146c63545c918a242f81c64f08f0180e78a8b88
+          ref: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
           path: erp-germany
           persist-credentials: false
 
@@ -537,7 +537,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: 5146c63545c918a242f81c64f08f0180e78a8b88
+          ref: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
           path: erp-germany
           persist-credentials: false
 
@@ -680,7 +680,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: 5146c63545c918a242f81c64f08f0180e78a8b88
+          ref: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
           path: erp-germany
           persist-credentials: false
 
@@ -840,7 +840,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: encircle360-oss/erp-germany
-          ref: 5146c63545c918a242f81c64f08f0180e78a8b88
+          ref: 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509
           path: erp-germany
           persist-credentials: false
 
