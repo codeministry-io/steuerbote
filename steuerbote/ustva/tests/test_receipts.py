@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 from unittest import TestCase
+from unittest.mock import Mock
 
 from steuerbote.ustva import calculation, receipts
 from steuerbote.ustva.calculation import LedgerLine
@@ -297,6 +298,20 @@ class RoundedShareTest(TestCase):
 		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("0.01"), d("1.87")),))
 		self.assertFalse(checks[0].passed)
 		checks, _rows = checked((part,), pair("PE-2", "RE-1", "0.01"))
+		self.assertTrue(checks[0].passed)
+
+	def test_the_function_gets_the_number_of_the_earlier_payments(self):
+		"""Ten payments of 0.60 of an invoice of 6.01 with 0.96 tax: the shares of the first nine, 0.10 each, leave 0.06
+		for the tenth, which the rounding of the shares explains only with their number."""
+		tenth = replace(
+			receipt("PE-10", "RE-1", "0.60", {"1766": "0.96"}, {"1766": "0.90"}, settles=False), earlier=9
+		)
+		for received in (tenth, replace(tenth, allocated=d("-0.60"))):
+			with self.subTest(allocated=received.allocated):
+				function = Mock(side_effect=tax_of_payment)
+				receipts.check_receipts(Receipts((received,)), MAPPING, function)
+				self.assertEqual([call.kwargs["earlier"] for call in function.call_args_list], [9])
+		checks, _rows = checked((tenth,), pair("PE-10", "RE-1", "0.06"))
 		self.assertTrue(checks[0].passed)
 
 	def test_a_part_paid_back_is_expected_to_take_its_share_back(self):

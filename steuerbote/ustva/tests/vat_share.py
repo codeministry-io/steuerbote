@@ -3,7 +3,7 @@
 Bei Ist-Versteuerung ERP-Germany computes the tax a payment carries, once for every app of the family, and Steuerbote
 hands its function to the core (steuerbote/vat_share.py). The pure tests run without ERP-Germany, so they hand over this
 double instead. Its cases are those of ERP-Germany: vat_share_cases.json is a copy of tests/vat_share_cases.json of
-ERP-Germany, commit 6fae13f69d935f93c48c7c7cfb671cd5563a86b5. test_vat_share.py checks the double against them, and
+ERP-Germany, commit 2a934ee2ac8cc11a825c1aefaf0bdc1b66881509. test_vat_share.py checks the double against them, and
 steuerbote/tests/test_vat_share.py the function of the installed ERP-Germany against the same file.
 """
 
@@ -15,15 +15,16 @@ CASES = json.loads(Path(__file__).with_name("vat_share_cases.json").read_text(en
 
 
 def tax_of_payment(
-	amount: Decimal, rate: Decimal, *, tax: Decimal, transferred: Decimal, settles: bool
+	amount: Decimal, rate: Decimal, *, tax: Decimal, transferred: Decimal, settles: bool, earlier: int = 0
 ) -> Decimal:
 	"""The share of the amount rounded to the cent, or for the payment that settles the invoice the rest of its tax;
-	ValueError for more than that rest or less than nothing."""
+	that rest too for a share beyond it by no more than half a cent for this and each ``earlier`` payment, which is
+	their rounding. ValueError for more than that or less than nothing."""
 	rest = tax - transferred
 	part = rest if settles else (amount * rate / (100 + rate)).quantize(Decimal("0.01"), ROUND_HALF_UP)
-	if not 0 <= part <= rest:
+	if part < 0 or rest < 0 or part - rest > (earlier + 1) * Decimal("0.005"):
 		raise ValueError(f"the payment would carry {part} of a tax of which {rest} is left")
-	return part
+	return min(part, rest)
 
 
 def moves(function, invoice: dict) -> list[str]:
@@ -31,9 +32,11 @@ def moves(function, invoice: dict) -> list[str]:
 	gross, tax, rate = (Decimal(invoice[key]) for key in ("gross", "tax", "rate"))
 	paid = transferred = Decimal("0.00")
 	found = []
-	for payment in map(Decimal, invoice["payments"]):
+	for earlier, payment in enumerate(map(Decimal, invoice["payments"])):
 		paid += payment
-		part = function(payment, rate, tax=tax, transferred=transferred, settles=paid == gross)
+		part = function(
+			payment, rate, tax=tax, transferred=transferred, settles=paid == gross, earlier=earlier
+		)
 		transferred += part
 		found.append(str(part))
 	return found
