@@ -54,7 +54,7 @@ from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings impor
 	founding_years_values,
 	own_vat_id,
 )
-from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
+from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, Taxation, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
 from steuerbote.zm import rhythm as zm_rhythm
@@ -147,6 +147,8 @@ NOT_STARTED = "No proposal: the company begins on {0}, after {1}."
 NO_CATALOGUE = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and Steuerbote does not know the Kennzahlen of {0} to compute it from the ledger."
 NO_DEFAULTS = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and a mapping without the defaults of SKR03 or SKR04 cannot compute it from the ledger yet."
 MAPPING_UNFIT = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the mapping does not fit the form of {0}: {1}"
+OTHER_TAXATION = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the mapping is not for the taxation of {0}."
+RECEIVED_CONSIDERATION = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and Steuerbote does not compute it by received consideration here yet."
 NO_POSTINGS = (
 	"No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the ledger holds no postings of {0}."
 )
@@ -190,6 +192,8 @@ MESSAGES = (
 	NO_CATALOGUE,
 	NO_DEFAULTS,
 	MAPPING_UNFIT,
+	OTHER_TAXATION,
+	RECEIVED_CONSIDERATION,
 	NO_POSTINGS,
 	NOT_READY,
 	ENTER_FILING_PERIOD,
@@ -727,13 +731,18 @@ def previous_year_tax(company: str, year: int) -> tuple[Decimal | None, Note | N
 	the mapping of the company and the tax of the bases at a statutory rate as the settings choose it, as Berechnen
 	computes it for a period; or
 	None and the note why it is unknown: Steuerbote does not know the Kennzahlen of the year, the mapping has no
-	defaults or does not fit the form of the year, the ledger holds nothing of the year, or what it holds is not
+	defaults, does not fit the form of the year or is not for its taxation, the ledger holds nothing of the year, or what it holds is not
 	ready to file."""
 	if year not in CATALOGUES:
 		return None, Note(NO_CATALOGUE, (year,))
 	doc = frappe.get_doc(MAPPING, company)
 	if doc.chart not in DEFAULTS:
 		return None, Note(NO_DEFAULTS, (year,))
+	taxation = doc.get_taxation()
+	if not company_identity.comparable(company, year, taxation):
+		return None, Note(OTHER_TAXATION, (year,))
+	if taxation is Taxation.IST:
+		return None, Note(RECEIVED_CONSIDERATION, (year,))
 	try:
 		mapping = rows_to_mapping(
 			doc.chart,
@@ -741,6 +750,7 @@ def previous_year_tax(company: str, year: int) -> tuple[Decimal | None, Note | N
 			[row.as_dict() for row in doc.checks],
 			[row.as_dict() for row in doc.watched],
 			year,
+			taxation,
 		)
 	except (MappingError, UnknownYearError) as error:
 		return None, Note(MAPPING_UNFIT, (year, str(error)))

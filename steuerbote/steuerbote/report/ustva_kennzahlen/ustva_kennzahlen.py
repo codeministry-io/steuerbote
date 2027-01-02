@@ -27,6 +27,7 @@ from steuerbote.steuerbote.doctype.vat_return import bridge
 from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	has_dauerfrist,
 	mapping_for,
+	refuse_a_mapping_bei_ist,
 	released,
 	settings_for,
 	statutory_tax_of,
@@ -67,6 +68,7 @@ def execute(filters: dict | None = None) -> tuple:
 		return get_columns(), [], reason
 	settings = settings_for(company)
 	mapping = mapping_for(company, period.year)
+	refuse_a_mapping_bei_ist(mapping)
 	ledger = VatLedger.for_period(company, period)
 	lines = ledger.lines(period)
 	result, released_hints = released(

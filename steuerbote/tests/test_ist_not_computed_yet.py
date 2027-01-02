@@ -9,9 +9,6 @@ from steuerbote.steuerbote.report.ustva_kennzahlen.ustva_kennzahlen import execu
 from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR
 
-# The tests build their own company and accounts and need none of ERPNext's test records.
-IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Account", "Journal Entry"]
-
 COMPANY = "Steuerbote Test Ist Noch Nicht GmbH"
 REFUSED = "vereinnahmten Entgelten|received consideration"
 
@@ -22,6 +19,7 @@ class IntegrationTestIstNotComputedYet(IntegrationTestCase):
 		super().setUpClass()
 		helpers.make_ist_company(COMPANY, "STBNN")
 		if not frappe.db.exists("VAT Return Settings", COMPANY):
+			helpers.ensure_fiscal_year(COMPANY, "2026-12-31")
 			helpers.make_settings(COMPANY, [(LATEST_YEAR, "monthly", 1)])
 
 	def setUp(self):

@@ -62,7 +62,11 @@ from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge, layout, revenue
 from steuerbote.steuerbote.doctype.elster_transmission.transmission import Transmittable
 from steuerbote.steuerbote.doctype.vat_return import bridge as vat_return_bridge
-from steuerbote.steuerbote.doctype.vat_return.vat_return import settings_for, statutory_tax_of
+from steuerbote.steuerbote.doctype.vat_return.vat_return import (
+	refuse_a_mapping_bei_ist,
+	settings_for,
+	statutory_tax_of,
+)
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import xml_errors
 from steuerbote.steuerbote.report.ustva_kennzahlen.comparison import Thresholds
 from steuerbote.suppliers import load_vouchers
@@ -103,6 +107,7 @@ class AnnualVATReturn(AnnualFiling, Transmittable, Document):
 		with core_errors():
 			annual_split = ustjahr_sources.annual_split(self.company, year)
 			mapping = annual_split.mapping
+			refuse_a_mapping_bei_ist(mapping)
 			lines = ustjahr_sources.year_lines(self.company, year)
 			manual = self._lines(bridge.manual_lines, stored)
 			vouchers = load_vouchers(self.company, lines, mapping)

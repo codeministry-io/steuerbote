@@ -485,6 +485,16 @@ def settled_taxation(company: str, year: int) -> Taxation | None:
 	return changes[0][1] if len(changes) == 1 else None
 
 
+def comparable(company: str, year: int, taxation: Taxation) -> bool:
+	"""Whether amounts of a year the company files nothing for now may be computed with rows for ``taxation``: the year
+	has it, or has no row and is taken for Soll, the rule of § 16 Abs. 1 Satz 1 UStG, as in a company that recorded its
+	regime only from a later year on. A year of the other taxation or of both is not."""
+	found = {
+		changed for _first, changed in taxation_changes(regimes(company, year_day(year), date(year, 12, 31)))
+	}
+	return (found or {Taxation.SOLL}) == {taxation}
+
+
 def year_day(year: int) -> date:
 	"""1 January of the year."""
 	return date(year, 1, 1)

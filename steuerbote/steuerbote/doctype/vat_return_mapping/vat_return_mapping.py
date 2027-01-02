@@ -16,11 +16,12 @@ attaches it privately. „Zuordnung importieren“ reads such a file, uploaded p
 its checksum, its chart, its accounts and its rows, shows what differs (compare_with_file) and takes over what the
 user chose (import_file), with the version and the rows of the defaults the file names.
 
-A mapping is for one Besteuerung (taxation, read only): Soll, or bei Ist-Versteuerung Ist, whose rules give the base
+A mapping is for one Besteuerung (taxation): Soll, or bei Ist-Versteuerung Ist, whose rules give the base
 of Kz 81 and 86 from the due tax accounts (base_from_tax, steuerbote.ustva.mapping). Vorgaben laden and Vorgaben
-aktualisieren take the defaults of the taxation that VAT Return Settings.taxation_for gives for the year of the latest
-form (LATEST_YEAR), against which the mapping is checked, and note it with them; a mapping of a chart without defaults
-takes that taxation when it is saved, since its rows are the user's own.
+aktualisieren take the defaults of the taxation of the year of the latest form (LATEST_YEAR), against which the mapping
+is checked, or of the one the user chooses where the company has years of both (taxations_of_the_years), and note it
+with them: after a change the open returns of the year before need its mapping once more. A new mapping of a chart
+without defaults takes that taxation, and the user changes it in the form, since its rows are the user's own.
 
 The annual return reads the mapping too: the annual field and paragraph of a rule, and the rows of the accounts only
 the annual return reads (annual_rules). Vorgaben laden fills those rows from the defaults of the chart
@@ -80,6 +81,7 @@ from steuerbote.taxcases.check import without_kennzahl
 from steuerbote.ustjahr.split import Split, SplitError
 from steuerbote.ustjahr.years import LATEST_YEAR as ANNUAL_YEAR
 from steuerbote.ustva import (
+	CATALOGUES,
 	DEFAULTS,
 	LATEST_YEAR,
 	Mapping,
@@ -182,6 +184,7 @@ class VATReturnMapping(Document):
 	def onload(self) -> None:
 		"""The defaults the form names above its fields while the mapping waits for them."""
 		self.set_onload("defaults_to_load", self.defaults_of_today() if self.waits_for_defaults() else None)
+		self.set_onload("taxations", [taxation.value for taxation in self.taxations_of_the_years()])
 
 	def validate(self):
 		self.set_taxation_of_a_chart_of_its_own()
@@ -193,10 +196,27 @@ class VATReturnMapping(Document):
 		self.defaults_taken_over()
 
 	def set_taxation_of_a_chart_of_its_own(self) -> None:
-		"""A chart without defaults gets no taxation from Vorgaben laden: its rows are the user's own, for the taxation
-		of the year of the latest form."""
-		if self.chart not in DEFAULTS:
+		"""A chart without defaults gets no taxation from Vorgaben laden: its rows are the user's own, and a new mapping
+		is for the taxation of the year of the latest form. A stored one keeps the taxation its rows are for until the
+		user changes it in the form, together with the rows that differ."""
+		if self.chart not in DEFAULTS and (self.is_new() or not self.taxation):
 			self.taxation = self.taxation_of_the_year().value
+
+	def taxations_of_the_years(self) -> list[Taxation]:
+		"""The taxations of the years Steuerbote has a form for, Soll first, as far as the tax regime settles them: two
+		for a company that changed its taxation, whose returns of either year need a mapping of their own."""
+		if not self.company:
+			return []
+		found = {company_identity.settled_taxation(self.company, year) for year in CATALOGUES}
+		return [taxation for taxation in (Taxation.SOLL, Taxation.IST) if taxation in found]
+
+	def _taxation_of_the_defaults(self, chosen: str | None) -> Taxation:
+		"""The taxation the user chose for the defaults, or that of the year of the latest form."""
+		if not chosen:
+			return self.taxation_of_the_year()
+		if chosen not in list(Taxation):
+			frappe.throw(_("{0} is no taxation: Steuerbote knows Soll and Ist.").format(escape_html(chosen)))
+		return Taxation(chosen)
 
 	def taxation_of_the_year(self) -> Taxation:
 		"""The taxation of the company in the year of the latest form, whose defaults the mapping takes; Soll, the rule of
@@ -317,9 +337,10 @@ class VATReturnMapping(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	@guards.on_stored("write", new=True)
-	def load_defaults(self) -> list[str]:
-		"""Replace the rows by the defaults of the chart for the taxation of the year of the latest form, reduced to the
-		ledger accounts of the company, and note the taxation, the version of the defaults and the rows they gave.
+	def load_defaults(self, taxation: str | None = None) -> list[str]:
+		"""Replace the rows by the defaults of the chart for the chosen ``taxation``, by default that of the year of the
+		latest form, reduced to the ledger accounts of the company, and note the taxation, the version of the defaults
+		and the rows they gave.
 
 		A watched account keeps the level its row had, and a rule the annual field and paragraph its row had, as
 		long as its account keeps its Kennzahl; the rows kept as taken over hold neither, so that Vorgaben
@@ -327,6 +348,7 @@ class VATReturnMapping(Document):
 		not have, for the message of the form.
 		"""
 		self._require_defaults()
+		chosen = self._taxation_of_the_defaults(taxation)
 		names = self._account_names()
 		levels = {row.account_number: row.level for row in self.watched if row.account_number}
 		choices = {
@@ -334,8 +356,7 @@ class VATReturnMapping(Document):
 			for row in self.rules
 			if row.account_number and (row.annual_field or row.paragraph)
 		}
-		taxation = self.taxation_of_the_year()
-		defaults = defaults_for_accounts(self.chart, LATEST_YEAR, names.keys(), levels, taxation)
+		defaults = defaults_for_accounts(self.chart, LATEST_YEAR, names.keys(), levels, chosen)
 		self.set(
 			"rules",
 			[
@@ -353,23 +374,23 @@ class VATReturnMapping(Document):
 		)
 		annual = annual_rows_for_accounts(self.chart, ANNUAL_YEAR, names.keys())
 		self.set("annual_rules", [{"account": names[row["account_number"]], **row} for row in annual])
-		self._note_defaults(names.keys(), taxation)
+		self._note_defaults(names.keys(), chosen)
 		return defaults.missing
 
 	@frappe.whitelist(methods=["POST"])
 	@guards.on_stored("read", new=True)
-	def compare_with_defaults(self) -> dict:
-		"""Vorgaben aktualisieren: each difference between the rows and the defaults of today for the taxation of the
-		year of the latest form, with whether it comes from the defaults, which the form proposes to take over, or from
+	def compare_with_defaults(self, taxation: str | None = None) -> dict:
+		"""Vorgaben aktualisieren: each difference between the rows and the defaults of today for the chosen
+		``taxation``, by default that of the year of the latest form, with whether it comes from the defaults, which the form proposes to take over, or from
 		the user, and the taxation of those defaults beside the one the mapping is for."""
 		self._require_defaults()
-		taxation = self.taxation_of_the_year()
+		chosen = self._taxation_of_the_defaults(taxation)
 		base = self.defaults_taken_over()
-		comparison = diff.compare(self.current_items(), self._defaults_now(taxation), base)
+		comparison = diff.compare(self.current_items(), self._defaults_now(chosen), base)
 		return {
-			"version": defaults_version(self.chart, taxation),
+			"version": defaults_version(self.chart, chosen),
 			"taken_over": self.defaults_version or "",
-			"taxation": taxation.value,
+			"taxation": chosen.value,
 			"taxation_taken_over": self.get_taxation().value,
 			"base_known": base is not None,
 			"differences": [presented(difference) for difference in comparison.differences],
@@ -378,19 +399,21 @@ class VATReturnMapping(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	@guards.on_stored("write")
-	def update_from_defaults(self, chosen: list[str] | None = None, acknowledge: bool = False) -> int:
+	def update_from_defaults(
+		self, chosen: list[str] | None = None, acknowledge: bool = False, taxation: str | None = None
+	) -> int:
 		"""Take over the chosen differences of compare_with_defaults, by their id, keep every other row, note the
 		defaults of today and their taxation as taken over, and save. Taking over none notes them only with ``acknowledge``, the word of
 		the user that the differences are declined, which the dialog of the form gives; without it the mapping stays as
 		it is (steuerbote.mappings.taking_over.notes_defaults). Returns how many differences it took over."""
 		self._require_defaults()
-		taxation = self.taxation_of_the_year()
-		current, proposed = self.current_items(), self._defaults_now(taxation)
+		of_the_defaults = self._taxation_of_the_defaults(taxation)
+		current, proposed = self.current_items(), self._defaults_now(of_the_defaults)
 		keys = chosen_keys(diff.compare(current, proposed, self.defaults_taken_over()), chosen or [])
 		if not taking_over.notes_defaults(len(keys), acknowledge):
 			return 0
 		self._set_items(diff.apply(current, proposed, keys))
-		self._note_defaults(self._account_names().keys(), taxation)
+		self._note_defaults(self._account_names().keys(), of_the_defaults)
 		self.save()
 		return len(keys)
 
@@ -478,7 +501,7 @@ class VATReturnMapping(Document):
 		try:
 			rows = rows_of_items(items)
 			rows_to_mapping(self.chart, *rows, LATEST_YEAR, taxation)
-			check_annual_rows(self.chart, *rows, annual_rows_of_items(items), ANNUAL_YEAR)
+			check_annual_rows(self.chart, *rows, annual_rows_of_items(items), ANNUAL_YEAR, taxation)
 		except (MappingError, UnknownYearError) as error:
 			frappe.throw(_(INVALID_FILE_MAPPING).format(escape_html(str(error))), title=title)
 		except SplitError as error:

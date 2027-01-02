@@ -327,6 +327,7 @@ class VATReturn(Filing, Confirming, Transmittable, Document):
 			self._hold_without_taxation(unsettled, catalogue, overrides)
 			return
 		mapping = mapping_for(self.company, year)
+		refuse_a_mapping_bei_ist(mapping)
 		ledger = VatLedger.for_period(self.company, period)
 		lines = ledger.lines(period)
 		result, release_hints = released(
@@ -1068,6 +1069,18 @@ def mapping_for(company: str, year: int) -> ustva.Mapping:
 			).format(company)
 		)
 	return frappe.get_doc(MAPPING_DOCTYPE, company).to_mapping(year)
+
+
+def refuse_a_mapping_bei_ist(mapping: ustva.Mapping) -> None:
+	"""Refuse a mapping for the vereinnahmten Entgelte (§ 20 UStG) where its payments are not read yet: amounts of
+	such a return would miss every check of its payments."""
+	if mapping.taxation is ustva.Taxation.IST:
+		frappe.throw(
+			_(
+				"The VAT Return Mapping is for the taxation by received consideration (§ 20 UStG), which Steuerbote does not compute here yet."
+			),
+			title=_("Tax Regime"),
+		)
 
 
 def statutory_tax_of(settings: Document) -> ustva.StatutoryTax:
