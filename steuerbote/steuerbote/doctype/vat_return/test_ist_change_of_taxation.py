@@ -136,6 +136,18 @@ class TestIstChangeOfTaxation(IntegrationTestCase):
 		(text,) = self.codes(doc, IST_CASE)
 		self.assertIn("Fall 28, Rechnung aus einem Jahr mit Ist", text)
 
+	def test_a_move_for_an_invoice_of_the_year_under_soll_holds_the_return(self):
+		"""The invoice of February kept the tax template of the year bei Ist: its turnover is reported with the invoice,
+		and the payment that moves its tax would report it again."""
+		self.after_ist()
+		self.invoice("RE-IW-3", f"{YEAR}-02-10")
+		self.payment("ZE-IW-3", f"{YEAR}-03-05", "RE-IW-3", "190")
+		doc = self.calculated(YEAR, 3)
+		self.assertEqual((doc.ready, doc.status), (0, "Berechnet"))
+		(text,) = self.codes(doc, IST_CASE)
+		self.assertIn("Fall 6, Rechnung aus einem Jahr mit Soll", text)
+		self.assertIn("RE-IW-3", text)
+
 	def test_a_company_under_soll_alone_reads_no_payment(self):
 		"""It needs no function for the tax of a payment of ERP-Germany and is computed as before Steuerbote knew Ist, also
 		where its regime names no row for the year compared."""
