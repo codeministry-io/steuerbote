@@ -1080,6 +1080,23 @@ class ComparisonHintsTest(TestCase):
 			],
 		)
 
+	def test_a_year_of_another_taxation_than_the_mapping(self):
+		found = self.hints_for(
+			{"81": d("1000")},
+			EarlierPeriod(Period.month(2026, 12), None, Code.OTHER_TAXATION),
+			EarlierPeriod(Period.month(2026, 1), None, Code.OTHER_TAXATION),
+		)
+		self.assertEqual(
+			[(hint.code, hint.severity, hint.text) for hint in found],
+			[
+				(
+					Code.OTHER_TAXATION,
+					Severity.HINT,
+					"2026 hat eine andere Besteuerung als die Kontenzuordnung oder keine eindeutige: Der Vergleich mit Dezember 2026 und Januar 2026 bleibt leer.",
+				)
+			],
+		)
+
 
 class HintsTest(TestCase):
 	def test_every_code_has_a_severity(self):
@@ -1140,6 +1157,7 @@ class HintsTest(TestCase):
 				"ABWEICHUNG-VORPERIODE",
 				"KEIN-KATALOG",
 				"ZUORDNUNG-JAHRGANG",
+				"BESTEUERUNG-ANDERS",
 				"USTIDNR-UNGEPRUEFT",
 				"USTIDNR-VERALTET",
 				"USTIDNR-UNGUELTIG",

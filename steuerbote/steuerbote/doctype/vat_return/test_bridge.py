@@ -1064,6 +1064,31 @@ class HintRowsTest(TestCase):
 		self.assertEqual(options, [severity.value for severity in plausibility.Severity])
 
 
+class UnnamedCasesTest(TestCase):
+	HINTS = (
+		{"code": "IST-FALL-OFFEN", "text": "Fall 9, Skonto: 20,00", "voucher_no": "ZE-1"},
+		{"code": "IST-FALL-OFFEN", "text": "Fall 16, Zahlung an einen Kunden", "voucher_no": "ZE-1"},
+		{"code": "IST-FALL-OFFEN", "text": "Fall 4, Umsatzsteuer ohne Umbuchung", "voucher_no": None},
+		{
+			"code": "IST-FALL-HINWEIS",
+			"text": "Fall 5, Umsatz ohne nicht fällige Steuer",
+			"voucher_no": "RE-1",
+		},
+	)
+
+	def test_each_case_is_named_with_its_voucher(self):
+		for remarks, missing in (
+			(None, ["Fall 9 ZE-1", "Fall 16 ZE-1", "Fall 4"]),
+			("ZE-1 ist geklärt", ["Fall 9 ZE-1", "Fall 16 ZE-1", "Fall 4"]),
+			("Fall 9 (ZE-1): geklärt. Fall 4 auch.", ["Fall 16 ZE-1"]),
+			("Fall 9 ZE-10, Fall 9 ZE-1-1, Fall 16: ZE-1.", ["Fall 9 ZE-1", "Fall 4"]),
+			("Fall 4, Fall 9: ZE-2, ZE-1; Fall 16 ZE-1", []),
+			("Fall 4, Fall 9 ZE-2, Fall 9 ZE-1, Fall 16 ZE-1", []),
+		):
+			with self.subTest(remarks=remarks):
+				self.assertEqual(bridge.unnamed_cases(self.HINTS, remarks), missing)
+
+
 class ThresholdsTest(TestCase):
 	def test_the_settings_offer_the_thresholds_the_report_takes_as_its_defaults(self):
 		fields = fields_of("vat_return_settings")

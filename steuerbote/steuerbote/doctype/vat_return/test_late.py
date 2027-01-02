@@ -10,6 +10,8 @@ from steuerbote.steuerbote.doctype.vat_return.late import (
 	MOVED_HERE,
 	MOVED_TO,
 	NEEDS_CORRECTION,
+	NOT_COMPARED,
+	OTHER_TAXATION,
 	OUTSIDE_MOVED_HERE,
 	OUTSIDE_NEEDS_CORRECTION,
 	REPORTED_BY_CORRECTION,
@@ -18,6 +20,7 @@ from steuerbote.steuerbote.doctype.vat_return.late import (
 	correction_rows,
 	current_rows,
 	filed_rows,
+	not_compared_row,
 )
 from steuerbote.ustva.assignment import Booking, Change, Placement
 from steuerbote.ustva.period import Period
@@ -139,6 +142,14 @@ class ChangeRowsTest(TestCase):
 			row, Row(JULY, CHANGED_SINCE_FILING, CHANGED_AMOUNT, ("81", "1000.00 €", "1500.00 €"))
 		)
 		self.assertTrue(row.needs_correction)
+
+	def test_a_year_of_another_taxation_is_named_and_needs_no_correction(self):
+		row = not_compared_row(JULY, "Ist")
+		self.assertEqual(
+			(row.period, row.kind, row.template, row.values),
+			(JULY, NOT_COMPARED, OTHER_TAXATION, ("2026", "Ist")),
+		)
+		self.assertFalse(row.needs_correction)
 
 
 class OutsideTest(TestCase):

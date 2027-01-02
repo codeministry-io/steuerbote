@@ -49,12 +49,18 @@ from steuerbote.steuerbote import company_identity
 from steuerbote.steuerbote.doctype.annual_filing_settings.annual_filing_settings import settings_of
 from steuerbote.steuerbote.doctype.annual_vat_return import bridge as annual_vat_return_bridge
 from steuerbote.steuerbote.doctype.vat_return.bridge import statutory_tax_of
+from steuerbote.steuerbote.doctype.vat_return.vat_return import (
+	after_years_bei_ist,
+	payments_received_between,
+	reads_payments,
+	tax_of_payment_for,
+)
 from steuerbote.steuerbote.doctype.vat_return_settings.vat_return_settings import (
 	FOUNDING_YEARS_MONTHLY,
 	founding_years_values,
 	own_vat_id,
 )
-from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, Taxation, UnknownYearError, calculate
+from steuerbote.ustva import CATALOGUES, DEFAULTS, MappingError, UnknownYearError, calculate
 from steuerbote.ustva.period import MONTH_NAMES
 from steuerbote.vat_periods import VatLedger
 from steuerbote.zm import rhythm as zm_rhythm
@@ -148,7 +154,6 @@ NO_CATALOGUE = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and S
 NO_DEFAULTS = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and a mapping without the defaults of SKR03 or SKR04 cannot compute it from the ledger yet."
 MAPPING_UNFIT = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the mapping does not fit the form of {0}: {1}"
 OTHER_TAXATION = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the mapping is not for the taxation of {0}."
-RECEIVED_CONSIDERATION = "No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and Steuerbote does not compute it by received consideration here yet."
 NO_POSTINGS = (
 	"No proposal: the tax of {0} decides (§ 18 Absatz 2 UStG), and the ledger holds no postings of {0}."
 )
@@ -193,7 +198,6 @@ MESSAGES = (
 	NO_DEFAULTS,
 	MAPPING_UNFIT,
 	OTHER_TAXATION,
-	RECEIVED_CONSIDERATION,
 	NO_POSTINGS,
 	NOT_READY,
 	ENTER_FILING_PERIOD,
@@ -741,8 +745,6 @@ def previous_year_tax(company: str, year: int) -> tuple[Decimal | None, Note | N
 	taxation = doc.get_taxation()
 	if not company_identity.comparable(company, year, taxation):
 		return None, Note(OTHER_TAXATION, (year,))
-	if taxation is Taxation.IST:
-		return None, Note(RECEIVED_CONSIDERATION, (year,))
 	try:
 		mapping = rows_to_mapping(
 			doc.chart,
@@ -755,13 +757,22 @@ def previous_year_tax(company: str, year: int) -> tuple[Decimal | None, Note | N
 	except (MappingError, UnknownYearError) as error:
 		return None, Note(MAPPING_UNFIT, (year, str(error)))
 	start, end = date(year, 1, 1), date(year, 12, 31)
-	lines = VatLedger(company, start, end).lines_between(start, end)
+	ledger_of_the_year = VatLedger(company, start, end)
+	lines = ledger_of_the_year.lines_between(start, end)
 	if not lines:
 		return None, Note(NO_POSTINGS, (year,))
+	mapping = after_years_bei_ist(company, year, mapping)
+	received = tax_of_payment = None
+	if reads_payments(mapping):
+		settings = frappe.get_doc("VAT Return Settings", company)
+		received = payments_received_between(settings, mapping, year, start, end, ledger_of_the_year)
+		tax_of_payment = tax_of_payment_for(mapping)
 	result = calculate(
 		lines,
 		mapping,
 		statutory_tax=statutory_tax_of(frappe.db.get_value("VAT Return Settings", company, "statutory_tax")),
+		receipts=received,
+		tax_of_payment=tax_of_payment,
 	)
 	if not result.ready:
 		return None, Note(NOT_READY, (year,))

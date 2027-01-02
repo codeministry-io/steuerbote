@@ -153,7 +153,7 @@ class IstDocTest(TestCase):
 			for header, rows in tables(section("### So rechnet Steuerbote bei Ist"))
 			if header == ["Nr.", "Fall"]
 		]
-		self.assertEqual([int(row[0]) for row in rows], list(range(1, 26)))
+		self.assertEqual([int(row[0]) for row in rows], list(range(1, 29)))
 		retired = {
 			int(number): text for number, text in rows if int(number) not in {case.value for case in Case}
 		}
@@ -162,5 +162,5 @@ class IstDocTest(TestCase):
 
 	def test_the_rounding_of_the_share_is_named_as_an_assumption_without_primary_source(self):
 		text = section("### Offen zur Ist-Versteuerung")
-		self.assertIn("keine Primärquelle; Annahme des Betreibers, vorläufig", text)
+		self.assertIn("keine Primärquelle; Annahme von Steuerbote, vorläufig", text)
 		self.assertNotIn("Fall 14", text)

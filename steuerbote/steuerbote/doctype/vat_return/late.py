@@ -4,7 +4,8 @@ A return being prepared lists in its table „Nach der Abgabe geändert“ (late
 after the filing of an earlier period of the same or the previous year, and each cancellation made then of a voucher of
 that period, that either belongs to that period and needs its corrected return (Kz 10), or was moved into this period
 (steuerbote.ustva.assignment), and each Kennzahl of a
-filed period whose ledger amount differs today from the amount its return took. A filed return says the same of its
+filed period whose ledger amount differs today from the amount its return took; for a year of another taxation than the
+VAT Return Mapping it says once that its Kennzahlen are not compared. A filed return says the same of its
 own period when it is opened. The rows are recorded with the return, so what it decided stays traceable.
 
 Messages are English templates with positional placeholders, which the Frappe layer translates before formatting
@@ -22,6 +23,7 @@ from steuerbote.ustva.period import Period
 BOOKED_AFTER_FILING = "Booked after Filing"
 CANCELLED_AFTER_FILING = "Cancelled after Filing"
 CHANGED_SINCE_FILING = "Changed since Filing"
+NOT_COMPARED = "Not Compared"
 
 MOVED_HERE = "Belongs to {0} and was booked after {0} was filed: reported in this period."
 MOVED_TO = "Booked after the filing: reported in {0}."
@@ -34,10 +36,12 @@ REPORTED_BY_CORRECTION = (
 )
 OUTSIDE_MOVED_HERE = "Belongs to {0}, which was filed outside Steuerbote before the start of its books: reported in this period."
 OUTSIDE_NEEDS_CORRECTION = "Belongs to {0}, which was filed outside Steuerbote before the start of its books: its corrected return (Kz 10) goes where {0} was filed, or Documents for a Filed Period set to Current Period reports it in the period open when it was booked."
+OTHER_TAXATION = "The filed Kennzahlen of {0} are not compared with the ledger: the VAT Return Mapping is for the taxation {1}, and {0} has another one or none that is settled. Late bookings are listed above; to compare the Kennzahlen, give the mapping the taxation of {0} and open the filed return."
 MESSAGES = (
 	BOOKED_AFTER_FILING,
 	CANCELLED_AFTER_FILING,
 	CHANGED_SINCE_FILING,
+	NOT_COMPARED,
 	MOVED_HERE,
 	MOVED_TO,
 	NEEDS_CORRECTION,
@@ -45,6 +49,7 @@ MESSAGES = (
 	REPORTED_BY_CORRECTION,
 	OUTSIDE_MOVED_HERE,
 	OUTSIDE_NEEDS_CORRECTION,
+	OTHER_TAXATION,
 )
 
 
@@ -113,6 +118,12 @@ def correction_rows(placements: Iterable[Placement], period: Period) -> list[Row
 		for placement in placements
 		if placement.tax_period == period and placement.needs_correction
 	]
+
+
+def not_compared_row(period: Period, taxation: str) -> Row:
+	"""The notice that no filed return of the year of ``period`` is compared with the ledger, since the mapping is for
+	``taxation``."""
+	return Row(period, NOT_COMPARED, OTHER_TAXATION, (str(period.year), taxation))
 
 
 def change_rows(period: Period, changes: Iterable[Change], money: Callable[[Decimal], str]) -> list[Row]:

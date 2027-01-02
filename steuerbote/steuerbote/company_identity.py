@@ -495,6 +495,26 @@ def comparable(company: str, year: int, taxation: Taxation) -> bool:
 	return (found or {Taxation.SOLL}) == {taxation}
 
 
+def was_taxed_by_receipt(company: str, year: int) -> bool:
+	"""Whether a year before ``year`` has a day taxed by received consideration, so that an invoice of it may still wait
+	for its payment (§ 20 UStG, UStAE 13.6 Abs. 3); the days of a Kleinunternehmer have no tax to wait for."""
+	return _has_day_by_receipt(company, date.min, date(year - 1, 12, 31))
+
+
+def invoice_taxation(company: str, year: int) -> Taxation:
+	"""The taxation of the invoices of ``year`` for a payment received after it under Soll: Ist where the year has a day
+	of it, so that a payment of such an invoice is never passed over, and Soll otherwise."""
+	received = _has_day_by_receipt(company, year_day(year), date(year, 12, 31))
+	return Taxation.IST if received else Taxation.SOLL
+
+
+def _has_day_by_receipt(company: str, first: date, last: date) -> bool:
+	return any(
+		period.regime.received_consideration and not period.regime.small_business
+		for period in regimes(company, first, last)
+	)
+
+
 def year_day(year: int) -> date:
 	"""1 January of the year."""
 	return date(year, 1, 1)

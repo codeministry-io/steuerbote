@@ -27,7 +27,7 @@ def unfit(mapping_taxation: str, year_taxation: str) -> str:
 	"""The message of a mapping for ``mapping_taxation`` in a year the tax regime taxes as ``year_taxation``."""
 	return re.escape(
 		f"The VAT Return Mapping of {COMPANY} is for the taxation {mapping_taxation}, but the tax regime of the "
-		f"company taxes {YEAR} as {year_taxation}: a return of {YEAR} is calculated and filed only with a mapping for "
+		f"company taxes {YEAR} as {year_taxation}: a return of {YEAR} is calculated only with a mapping for "
 		f"{year_taxation}."
 	)
 

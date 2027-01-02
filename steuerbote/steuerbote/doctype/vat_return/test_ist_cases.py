@@ -157,8 +157,13 @@ class TestIstCases(IntegrationTestCase):
 		self.assert_case(4, "Journal Entry", "JV-IK-4")
 
 	def test_case_5_a_turnover_without_tax_not_yet_due(self):
+		"""A notice: the turnover is reported with its invoice, and the return is not held for it."""
 		self.journal("JV-IK-5", f"{YEAR}-06-09", [("1200", "100", "0"), ("8120", "0", "100")])
-		self.assert_case(5, "Journal Entry", "JV-IK-5")
+		doc = self.calculated(6)
+		(row,) = [row for row in doc.hints if row.code == "IST-FALL-HINWEIS"]
+		self.assertTrue(row.text.startswith("Fall 5,"))
+		self.assertEqual((row.severity, row.voucher_no), ("Warnung", "JV-IK-5"))
+		self.assertEqual((doc.ready, doc.status), (1, "Bereit"))
 
 	def test_case_6_a_payment_of_an_invoice_of_a_year_bei_soll(self):
 		self.invoice("RE-IK-6", f"{YEAR - 1}-12-15")

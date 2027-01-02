@@ -15,9 +15,9 @@ the rhythm the VAT Return Settings record; a return with such turnover in a mont
 
 **The tax regime of the period.** Whether the company is taxed by agreed or received consideration (§ 16 Abs. 1,
 § 20 UStG) and whether the Dauerfristverlängerung moves its deadline (§ 46 UStDV) is the tax regime of the company on
-the first day of the period, which ERP-Germany holds by period. Steuerbote computes by agreed consideration only, so a
-period taxed by received consideration holds the return; a period whose regime nobody has entered holds it as well,
-since Steuerbote does not assume a regime. The Sondervorauszahlung of a year is deducted in the last Voranmeldung of
+the first day of the period, which ERP-Germany holds by period. Steuerbote computes a year by either of them; a
+period whose regime nobody has entered holds the return, and so does a year with both, since Steuerbote does not assume
+a regime. The Sondervorauszahlung of a year is deducted in the last Voranmeldung of
 the year (§ 48 Abs. 4 UStDV) only with the Dauerfristverlängerung; a Sondervorauszahlung in a year without it holds the
 return.
 

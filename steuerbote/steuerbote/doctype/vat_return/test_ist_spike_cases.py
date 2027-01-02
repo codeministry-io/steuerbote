@@ -112,7 +112,7 @@ class TestIstSpikeCases(IntegrationTestCase):
 
 	def test_case_14_is_retired_a_part_payment_moves_its_tax_share_rounded(self):
 		"""100 euros of an invoice at 19 % hold a tax share of 15.966… euros (DATEV Dok.-Nr. 1080673), moved rounded to
-		cents half up (keine Primärquelle; Annahme des Betreibers, vorläufig); 500 euros move 79.83, and the 590 euros
+		cents half up (keine Primärquelle; Annahme von Steuerbote, vorläufig); 500 euros move 79.83, and the 590 euros
 		that settle the invoice the rest, 94.20. No case holds the return, and both checks pass."""
 		self.invoice("RE-IS-14", f"{YEAR}-06-01")
 		for name, day, amount, moved in (

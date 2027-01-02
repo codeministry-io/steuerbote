@@ -75,6 +75,7 @@ class Code(StrEnum):
 	PREVIOUS_PERIOD = "ABWEICHUNG-VORPERIODE"
 	NO_CATALOGUE = "KEIN-KATALOG"
 	MAPPING_UNFIT = "ZUORDNUNG-JAHRGANG"
+	OTHER_TAXATION = "BESTEUERUNG-ANDERS"
 	VAT_ID_UNCONFIRMED = "USTIDNR-UNGEPRUEFT"
 	VAT_ID_STALE = "USTIDNR-VERALTET"
 	VAT_ID_INVALID = "USTIDNR-UNGUELTIG"
@@ -124,6 +125,7 @@ SEVERITIES: MappingProxyType[Code, Severity] = MappingProxyType(
 		Code.PREVIOUS_PERIOD: Severity.HINT,
 		Code.NO_CATALOGUE: Severity.HINT,
 		Code.MAPPING_UNFIT: Severity.HINT,
+		Code.OTHER_TAXATION: Severity.HINT,
 		Code.BEFORE_START: Severity.HINT,
 		Code.VAT_ID_UNCONFIRMED: Severity.HINT,
 		Code.VAT_ID_STALE: Severity.HINT,
@@ -949,7 +951,7 @@ class EarlierPeriod:
 
 	``values`` is None when Steuerbote cannot compute the period; ``missing`` then says why: no catalogue
 	of Kennzahlen for its year (NO_CATALOGUE), a mapping that does not fit the form of that year
-	(MAPPING_UNFIT), or a period before the start of the books in Steuerbote, whose ledger holds only the opening
+	(MAPPING_UNFIT), a year of another taxation than the mapping or of none that is settled (OTHER_TAXATION), or a period before the start of the books in Steuerbote, whose ledger holds only the opening
 	balances (BEFORE_START, steuerbote/setup/start.py).
 	"""
 
@@ -1036,6 +1038,7 @@ MISSING: MappingProxyType[Code, str] = MappingProxyType(
 	{
 		Code.NO_CATALOGUE: "Kein Katalog für {0}",
 		Code.MAPPING_UNFIT: "Die Kontenzuordnung passt nicht zum Vordruck {0}",
+		Code.OTHER_TAXATION: "{0} hat eine andere Besteuerung als die Kontenzuordnung oder keine eindeutige",
 		Code.BEFORE_START: "Vor dem Start der Bücher in Steuerbote",
 	}
 )

@@ -28,7 +28,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Kind",
-   "options": "Booked after Filing\nCancelled after Filing\nChanged since Filing",
+   "options": "Booked after Filing\nCancelled after Filing\nChanged since Filing\nNot Compared",
    "read_only": 1
   },
   {
