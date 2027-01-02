@@ -219,6 +219,34 @@ class TestIstYear(IntegrationTestCase):
 					):
 						check()
 
+	def test_a_return_of_the_year_bei_ist_goes_after_the_mapping_changed(self):
+		"""After a change to Soll from the next year on the mapping is for Soll; the lines of the year stay those of Ist."""
+		doc = self.calculated()
+		self.addCleanup(frappe.db.set_value, "VAT Return Mapping", COMPANY, "taxation", "Ist")
+		frappe.db.set_value("VAT Return Mapping", COMPANY, "taxation", "Soll")
+		stored = frappe.get_doc(DOCTYPE, doc.name)
+		stored.check_fit_for_filing()
+		stored.check_transmittable()
+
+	def test_a_payment_cancelled_in_the_year_is_no_case_of_the_year(self):
+		"""Received in September, cancelled in November after the Voranmeldung of its quarter: a case of the
+		Voranmeldungen (15), but nothing of it is left in the year."""
+		frappe.db.savepoint("ist_year_cancelled")
+		self.addCleanup(frappe.db.rollback, save_point="ist_year_cancelled")
+		helpers.post_ist_payment_entry(
+			COMPANY,
+			self.accounts,
+			"ZE-IJ-6",
+			CUSTOMER,
+			f"{YEAR}-09-20",
+			[("RE-IJ-4", "357")],
+			[("RE-IJ-4", "1766", "1776", "57")],
+		)
+		helpers.cancel_ist_payment("ZE-IJ-6", f"{YEAR}-11-20", immutable=False)
+		doc = self.calculated()
+		self.assertEqual([row.text for row in doc.findings if row.code == "SB-IST-FALL"], [])
+		self.assertEqual((doc.status, doc.ready), ("Bereit", 1))
+
 	def test_the_lines_of_the_year_take_the_entgelte_received_and_the_return_is_ready(self):
 		doc = self.calculated()
 		self.assertEqual(

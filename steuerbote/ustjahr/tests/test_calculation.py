@@ -890,6 +890,17 @@ class IstTest(TestCase):
 		self.assertEqual(result.unmapped, ())
 		self.assertFalse(result.ready)
 
+	def test_a_notice_bei_ist_holds_nothing(self):
+		receipt = replace(self.RECEIPTS.receipts[0], received_on=date(2026, 1, 31))
+		result = calculate(
+			self.LINES,
+			IST_SPLIT,
+			receipts=replace(self.RECEIPTS, receipts=(receipt,)),
+			tax_of_payment=tax_of_payment,
+		)
+		self.assertEqual([case.case.value for case in result.ustva.ist_cases], [26])
+		self.assertTrue(result.ready)
+
 	def test_a_journal_entry_on_the_due_account_holds_the_year(self):
 		"""A voucher other than the move of a payment that books on the due account feeds Kz 81 with its tax divided by
 		the rate; it is a deviation of the check of the due account and holds the annual return as under Soll."""
