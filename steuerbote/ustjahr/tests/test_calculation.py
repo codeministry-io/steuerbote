@@ -1,5 +1,6 @@
 """The fields of the Umsatzsteuererklärung from the ledger of the year, and the amounts as the return files them."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
@@ -25,6 +26,7 @@ from steuerbote.ustjahr.calculation import (
 )
 from steuerbote.ustjahr.form import CATALOGUES, SOLL, Finding, Severity
 from steuerbote.ustjahr.split import AnnualRule, Choice, split
+from steuerbote.ustva import Taxation
 from steuerbote.ustva import calculate as calculate_ustva
 from steuerbote.ustva.calculation import AccountBalance, LedgerLine, StatutoryTax
 from steuerbote.ustva.mapping import (
@@ -37,8 +39,10 @@ from steuerbote.ustva.mapping import (
 	WatchedAccount,
 	WatchLevel,
 )
+from steuerbote.ustva.receipts import OpenInvoice, Receipt, Receipts, TransferLine
 from steuerbote.ustva.residence import Supplier, Voucher
 from steuerbote.ustva.rounding import ZERO, tax_from_base, to_full_euros
+from steuerbote.ustva.tests.vat_share import tax_of_payment
 
 CATALOGUE = CATALOGUES[2026]
 RATE_19 = Decimal("19")
@@ -809,3 +813,175 @@ class StatutoryTaxTest(TestCase):
 		result = calculate(lines, SPLIT, statutory_tax=BOOKED)
 		taxes = {element: result.values[element].form for element in ("E3004402", "E3100903")}
 		self.assertEqual(taxes, {"E3004402": Decimal("0.77"), "E3100903": Decimal("95.10")})
+
+
+IST_MAPPING = Mapping(
+	"SKR03",
+	(AccountRule("8400", "81", Side.CREDIT), AccountRule("1776", "81", Side.CREDIT, base_from_tax=True)),
+	(TaxCheck("Umsatzsteuer nicht fällig 19 %", ("8400",), ("1766",)),),
+	taxation=Taxation.IST,
+	year=2026,
+)
+IST_SPLIT = split(IST_MAPPING)
+PAYMENT = "Payment Entry:ZE-1"
+
+
+class IstTest(TestCase):
+	"""Bei Ist-Versteuerung the year takes the Entgelte received, derived from the tax the payments moved to the due
+	account (§ 13 Abs. 1 Nr. 1 Buchst. b UStG), and its run over the year checks the payments received in it as the
+	Voranmeldung does: an invoice of 1,000 euros paid in the year, one of 300 euros still open at its end."""
+
+	LINES = (
+		*sale("RE-1", "1000", tax_account="1766"),
+		line("1200", debit="1190.00", voucher=PAYMENT),
+		line("1400", credit="1190.00", voucher=PAYMENT),
+		line("1766", debit="190.00", voucher=PAYMENT),
+		line("1776", credit="190.00", voucher=PAYMENT),
+		*sale("RE-2", "300", tax_account="1766"),
+	)
+	RECEIPTS = Receipts(
+		(
+			Receipt(
+				payment=PAYMENT,
+				posting_date=date(2026, 2, 5),
+				invoice="RE-1",
+				allocated=Decimal("1190.00"),
+				invoice_tax={"1766": Decimal("190.00")},
+				transferred_before={},
+				settles=True,
+			),
+		),
+		(
+			TransferLine(PAYMENT, "1766", "Actual", False, "Deduct", Decimal("190.00"), "Umbuchung RE-1"),
+			TransferLine(PAYMENT, "1776", "Actual", False, "Add", Decimal("190.00"), "Umbuchung RE-1"),
+		),
+		open_invoices=(OpenInvoice("RE-2", {"1766": Decimal("57.00")}, {}, settled=False),),
+		not_due_balances={"1766": Decimal("57.00")},
+	)
+
+	def test_the_year_takes_the_entgelte_received_and_checks_the_payments(self):
+		result = calculate(self.LINES, IST_SPLIT, receipts=self.RECEIPTS, tax_of_payment=tax_of_payment)
+		self.assertEqual(amounts(result, "E3003303", "E3003304"), (Decimal("1000"), Decimal("190.00")))
+		self.assertEqual([(row.payment, row.invoice) for row in result.ustva.receipts], [(PAYMENT, "RE-1")])
+		self.assertTrue(all(check.passed for check in result.ustva.checks), result.ustva.checks)
+
+	def test_a_case_bei_ist_holds_the_year(self):
+		"""A case of the run over the year that waits for its treatment with a source holds the annual return as it
+		holds the Voranmeldung, also for a company without Voranmeldungen."""
+		self.assertTrue(
+			calculate(self.LINES, IST_SPLIT, receipts=self.RECEIPTS, tax_of_payment=tax_of_payment).ready
+		)
+		advance = Receipt(
+			payment="Payment Entry:ZE-2",
+			posting_date=date(2026, 3, 2),
+			invoice="",
+			allocated=Decimal("0.00"),
+			invoice_tax={},
+			transferred_before={},
+			settles=False,
+			unallocated=Decimal("500.00"),
+		)
+		receipts = replace(self.RECEIPTS, receipts=(*self.RECEIPTS.receipts, advance))
+		result = calculate(self.LINES, IST_SPLIT, receipts=receipts, tax_of_payment=tax_of_payment)
+		self.assertEqual(
+			[(case.case.value, case.voucher) for case in result.ustva.ist_cases], [(1, "Payment Entry:ZE-2")]
+		)
+		self.assertTrue(all(check.passed for check in result.checks), result.checks)
+		self.assertEqual(result.unmapped, ())
+		self.assertFalse(result.ready)
+
+	def test_a_journal_entry_on_the_due_account_holds_the_year(self):
+		"""A voucher other than the move of a payment that books on the due account feeds Kz 81 with its tax divided by
+		the rate; it is a deviation of the check of the due account and holds the annual return as under Soll."""
+		journal = (
+			line("1200", debit="19.00", voucher="Journal Entry:JV-1"),
+			line("1776", credit="19.00", voucher="Journal Entry:JV-1"),
+		)
+		result = calculate(
+			(*self.LINES, *journal), IST_SPLIT, receipts=self.RECEIPTS, tax_of_payment=tax_of_payment
+		)
+		failed = [check for check in result.checks if not check.passed]
+		self.assertEqual(
+			[(check.label, [dev.voucher for dev in check.deviations]) for check in failed],
+			[("Fällige Umsatzsteuer 19 %", ["Journal Entry:JV-1"])],
+		)
+		self.assertFalse(result.ready)
+
+	def test_bei_ist_the_payments_received_are_needed(self):
+		with self.assertRaisesRegex(ValueError, "bei Ist calculate needs the payments received"):
+			calculate(self.LINES, IST_SPLIT)
+
+
+DERIVED_PAYMENT = "Payment Entry:ZE-9"
+IST_DERIVED_SPLIT = split(
+	replace(
+		IST_MAPPING,
+		checks=(TaxCheck("Umsatzsteuer nicht fällig 19 %", ("8400",), ("1766",), derived_base="81"),),
+	)
+)
+
+
+class IstDerivedBaseTest(TestCase):
+	"""Bei Ist the base of Kz 81 and 86 is the tax moved to the due accounts by the payments received, divided by the
+	rate (§ 13 Abs. 1 Nr. 1 Buchst. b UStG). A base derived for an invoice that books the tax not yet due without a base
+	account of the Verprobung, here a sale of an asset on an unmapped account, shows the invoice, not the payment: it
+	takes part in the Verprobung and feeds no line of the annual return, as it feeds no Kennzahl of the Voranmeldung."""
+
+	INVOICE = (
+		line("1400", debit="119.00", voucher="RE-9"),
+		line("2315", credit="100.00", voucher="RE-9"),
+		line("1766", credit="19.00", voucher="RE-9"),
+	)
+	PAYMENT_LINES = (
+		line("1200", debit="119.00", voucher=DERIVED_PAYMENT),
+		line("1400", credit="119.00", voucher=DERIVED_PAYMENT),
+		line("1766", debit="19.00", voucher=DERIVED_PAYMENT),
+		line("1776", credit="19.00", voucher=DERIVED_PAYMENT),
+	)
+	PAID = Receipts(
+		(
+			Receipt(
+				payment=DERIVED_PAYMENT,
+				posting_date=date(2026, 5, 4),
+				invoice="RE-9",
+				allocated=Decimal("119.00"),
+				invoice_tax={"1766": Decimal("19.00")},
+				transferred_before={},
+				settles=True,
+			),
+		),
+		(
+			TransferLine(
+				DERIVED_PAYMENT, "1766", "Actual", False, "Deduct", Decimal("19.00"), "Umbuchung RE-9"
+			),
+			TransferLine(DERIVED_PAYMENT, "1776", "Actual", False, "Add", Decimal("19.00"), "Umbuchung RE-9"),
+		),
+	)
+	OPEN = Receipts(
+		(),
+		(),
+		open_invoices=(OpenInvoice("RE-9", {"1766": Decimal("19.00")}, {}, settled=False),),
+		not_due_balances={"1766": Decimal("19.00")},
+	)
+
+	def test_a_derived_base_of_a_paid_invoice_counts_once_through_its_payment(self):
+		lines = (*self.INVOICE, *self.PAYMENT_LINES)
+		month = calculate_ustva(
+			lines, IST_DERIVED_SPLIT.mapping, receipts=self.PAID, tax_of_payment=tax_of_payment
+		)
+		result = calculate(lines, IST_DERIVED_SPLIT, receipts=self.PAID, tax_of_payment=tax_of_payment)
+		self.assertEqual(month.values["81"].amount, Decimal("100.00"))
+		self.assertEqual([base.voucher for base in result.ustva.derived], ["RE-9"])
+		self.assertEqual(amounts(result, "E3003303", "E3003304"), (Decimal("100.00"), Decimal("19.00")))
+		self.assertTrue(result.ready, (result.checks, result.ustva.receipts))
+
+	def test_a_derived_base_of_an_open_invoice_feeds_no_line(self):
+		month = calculate_ustva(
+			self.INVOICE, IST_DERIVED_SPLIT.mapping, receipts=self.OPEN, tax_of_payment=tax_of_payment
+		)
+		result = calculate(self.INVOICE, IST_DERIVED_SPLIT, receipts=self.OPEN, tax_of_payment=tax_of_payment)
+		self.assertNotIn("81", month.values)
+		self.assertEqual([base.voucher for base in result.ustva.derived], ["RE-9"])
+		self.assertNotIn("E3003303", result.values)
+		self.assertNotIn("E3003304", result.values)
+		self.assertTrue(result.ready, result.checks)

@@ -1120,18 +1120,6 @@ def after_years_bei_ist(company: str, year: int, mapping: ustva.Mapping) -> ustv
 	return replace(mapping, ist_invoices=ist_invoices(mapping.chart))
 
 
-def refuse_a_mapping_bei_ist(mapping: ustva.Mapping) -> None:
-	"""Refuse a mapping for the vereinnahmten Entgelte (§ 20 UStG) where its payments are not read yet: amounts of
-	such a return would miss every check of its payments."""
-	if mapping.taxation is ustva.Taxation.IST:
-		frappe.throw(
-			_(
-				"The VAT Return Mapping is for the taxation by received consideration (§ 20 UStG), which Steuerbote does not compute here yet."
-			),
-			title=_("Tax Regime"),
-		)
-
-
 def require_mapping_of_the_taxation(company: str, taxation: ustva.Taxation, year: int) -> None:
 	"""Refuse a return of ``year`` with a mapping for ``taxation`` when the tax regime taxes the year otherwise.
 

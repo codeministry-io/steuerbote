@@ -38,6 +38,7 @@ from steuerbote.ustjahr.reconciliation import reconcile
 from steuerbote.ustjahr.rules import RULE
 from steuerbote.ustjahr.soll import Filed, FiledKennzahl, Override, SollError, vorauszahlungssoll
 from steuerbote.ustjahr.split import AnnualRule, Choice, split
+from steuerbote.ustva import Taxation
 from steuerbote.ustva import calculate as calculate_ustva
 from steuerbote.ustva.calculation import LedgerLine
 from steuerbote.ustva.carried import Release
@@ -445,6 +446,41 @@ class FindingsTest(TestCase):
 			[("SB-KLEINUNTERNEHMER", form.Severity.HINT, KLEINUNTERNEHMER, (YEAR,))],
 		)
 
+	def test_an_error_for_each_case_bei_ist_of_the_run_over_the_year_with_its_voucher(self):
+		from steuerbote.steuerbote.doctype.annual_vat_return.bridge import IST_CASE, IST_CASE_WITHOUT_VOUCHER
+		from steuerbote.ustva.receipts import Case, IstCase
+
+		class Figures:
+			def money(self, amount: Decimal) -> str:
+				return f"{amount} EUR"
+
+			def percent(self, value: Decimal) -> str:
+				return f"{value} %"
+
+		found = bridge.ist_case_findings(
+			(
+				IstCase(Case.ADVANCE, "Payment Entry:ZE-2", "Kunde A", (), Decimal("500.00")),
+				IstCase(Case.ACCOUNT_WITHOUT_PAIR, None, facts=("1762",)),
+			),
+			Figures(),
+		)
+		advance = (
+			"Fall 1, Anzahlung vor der Rechnung: Der Zahlungsbeleg nennt keine Rechnung oder lässt "
+			"500.00 EUR ohne Zuordnung."
+		)
+		without_pair = (
+			"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
+			"Umbuchung auf ein fälliges Konto trägt."
+		)
+		self.assertEqual(
+			[(finding.code, finding.severity, finding.template, finding.values) for finding in found],
+			[
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE, (advance, "Payment Entry ZE-2, Kunde A")),
+				("SB-IST-FALL", form.Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (without_pair,)),
+			],
+		)
+		self.assertEqual(bridge.ist_case_findings((), Figures()), ())
+
 	def test_turns_every_finding_of_the_core_into_a_row_of_befunde_in_the_words_given(self):
 		found = [
 			form.Finding(
@@ -695,6 +731,15 @@ class DetailsTest(TestCase):
 	def test_a_company_without_details_files_its_name_and_kz_133(self):
 		self.assertEqual(
 			bridge.details(YEAR, Company("Muster GmbH"), {}), {"E3000901": "Muster GmbH", "E3002203": "1"}
+		)
+
+	def test_kz_133_files_the_vereinnahmten_entgelte_for_a_year_bei_ist(self):
+		"""„2 = vereinnahmten Entgelten (§ 20 UStG)“ (form USt 2 A 2026, line 21); under Soll it stays 1."""
+		self.assertEqual(
+			bridge.details(YEAR, Company("Muster GmbH"), {}, taxation=Taxation.IST)["E3002203"], "2"
+		)
+		self.assertEqual(
+			bridge.details(YEAR, Company("Muster GmbH"), {}, taxation=Taxation.SOLL)["E3002203"], "1"
 		)
 
 	def test_files_no_postal_code_of_an_address_abroad(self):

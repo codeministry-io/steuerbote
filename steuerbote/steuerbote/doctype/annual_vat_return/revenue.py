@@ -20,6 +20,13 @@ steuerbote/ebilanz/defaults.py). The return files each of its lines in whole eur
 (steuerbote/ustva/rounding.py), so up to a euro a line is rounding; beyond it and the tolerance the hint names both
 figures, the lines and the difference.
 
+Bei Ist-Versteuerung the tax of a supply falls due in the period in which the consideration is received (§ 13 Abs. 1
+Nr. 1 Buchstabe b UStG, § 20 UStG), so the return takes the Entgelt of an invoice only with its payment, while the
+Umsatzerlöse count the invoice. Until the payment the invoice books its tax on an account not yet due (DATEV Dok.-Nr.
+1080673), so the change of those accounts in the year is the tax of the invoices among the Umsatzerlöse whose Entgelte
+the return does not take yet, and of those of the year before that it takes now. The hint names that change beside
+the difference (NotDue); whether it explains the difference, the company decides, as under Soll.
+
 This module is pure Python and never imports Frappe.
 """
 
@@ -80,7 +87,13 @@ TEMPLATES = {
 	(False, Source.EBILANZ): NONE_FROM_EBILANZ,
 }
 """The hint by whether the return files any of the sales and by the source of the Umsatzerlöse."""
-MESSAGES = tuple(TEMPLATES.values())
+IST_CHANGE = (
+	" Bei Ist-Versteuerung the tax on the accounts not yet due {6} changed in the year by {7} euros: it is the tax of "
+	"invoices not yet paid, whose Entgelte are among the Umsatzerlöse but enter the return only with their payment."
+)
+IST_TEMPLATES = {key: template + IST_CHANGE for key, template in TEMPLATES.items()}
+"""The hint bei Ist-Versteuerung: that of TEMPLATES with the change of the accounts not yet due, see the module."""
+MESSAGES = (*TEMPLATES.values(), *IST_TEMPLATES.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +103,15 @@ class Revenue:
 	amount: Decimal
 	source: Source
 	name: str
+
+
+@dataclass(frozen=True, slots=True)
+class NotDue:
+	"""Bei Ist-Versteuerung the accounts not yet due by their numbers and how much the tax on them changed in the
+	year, credit less debit, in euros and cents."""
+
+	accounts: tuple[str, ...]
+	change: Decimal
 
 
 def sales_fields(catalogue: Catalogue) -> tuple[Field, ...]:
@@ -103,11 +125,15 @@ def sales_fields(catalogue: Catalogue) -> tuple[Field, ...]:
 
 
 def findings(
-	catalogue: Catalogue, amounts: Mapping[str, Decimal], revenue: Revenue | None, tolerance: Decimal
+	catalogue: Catalogue,
+	amounts: Mapping[str, Decimal],
+	revenue: Revenue | None,
+	tolerance: Decimal,
+	not_due: NotDue | None = None,
 ) -> tuple[Finding, ...]:
 	"""The hint of the comparison, none where the return and the Umsatzerlöse agree but for the rounding of the lines
 	and the tolerance, or where the year has no Umsatzerlöse to compare with. ``amounts`` are what the lines of the
-	return file, by Feldkennung."""
+	return file, by Feldkennung; ``not_due`` is given for a year bei Ist-Versteuerung, whose hint names it."""
 	if revenue is None:
 		return ()
 	fields = tuple(field for field in sales_fields(catalogue) if amounts.get(field.element))
@@ -115,9 +141,8 @@ def findings(
 	difference = revenue.amount - sales
 	if abs(difference) <= tolerance + ONE_EURO * len(fields):
 		return ()
-	template = TEMPLATES[(bool(fields), revenue.source)]
 	lines = ", ".join(str(line) for line in dict.fromkeys(field.line for field in fields))
-	values = (
+	values: tuple[str, ...] = (
 		revenue.name,
 		_euros(revenue.amount),
 		_euros(sales),
@@ -125,6 +150,11 @@ def findings(
 		_euros(difference),
 		_euros(tolerance),
 	)
+	if not_due is None:
+		template = TEMPLATES[(bool(fields), revenue.source)]
+	else:
+		template = IST_TEMPLATES[(bool(fields), revenue.source)]
+		values = (*values, ", ".join(not_due.accounts), _euros(not_due.change))
 	return (Finding(CODE, Severity.HINT, template, values, tuple(field.element for field in fields)),)
 
 

@@ -76,10 +76,6 @@ REGIME_UNKNOWN = (
 	"the tab Legal and Tax of the company {0}, with the small-business status, the taxation and the "
 	"Dauerfristverlängerung; a row without an end date holds until it is changed."
 )
-RECEIVED_CONSIDERATION = (
-	"{0} taxes by received consideration (§ 20 UStG) on {1}, as its tax regime says; Steuerbote computes the "
-	"Umsatzsteuer by agreed consideration only."
-)
 TAXATION_MIXED = (
 	"The tax regime of {0} changes between agreed and received consideration within {1}, on {2}. The permission of § 20 "
 	"UStG covers whole calendar years (UStAE 20.1 Abs. 1 Satz 4), so Steuerbote computes no Umsatzsteuer for {1}. "
@@ -105,7 +101,6 @@ MESSAGES = (
 	REGIME_UNKNOWN,
 	REGIME_BEFORE_FIRST_ROW,
 	ADDRESS_WITHOUT_COUNTRY,
-	RECEIVED_CONSIDERATION,
 	TAXATION_MIXED,
 	SHAREHOLDER_TAX_NUMBER,
 )
