@@ -149,6 +149,22 @@ class SetupPageFilesTest(TestCase):
 		(field,) = re.findall(r"page\.add_field\(\{.*?\}\);", self.script, re.DOTALL)
 		self.assertNotIn("default", field)
 
+	def test_the_body_of_the_page_lines_up_with_the_company_field(self):
+		"""Frappe pads the field of a page, its .page-form, by var(--padding-md) at the sides and page.main not at all,
+		so the intro, the report and the block Über Steuerbote sit in a body that the stylesheet of the page pads by
+		the same variable; Frappe loads the stylesheet with the page."""
+		self.assertIn(
+			"const body = $('<div class=\"steuerbote-setup-body\"></div>').appendTo(page.main);", self.script
+		)
+		self.assertNotIn("$(page.main).append(", self.script)
+		self.assertRegex(
+			self.script, r"\n\tbody\.append\(\n\t\t\$\('<p class=\"text-muted steuerbote-setup-intro\""
+		)
+		style = (PAGE / "steuerbote_setup.css").read_text(encoding="utf-8")
+		self.assertRegex(
+			style, r"\.steuerbote-setup-body \{\n\tpadding: var\(--padding-sm\) var\(--padding-md\);\n\}"
+		)
+
 	def test_the_report_escapes_what_the_site_holds(self):
 		report = re.search(
 			r"\nfunction show_report\(report, result\) \{\n(?P<body>.*?)\n\}\n", self.script, re.DOTALL
