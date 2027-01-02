@@ -765,7 +765,11 @@ def _ist_case_text(case: IstCase, figures: Figures) -> str:
 				"ob er bei Ist in den Zeitraum der Zahlung gehört, ist mit der Steuerberatung zu klären."
 			)
 		case Case.INVOICE_UNDER_SOLL:
-			return f"Die Zahlung gilt Rechnung {facts} aus einem Jahr, das nach vereinbarten Entgelten versteuert wird."
+			return (
+				f"Die Zahlung gilt Rechnung {facts} aus einem Jahr, das nach vereinbarten Entgelten versteuert wird. "
+				"Ihr Umsatz gehört in die Meldung der Rechnung und darf mit der Zahlung nicht noch einmal in Kz 81 oder "
+				"86 stehen."
+			)
 		case Case.INVOICE_BEFORE_START:
 			return (
 				f"Die Zahlung gilt Rechnung {facts}, die vor „Bücher in ERPNext ab“ datiert oder eine "
