@@ -161,7 +161,11 @@ class DifferencesFilesTest(TestCase):
 			script = form.read_text(encoding="utf-8")
 			with self.subTest(form=form.name):
 				self.assertIn("apply_label: take_over_label(comparison.version),", script)
-				self.assertIn('frm.call("update_from_defaults", { chosen, acknowledge: 1 })', script)
+				# The mapping of the Umsatzsteuer passes the taxation of the defaults, which the others do not have.
+				self.assertRegex(
+					script,
+					r'frm\.call\("update_from_defaults", \{ chosen, acknowledge: 1(, taxation)? \}\)',
+				)
 
 	def test_a_mapping_that_waits_for_the_defaults_names_them_above_its_fields(self):
 		"""The controller of each mapping names the defaults of today when the mapping waits for them (onload), and its
@@ -187,7 +191,7 @@ class DifferencesFilesTest(TestCase):
 				self.assertRegex(script, r"\n\trefresh\(frm\) \{\n\t\tshow_defaults_to_load\(frm\);\n")
 				self.assertRegex(
 					script,
-					r'frm\.call\("load_defaults"\)\.then\(\(r\) => \{\n\t\tfrm\.dirty\(\);\n\t\tshow_defaults_to_load\(frm\);\n',
+					r'frm\.call\("load_defaults"(, \{ taxation \})?\)\.then\(\(r\) => \{\n\t\tfrm\.dirty\(\);\n\t\tshow_defaults_to_load\(frm\);\n',
 				)
 				self.assertIn(
 					'self.set_onload("defaults_to_load", self.defaults_of_today() if self.waits_for_defaults() else None)',
@@ -348,4 +352,14 @@ class IstFormFilesTest(TestCase):
 		self.assertEqual(field["depends_on"], 'eval:parent.taxation == "Ist"')
 		mapping = json.loads((FOLDER / "vat_return_mapping.json").read_text("utf-8"))
 		(taxation,) = (field for field in mapping["fields"] if field["fieldname"] == "taxation")
-		self.assertEqual(taxation["depends_on"], 'eval:doc.taxation == "Ist"')
+		self.assertEqual(
+			taxation["depends_on"], 'eval:doc.taxation == "Ist" || doc.chart == "Eigener Kontenrahmen"'
+		)
+		self.assertEqual(taxation["read_only_depends_on"], 'eval:doc.chart != "Eigener Kontenrahmen"')
+
+	def test_a_company_with_years_of_both_taxations_chooses_that_of_the_defaults(self):
+		choose = self.function("choose_taxation")
+		self.assertIn("if (taxations.length < 2) {\n\t\tuse();", choose)
+		self.assertIn('frm.call("load_defaults", { taxation })', self.function("load_defaults"))
+		self.assertIn('frm.call("compare_with_defaults", { taxation })', self.function("update_defaults"))
+		self.assertIn("acknowledge: 1, taxation })", self.function("take_over_defaults"))

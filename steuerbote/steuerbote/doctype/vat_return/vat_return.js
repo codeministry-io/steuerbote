@@ -99,6 +99,7 @@ function can_confirm_vat_ids(frm) {
 }
 
 // The conditions of make_import_file in vat_return.py: a return that could be filed, or the return filed.
+// Which cases bei Ist the remarks leave open is said by the server when the file is made.
 function can_make_import_file(doc) {
 	if (doc.docstatus === 1) {
 		return doc.status === "Abgegeben";

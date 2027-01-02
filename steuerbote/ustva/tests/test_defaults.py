@@ -1,8 +1,10 @@
 import hashlib
+from dataclasses import replace
 from decimal import Decimal
 from unittest import TestCase
 
 from steuerbote.mapping_sync import dump_items, items_of_mapping
+from steuerbote.ustva import defaults
 from steuerbote.ustva.calculation import LedgerLine, calculate
 from steuerbote.ustva.defaults import (
 	DATEV_EDITION,
@@ -27,6 +29,7 @@ from steuerbote.ustva.defaults import (
 )
 from steuerbote.ustva.kennzahlen import LATEST_YEAR, UnknownYearError
 from steuerbote.ustva.mapping import AccountRule, Side, WatchedAccount, WatchLevel
+from steuerbote.ustva.receipts import transfer_pairs
 
 CREDIT = Side.CREDIT
 DEBIT = Side.DEBIT
@@ -1077,6 +1080,35 @@ class IstDefaultsTest(TestCase):
 				self.assertEqual(dict(IST_CASE_ACCOUNTS[chart]), expected)
 				for account in expected:
 					self.assertTrue(_ist(chart).has_place(account), account)
+
+	def test_the_accounts_of_the_invoices_of_ist_years_after_the_change_to_soll(self):
+		"""Under Soll the payment of an invoice of a year bei Ist still moves its tax to the due account (UStAE 13.6
+		Abs. 3); the accounts without a pair are named, so that a payment of their tax is a case."""
+		self.assertEqual(
+			defaults.ist_invoices("SKR03"),
+			(("1766", ("1776",)), ("1761", ("1771",)), ("1760", ()), ("1762", ()), ("1764", ())),
+		)
+		self.assertEqual(
+			defaults.ist_invoices("SKR04"),
+			(("3816", ("3806",)), ("3811", ("3801",)), ("3810", ()), ("3812", ()), ("3814", ())),
+		)
+		self.assertEqual(defaults.ist_invoices("Eigener"), ())
+		for chart, rates in (("SKR03", ("1766", "1761")), ("SKR04", ("3816", "3811"))):
+			with self.subTest(chart=chart):
+				mapping = replace(defaults.DEFAULTS[chart], ist_invoices=defaults.ist_invoices(chart))
+				pairs = transfer_pairs(mapping)
+				self.assertEqual(
+					[(pair.not_due, pair.kennzahl) for pair in pairs],
+					[*zip(rates, ("81", "86"), strict=True)],
+				)
+
+	def test_the_charges_of_a_payment_are_no_reduction_of_the_entgelt(self):
+		self.assertEqual(defaults.PAYMENT_CHARGES, {"SKR03": ("4970",), "SKR04": ("6855",)})
+		for chart, accounts in defaults.PAYMENT_CHARGES.items():
+			for account in accounts:
+				with self.subTest(chart=chart, account=account):
+					self.assertFalse(defaults.IST_DEFAULTS[chart].has_place(account))
+					self.assertNotIn(account, defaults.IST_CASE_ACCOUNTS[chart])
 
 	def test_default_mapping_and_version_by_taxation(self):
 		from steuerbote.ustva.defaults import IST_REVISION, IST_SKR03

@@ -26,15 +26,17 @@ frappe.ui.form.on("VAT Return Mapping", {
 					__(
 						"Replace the account rules, tax checks, watched accounts and rules for the annual return only with the defaults of the chart?"
 					),
-					() => load_defaults(frm)
+					() => choose_taxation(frm, __("Load Defaults"), (taxation) => load_defaults(frm, taxation))
 				);
 			} else {
-				load_defaults(frm);
+				choose_taxation(frm, __("Load Defaults"), (taxation) => load_defaults(frm, taxation));
 			}
 		});
 		if (!frm.is_new()) {
 			if (frm.doc.chart !== OWN_CHART) {
-				frm.add_custom_button(__("Update Defaults"), () => update_defaults(frm));
+				frm.add_custom_button(__("Update Defaults"), () =>
+					choose_taxation(frm, __("Update Defaults"), (taxation) => update_defaults(frm, taxation))
+				);
 			}
 			frm.add_custom_button(__("Check Tax Templates"), () => check_tax_templates(frm));
 			frm.add_custom_button(__("Export Mapping"), () => export_mapping(frm), __("Mapping File"));
@@ -45,8 +47,32 @@ frappe.ui.form.on("VAT Return Mapping", {
 
 const OWN_CHART = "Eigener Kontenrahmen";
 
-function load_defaults(frm) {
-	frm.call("load_defaults").then((r) => {
+// A company that changed its taxation has returns of both to file, each with the rows of its own: the user names the
+// taxation of the defaults. With one taxation, as in every company of Soll, nothing is asked.
+function choose_taxation(frm, title, use) {
+	const taxations = (frm.doc.__onload || {}).taxations || [];
+	if (taxations.length < 2) {
+		use();
+		return;
+	}
+	frappe.prompt(
+		{
+			fieldtype: "Select",
+			fieldname: "taxation",
+			label: __("Taxation"),
+			options: taxations.map((value) => ({ value, label: __(value) })),
+			reqd: 1,
+			description: __(
+				"The Besteuerung of the year whose return comes next. A return is computed only with a mapping of the taxation of its year."
+			),
+		},
+		(values) => use(values.taxation),
+		title
+	);
+}
+
+function load_defaults(frm, taxation) {
+	frm.call("load_defaults", { taxation }).then((r) => {
 		frm.dirty();
 		show_defaults_to_load(frm);
 		const missing = r.message || [];
@@ -66,12 +92,12 @@ function load_defaults(frm) {
 }
 
 // Vorgaben aktualisieren: the differences to the defaults of today, those the defaults made checked, the user's own not.
-function update_defaults(frm) {
+function update_defaults(frm, taxation) {
 	if (frm.is_dirty()) {
 		frappe.msgprint(__("Save the mapping before updating it from the defaults."));
 		return;
 	}
-	frm.call("compare_with_defaults").then((response) => {
+	frm.call("compare_with_defaults", { taxation }).then((response) => {
 		const comparison = response.message;
 		if (!comparison.differences.length) {
 			if (comparison.taken_over === comparison.version) {
@@ -84,7 +110,7 @@ function update_defaults(frm) {
 				frappe.confirm(
 					__("The mapping holds the defaults {0}, row by row. Note them as taken over?", [comparison.version]) +
 						taxation_note(comparison.taxation, comparison.taxation_taken_over),
-					() => take_over_defaults(frm, [])
+					() => take_over_defaults(frm, [], null, taxation)
 				);
 			}
 			return;
@@ -106,7 +132,7 @@ function update_defaults(frm) {
 			proposed_label: __("Defaults {0}", [comparison.version]),
 			show_origin: true,
 			apply_label: take_over_label(comparison.version),
-			apply: (chosen, dialog) => take_over_defaults(frm, chosen, dialog),
+			apply: (chosen, dialog) => take_over_defaults(frm, chosen, dialog, taxation),
 		});
 	});
 }
@@ -123,8 +149,8 @@ function taxation_note(taxation, current) {
 				);
 }
 
-function take_over_defaults(frm, chosen, dialog) {
-	frm.call("update_from_defaults", { chosen, acknowledge: 1 }).then((response) => {
+function take_over_defaults(frm, chosen, dialog, taxation) {
+	frm.call("update_from_defaults", { chosen, acknowledge: 1, taxation }).then((response) => {
 		if (dialog) {
 			dialog.hide();
 		}

@@ -3,6 +3,8 @@ names the case by its number with the voucher that shows it, as an error among t
 „Bereit“, and calculates nothing of it silently (steuerbote/ustva/receipts.py, cases 1 to 12). The company, its
 customer, its accounts and every amount are invented."""
 
+import re
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -155,8 +157,13 @@ class TestIstCases(IntegrationTestCase):
 		self.assert_case(4, "Journal Entry", "JV-IK-4")
 
 	def test_case_5_a_turnover_without_tax_not_yet_due(self):
+		"""A notice: the turnover is reported with its invoice, and the return is not held for it."""
 		self.journal("JV-IK-5", f"{YEAR}-06-09", [("1200", "100", "0"), ("8120", "0", "100")])
-		self.assert_case(5, "Journal Entry", "JV-IK-5")
+		doc = self.calculated(6)
+		(row,) = [row for row in doc.hints if row.code == "IST-FALL-HINWEIS"]
+		self.assertTrue(row.text.startswith("Fall 5,"))
+		self.assertEqual((row.severity, row.voucher_no), ("Warnung", "JV-IK-5"))
+		self.assertEqual((doc.ready, doc.status), (1, "Bereit"))
 
 	def test_case_6_a_payment_of_an_invoice_of_a_year_bei_soll(self):
 		self.invoice("RE-IK-6", f"{YEAR - 1}-12-15")
@@ -202,3 +209,27 @@ class TestIstCases(IntegrationTestCase):
 		)
 		self.invoice("GS-IK-12", f"{YEAR}-06-16", "-100", "-19", is_return=1, return_against="RE-IK-12")
 		self.assert_case(12, "Sales Invoice", "GS-IK-12")
+
+	def test_the_remarks_lift_only_the_cases_they_name(self):
+		"""A remark explains a return that is not ready, but each case bei Ist only where it names it with its voucher."""
+		self.payment("ZE-IK-30", f"{YEAR}-06-05", [], unallocated="500")
+		self.payment("ZE-IK-301", f"{YEAR}-06-06", [], unallocated="600")
+		doc = self.calculated(6)
+		for remarks, missing in (
+			("Geprüft.", ("ZE-IK-30", "ZE-IK-301")),
+			("Fall 1, ZE-IK-301: geklärt", ("ZE-IK-30",)),
+			("Fall 11 ZE-IK-30, Fall 1 ZE-IK-301", ("ZE-IK-30",)),
+			("Fall 1: ZE-IK-30 und ZE-IK-301 mit der Steuerberatung geklärt.", ()),
+		):
+			with self.subTest(remarks=remarks):
+				doc = frappe.get_doc("VAT Return", doc.name)
+				doc.remarks = remarks
+				doc.save()
+				for step in ("check_can_be_sent", "make_import_file"):
+					if not missing:
+						getattr(doc, step)()
+						continue
+					with self.assertRaises(frappe.ValidationError) as caught:
+						getattr(doc, step)()
+					named = re.findall(r"ZE-IK-\d+", str(caught.exception))
+					self.assertEqual(tuple(named), missing)

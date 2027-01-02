@@ -165,6 +165,19 @@ class TestCompanySetupIst(IntegrationTestCase):
 				self.assertIn(not_due, [row.tax_accounts for row in mapping.checks])
 				self.assertEqual(ist_points(done), [], "accounts of the type Tax and no rounded total")
 
+	def test_the_setup_says_that_it_does_not_check_the_permission(self):
+		"""The conditions of § 20 Satz 1 UStG, among them 800,000 euros of Gesamtumsatz in the year before; not an open
+		point, since nothing of it can be settled in ERPNext, and nothing under Soll."""
+		text = (
+			"Steuerbote takes the Ist-Versteuerung from the tax regime of the company and does not check whether the "
+			"Finanzamt permitted it or whether the turnover of the year before stays within 800,000 euros (§ 20 Satz 1 "
+			"UStG)."
+		)
+		done = self.set_up_ist("skr03")
+		self.assertIn(text, texts_of(done, "vat_return_mapping"))
+		self.assertEqual(ist_points(done), [])
+		self.assertNotIn(text, texts_of(setup.run(company("skr03_bare"), TODAY), "vat_return_mapping"))
+
 	def test_each_missing_account_not_yet_due_is_an_open_point(self):
 		for key, expected in (
 			(

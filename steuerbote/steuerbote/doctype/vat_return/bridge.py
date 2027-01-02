@@ -8,6 +8,7 @@ steuerbote.ustva.plausibility, whose results become the rows of the tables "comp
 reconciliation with the registers of steuerbote.ustva.registers, whose rows carry the explanations the user writes.
 """
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass
@@ -830,6 +831,27 @@ def unexplained(rows: Iterable[Row]) -> list[str]:
 		for row in rows
 		if to_amount(row.get("difference")) and not _text(row.get("explanation"))
 	]
+
+
+def unnamed_cases(hints: Iterable[Row], remarks: object) -> list[str]:
+	"""The cases bei Ist among the hints that hold the return and that the remarks do not name, each as „Fall N“ and its
+	voucher: the remarks name a case where its voucher follows its „Fall N“, before the next „Fall“."""
+	named: dict[str, str] = {}
+	parts = re.split(r"\bFall\s+(\d+)\b", _text(remarks))
+	for number, text in zip(parts[1::2], parts[2::2], strict=True):
+		named[number] = f"{named.get(number, '')} {text}"
+	missing: dict[str, None] = {}
+	for hint in hints:
+		case = re.match(r"Fall (\d+)\b", _text(hint.get("text")))
+		if hint.get("code") != plausibility.Code.IST_CASE or case is None:
+			continue
+		voucher = _text(hint.get("voucher_no"))
+		explained = case[1] in named and re.search(
+			rf"(?<![\w/-]){re.escape(voucher)}(?![\w/-]*\w)", named[case[1]]
+		)
+		if not explained:
+			missing[f"{case[0]} {voucher}".strip()] = None
+	return list(missing)
 
 
 def _text(value: object) -> str:

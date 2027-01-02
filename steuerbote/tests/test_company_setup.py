@@ -522,6 +522,18 @@ class CompanySetupTest(IntegrationTestCase):
 			],
 		)
 
+	def test_proposes_the_rhythm_of_2026_from_the_tax_of_2025(self):
+		sale(TAXED_COMPANY, self.taxed, "2025-03-10", 60000)
+		done = setup.run(TAXED_COMPANY, TODAY)
+		self.assertEqual(
+			[
+				(row.year, row.rhythm, row.valid_from_month)
+				for row in frappe.get_doc(SETTINGS, TAXED_COMPANY).period_rules
+			],
+			[(2026, "monthly", 1)],
+		)
+		self.assertEqual(result_of(done, "filing_period").notes[0].template, setup.PROPOSED_FROM_TAX)
+
 	def test_proposes_the_quarter_and_names_the_exemption_up_to_2000_euros(self):
 		sale(SMALL_COMPANY, self.small, "2026-06-10", 10000)
 		done = setup.run(SMALL_COMPANY, NEXT_YEAR)

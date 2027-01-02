@@ -447,7 +447,11 @@ class FindingsTest(TestCase):
 		)
 
 	def test_an_error_for_each_case_bei_ist_of_the_run_over_the_year_with_its_voucher(self):
-		from steuerbote.steuerbote.doctype.annual_vat_return.bridge import IST_CASE, IST_CASE_WITHOUT_VOUCHER
+		from steuerbote.steuerbote.doctype.annual_vat_return.bridge import (
+			IST_CASE,
+			IST_CASE_WITHOUT_VOUCHER,
+			IST_NOTICE,
+		)
 		from steuerbote.ustva.receipts import Case, IstCase
 
 		class Figures:
@@ -461,6 +465,7 @@ class FindingsTest(TestCase):
 			(
 				IstCase(Case.ADVANCE, "Payment Entry:ZE-2", "Kunde A", (), Decimal("500.00")),
 				IstCase(Case.ACCOUNT_WITHOUT_PAIR, None, facts=("1762",)),
+				IstCase(Case.TURNOVER_WITHOUT_DUE_TAX, "Sales Invoice:RE-5", facts=("8120",)),
 			),
 			Figures(),
 		)
@@ -472,8 +477,15 @@ class FindingsTest(TestCase):
 			"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine "
 			"Umbuchung auf ein fälliges Konto trägt."
 		)
+		notice = found[-1]
 		self.assertEqual(
-			[(finding.code, finding.severity, finding.template, finding.values) for finding in found],
+			(notice.code, notice.severity, notice.template),
+			("SB-IST-HINWEIS", form.Severity.HINT, IST_NOTICE),
+		)
+		self.assertIn("Fall 5, Umsatz ohne nicht fällige Steuer", notice.values[0])
+		self.assertEqual(notice.values[1], "Sales Invoice RE-5")
+		self.assertEqual(
+			[(finding.code, finding.severity, finding.template, finding.values) for finding in found[:-1]],
 			[
 				("SB-IST-FALL", form.Severity.ERROR, IST_CASE, (advance, "Payment Entry ZE-2, Kunde A")),
 				("SB-IST-FALL", form.Severity.ERROR, IST_CASE_WITHOUT_VOUCHER, (without_pair,)),
@@ -635,6 +647,10 @@ class FindingsTest(TestCase):
 				KLEINUNTERNEHMER,
 				SWITCH_MISSING,
 				SWITCH_OTHER,
+				bridge.IST_CASE,
+				bridge.IST_CASE_WITHOUT_VOUCHER,
+				bridge.IST_NOTICE,
+				bridge.IST_NOTICE_WITHOUT_VOUCHER,
 				RELEASED,
 				BEFORE_START,
 				PRIOR_PAYMENT,

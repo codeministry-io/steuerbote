@@ -221,11 +221,12 @@ class AnnualResult:
 	@property
 	def ready(self) -> bool:
 		"""Every Verprobung passes, no account watched at the blocking level has a balance, and bei Ist the run over the
-		year names no case that waits for its treatment with a source (UstvaResult.ist_cases, steuerbote/ustva/
+		year names no case that holds (IstCase.holds), which waits for its treatment with a source (steuerbote/ustva/
 		receipts.py): such a case holds the annual return as it holds the Voranmeldung, also for a company that files
 		none (§ 18 Absatz 2 Satz 3 UStG), since the tax of the year is that of the vereinnahmten Entgelte (§ 13 Absatz 1
 		Nummer 1 Buchstabe b UStG) and the case is one whose Entgelt no source read settles."""
-		return not self.unmapped and not self.ustva.ist_cases and all(check.passed for check in self.checks)
+		holds = any(case.holds for case in self.ustva.ist_cases)
+		return not self.unmapped and not holds and all(check.passed for check in self.checks)
 
 	@property
 	def reported(self) -> ReadOnlyMapping[str, Decimal]:
@@ -252,7 +253,8 @@ def calculate(
 	``receipts`` are the payments received in the year for a mapping bei Ist-Versteuerung, as the Voranmeldung takes
 	them for its period (steuerbote/ustva/receipts.py): the year takes the Entgelte received in it (§ 13 Abs. 1 Nr. 1
 	Buchst. b UStG), derived from the tax its payments moved to the due accounts, and its run over the year checks
-	them with ``tax_of_payment``, the function of ERP-Germany for the tax of a payment; under Soll there are none.
+	them with ``tax_of_payment``, the function of ERP-Germany for the tax of a payment; under Soll there are none but
+	after years bei Ist (Mapping.ist_invoices).
 	"""
 	lines = tuple(lines)
 	manual = tuple(manual)

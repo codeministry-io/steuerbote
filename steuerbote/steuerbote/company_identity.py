@@ -444,9 +444,11 @@ class TaxationUnsettled(frappe.ValidationError):
 
 
 def taxation_changes(periods: tuple[RegimePeriod, ...]) -> list[tuple[date, Taxation]]:
-	"""The taxation of the first period and each change of it after, with the first day of the period that has it."""
+	"""The taxation of the first period and each change of it after, with the first day of the period that has it. The
+	days of a Kleinunternehmer count only where the periods have no others: no Umsatzsteuer is calculated for its
+	turnover (§ 19 Abs. 1 UStG), so the taxation its row names, the default of the field, taxes nothing."""
 	found: list[tuple[date, Taxation]] = []
-	for period in periods:
+	for period in [period for period in periods if not period.regime.small_business] or periods:
 		taxation = Taxation.IST if period.regime.received_consideration else Taxation.SOLL
 		if not found or found[-1][1] is not taxation:
 			found.append((period.first, taxation))
@@ -476,6 +478,36 @@ def settled_taxation(company: str, year: int) -> Taxation | None:
 	"""year_taxation, but None where the regime does not settle it, for what is only compared and never filed."""
 	changes = taxation_changes(regimes(company, year_day(year), date(year, 12, 31)))
 	return changes[0][1] if len(changes) == 1 else None
+
+
+def comparable(company: str, year: int, taxation: Taxation) -> bool:
+	"""Whether amounts of a year the company files nothing for now may be computed with rows for ``taxation``: the year
+	has it, or has no row and is taken for Soll, the rule of § 16 Abs. 1 Satz 1 UStG, as in a company that recorded its
+	regime only from a later year on. A year of the other taxation or of both is not."""
+	found = {
+		changed for _first, changed in taxation_changes(regimes(company, year_day(year), date(year, 12, 31)))
+	}
+	return (found or {Taxation.SOLL}) == {taxation}
+
+
+def was_taxed_by_receipt(company: str, year: int) -> bool:
+	"""Whether a year before ``year`` has a day taxed by received consideration, so that an invoice of it may still wait
+	for its payment (§ 20 UStG, UStAE 13.6 Abs. 3); the days of a Kleinunternehmer have no tax to wait for."""
+	return _has_day_by_receipt(company, date.min, date(year - 1, 12, 31))
+
+
+def invoice_taxation(company: str, year: int) -> Taxation:
+	"""The taxation of the invoices of ``year`` for a payment received after it under Soll: Ist where the year has a day
+	of it, so that a payment of such an invoice is never passed over, and Soll otherwise."""
+	received = _has_day_by_receipt(company, year_day(year), date(year, 12, 31))
+	return Taxation.IST if received else Taxation.SOLL
+
+
+def _has_day_by_receipt(company: str, first: date, last: date) -> bool:
+	return any(
+		period.regime.received_consideration and not period.regime.small_business
+		for period in regimes(company, first, last)
+	)
 
 
 def year_day(year: int) -> date:

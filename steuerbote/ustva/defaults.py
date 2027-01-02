@@ -49,7 +49,7 @@ from steuerbote.ustva.mapping import (
 	WatchedAccount,
 	WatchLevel,
 )
-from steuerbote.ustva.receipts import CASE_KENNZAHLEN, Case
+from steuerbote.ustva.receipts import CASE_KENNZAHLEN, Case, transfer_pairs
 
 RATE_19 = Decimal("19")
 RATE_7 = Decimal("7")
@@ -1678,3 +1678,19 @@ IST_CASE_ACCOUNTS: ReadOnlyMapping[str, ReadOnlyMapping[str, Case]] = MappingPro
 	{chart: _ist_cases(chart, mapping) for chart, mapping in IST_DEFAULTS.items()}
 )
 """By chart, the accounts whose postings are a case bei Ist, with their case (receipts.Receipts.case_accounts)."""
+
+PAYMENT_CHARGES: ReadOnlyMapping[str, tuple[str, ...]] = MappingProxyType(
+	{"SKR03": ("4970",), "SKR04": ("6855",)}
+)
+"""By chart, the account „Nebenkosten des Geldverkehrs“: what a bank or payment service keeps of a payment is an expense
+of the company and lowers no Entgelt, so a deduction on it is no cash discount (case 9 of receipts.py)."""
+
+
+def ist_invoices(chart: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+	"""The accounts that may hold the tax of an invoice of a year bei Ist, each with the due accounts it moves to, for a
+	mapping under Soll after such a year (Mapping.ist_invoices); without a due account where no source names one, and
+	empty for a chart whose accounts Steuerbote does not know."""
+	if chart not in IST_DEFAULTS:
+		return ()
+	pairs = tuple((pair.not_due, pair.due) for pair in transfer_pairs(IST_DEFAULTS[chart]))
+	return (*pairs, *((account, ()) for account in _IST_WITHOUT_PAIR[chart]))

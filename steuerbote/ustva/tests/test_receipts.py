@@ -443,6 +443,8 @@ class CalculateWithReceiptsTest(TestCase):
 		)
 		with self.assertRaisesRegex(ValueError, "the payments received are only for Ist"):
 			calculate([], soll, receipts=Receipts())
+		with self.assertRaisesRegex(ValueError, "after years bei Ist calculate needs the payments received"):
+			calculate([], replace(soll, ist_invoices=()))
 		self.assertEqual(calculate([], soll).receipts, ())
 
 	def test_the_checks_of_the_moves_follow_the_verprobungen_and_the_rows_are_in_the_result(self):
@@ -496,10 +498,14 @@ def open_invoice(
 	)
 
 
-def open_items(invoices, balances: dict[str, str]):
+def open_items(invoices, balances: dict[str, str], opening: dict[str, str] | None = None):
 	"""The checks of the open items, by label."""
 	checks, _rows = check_receipts(
-		Receipts(open_invoices=tuple(invoices), not_due_balances={a: d(b) for a, b in balances.items()}),
+		Receipts(
+			open_invoices=tuple(invoices),
+			not_due_balances={a: d(b) for a, b in balances.items()},
+			opening_balances={a: d(b) for a, b in (opening or {}).items()},
+		),
 		MAPPING,
 	)
 	return {check.label: check for check in checks if "offene Posten" in check.label}
@@ -547,6 +553,44 @@ class OpenItemsTest(TestCase):
 		self.assertEqual(
 			[(dev.voucher, dev.difference) for dev in check.deviations], [("Sales Invoice:RE-1", d("0.01"))]
 		)
+
+	def test_a_reduction_booked_on_the_account_leaves_a_settled_invoice_without_a_rest(self):
+		"""1,190.00 paid with 2 % cash discount: 3.80 of the tax go with the discount and 186.20 are moved."""
+		invoice = replace(
+			open_invoice("RE-1", {"1766": "190.00"}, {"1766": "186.20"}, settled=True),
+			reduced={"1766": d("3.80")},
+		)
+		self.assertTrue(open_items((invoice,), {"1766": "0.00"})[self.LABEL].passed)
+		lost = replace(open_invoice("RE-2", {"1766": "190.00"}, settled=True), reduced={"1766": d("190.00")})
+		self.assertTrue(open_items((lost,), {"1766": "0.00"})[self.LABEL].passed)
+
+	def test_the_cents_of_rounded_shares_beside_a_credit_note_are_no_deviation(self):
+		"""The tax of 119.04 less a credit note of 23.82 is 15.21, the share of the 95.22 paid 15.20."""
+		invoice = open_invoice("RE-1", {"1766": "15.21"}, {"1766": "15.20"}, settled=True)
+		self.assertFalse(open_items((invoice,), {"1766": "0.01"})[self.LABEL].passed)
+		rounded = replace(invoice, rounding=d("0.01"))
+		self.assertTrue(open_items((rounded,), {"1766": "0.01"})[self.LABEL].passed)
+		beyond = replace(rounded, transferred={"1766": d("15.19")})
+		self.assertFalse(open_items((beyond,), {"1766": "0.02"})[self.LABEL].passed)
+
+	def test_an_amount_owed_back_to_the_customer_keeps_its_tax_until_the_refund(self):
+		"""A credit note of 238.00 after the full payment: the customer has 238.00 to come, whose 38.00 tax was moved."""
+		invoice = replace(
+			open_invoice("RE-1", {"1766": "152.00"}, {"1766": "190.00"}, settled=True), refundable=True
+		)
+		check = open_items((invoice,), {"1766": "-38.00"})[self.LABEL]
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("-38.00"), d("-38.00")))
+		left = replace(invoice, transferred={"1766": d("100.00")})
+		self.assertFalse(open_items((left,), {"1766": "52.00"})[self.LABEL].passed)
+
+	def test_the_opening_balance_of_the_account_is_no_difference(self):
+		"""The tax not yet due a company brings into its books by an opening entry belongs to no Sales Invoice."""
+		check = open_items((), {"1766": "1900.00"}, {"1766": "1900.00"})[self.LABEL]
+		self.assertTrue(check.passed)
+		self.assertEqual((check.computed_tax, check.booked_tax), (d("1900.00"), d("1900.00")))
+		self.assertFalse(open_items((), {"1766": "1900.01"}, {"1766": "1900.00"})[self.LABEL].passed)
+		self.assertFalse(open_items((), {"1766": "-10.00"}, {"1766": "-10.00"})[self.LABEL].passed)
 
 	def test_an_open_invoice_moved_beyond_its_tax_is_a_deviation(self):
 		invoices = (open_invoice("RE-1", {"1766": "190.00"}, {"1766": "200.00"}),)
@@ -707,6 +751,18 @@ class IstCaseTest(TestCase):
 			[(6, "Payment Entry:PE-1", "Kunde A", ("RE-1",), None)],
 		)
 
+	def test_a_payment_of_an_invoice_taxed_under_soll_is_no_case_unless_it_moves_tax(self):
+		"""Its tax fell due with the supply (§ 13 Absatz 1 Nummer 1 Buchstabe a UStG) and stands on the due account, so
+		the payment moves none and nothing is taxed again, whether the invoice is from before the start or not."""
+		taxed = replace(
+			case_receipt(invoice_taxation=Taxation.SOLL, invoice_before_start=True), invoice_tax={}
+		)
+		self.assertEqual(cases_of((taxed,)), [])
+		self.assertTrue(calculate([], CASES, receipts=Receipts((taxed,))).ready)
+		self.assertEqual(
+			[case[0] for case in cases_of((taxed,), transfers=pair("PE-1", "RE-1", "190.00"))], [6, 7]
+		)
+
 	def test_7_a_payment_of_an_invoice_before_the_start_or_an_opening_invoice(self):
 		self.assertEqual(
 			cases_of((case_receipt(invoice_before_start=True),)),
@@ -799,6 +855,37 @@ class IstCaseTest(TestCase):
 			lines=[posting("8120", "Sales Invoice:RE-7")],
 		)
 		self.assertEqual([case[0] for case in found], [2, 5, 11])
+
+	def test_16_a_journal_entry_that_debits_a_customer_on_an_invoice(self):
+		"""A returned direct debit booked as a Journal Entry is the payment to a customer, not one received."""
+		back = case_receipt(payment="Journal Entry:JV-9", to_customer=True)
+		self.assertEqual(cases_of((back,)), [(16, "Journal Entry:JV-9", "Kunde A", ("RE-1",), None)])
+
+	def test_26_a_payment_received_in_another_period_than_its_posting_date(self):
+		found = cases_of((case_receipt(received_on=date(2026, 12, 31)),))
+		self.assertEqual(found, [(26, "Payment Entry:PE-1", "Kunde A", ("2026-12-31",), None)])
+
+	def test_27_a_base_from_the_rounded_tax_a_euro_or_more_beside_the_consideration(self):
+		"""100 payments of 9.99: 839.00 received, 160.00 tax moved, whose base is 842.11."""
+		many = [
+			replace(
+				receipt(f"PE-{n}", f"RE-{n}", "9.99", {"1766": "1.60"}),
+				party="Kunde A",
+			)
+			for n in range(100)
+		]
+		lines = [line for n in range(100) for line in pair(f"PE-{n}", f"RE-{n}", "1.60")]
+		self.assertEqual(cases_of(tuple(many), transfers=tuple(lines)), [(27, None, "", (), d("3.00"))])
+		self.assertEqual(cases_of(tuple(many[:5]), transfers=tuple(lines[:10])), [])
+
+	def test_the_notices_hold_no_return(self):
+		"""Kz 43 and the like carry no tax, the day of the payment and the rounding are questions of the period and of
+		cents: the return names them, and nothing in it is missing."""
+		late = case_receipt(received_on=date(2026, 12, 31), settles=False, invoice_tax={})
+		result = calculate([posting("8120", "Sales Invoice:RE-7")], CASES, receipts=Receipts((late,)))
+		self.assertEqual([case.case.value for case in result.ist_cases], [5, 26])
+		self.assertFalse(any(case.holds for case in result.ist_cases))
+		self.assertTrue(result.ready)
 
 	def test_a_case_holds_the_return(self):
 		result = calculate([], CASES, receipts=Receipts((advance(),)))
@@ -1118,12 +1205,203 @@ class SpikeCaseTest(TestCase):
 			sales_invoice(rounding_adjustment=0.02)
 
 
+class ReducedByThePaymentTest(TestCase):
+	"""A payment with a cash discount that closes the invoice: ERPNext allocates 1,190.00 and books 23.80 as deductions,
+	20.00 on the revenue and 3.80 on the account not yet due, so 186.20 of the tax are left to move."""
+
+	def test_the_settling_payment_moves_the_tax_less_what_the_discount_takes(self):
+		paid = replace(receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}), reduced={"1766": d("3.80")})
+		checks, rows = checked((paid,), pair("PE-1", "RE-1", "186.20"))
+		self.assertTrue(checks[0].passed)
+		self.assertEqual(rows[0].transfers[0].expected, d("186.20"))
+		self.assertFalse(checked((paid,), pair("PE-1", "RE-1", "190.00"))[0][0].passed)
+
+	def test_the_consideration_received_is_the_amount_paid_less_its_tax(self):
+		paid = replace(
+			receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"}),
+			reduced={"1766": d("3.80")},
+			deductions=d("23.80"),
+		)
+		_checks, rows = checked((paid,), pair("PE-1", "RE-1", "186.20"))
+		self.assertEqual((rows[0].derived_base, rows[0].received_base), (d("980.00"), d("980.00")))
+
+	def test_a_part_payment_moves_its_share_less_what_the_discount_takes(self):
+		paid = replace(
+			receipt("PE-1", "RE-1", "595.00", {"1766": "190.00"}, settles=False), reduced={"1766": d("1.90")}
+		)
+		self.assertTrue(checked((paid,), pair("PE-1", "RE-1", "93.10"))[0][0].passed)
+
+
+def advance_lines(payment: str, amount: str) -> tuple[TransferLine, ...]:
+	return tuple(replace(line, description="Umbuchung Anzahlung") for line in pair(payment, "", amount))
+
+
+class AdvanceTest(TestCase):
+	"""The tax of an amount received before the supply falls due with the amount received, as every other (§ 13 Absatz 1
+	Nummer 1 Buchstabe b UStG). Its payment moves it with the word Anzahlung while there is no invoice to name, and the
+	move belongs to the one invoice the payment is allocated to later."""
+
+	def test_the_move_of_an_advance_is_no_move_without_an_invoice(self):
+		found = cases_of((advance("PE-1", "1190.00"),), transfers=advance_lines("PE-1", "190.00"))
+		self.assertEqual([case[0] for case in found], [1])
+
+	def test_the_move_of_an_advance_belongs_to_the_one_invoice_it_is_allocated_to(self):
+		paid = receipt("PE-1", "RE-1", "1190.00", {"1766": "190.00"})
+		lines = advance_lines("PE-1", "190.00")
+		self.assertTrue(checked((paid,), lines)[0][0].passed)
+		self.assertEqual(cases_of((paid,), transfers=lines), [])
+
+	def test_the_move_of_an_advance_allocated_to_two_invoices_belongs_to_none(self):
+		paid = (
+			receipt("PE-1", "RE-1", "595.00", {"1766": "95.00"}),
+			receipt("PE-1", "RE-2", "595.00", {"1766": "95.00"}),
+		)
+		self.assertEqual(
+			[case[0] for case in cases_of(paid, transfers=advance_lines("PE-1", "190.00"))], [21]
+		)
+
+
+SOLL = Mapping(
+	"SKR03",
+	(AccountRule("8400", "81", Side.CREDIT), AccountRule("8300", "86", Side.CREDIT)),
+	(
+		TaxCheck("Umsatzsteuer 19 %", ("8400",), ("1776",), derived_base="81"),
+		TaxCheck("Umsatzsteuer 7 %", ("8300",), ("1771",)),
+	),
+	watched=("1766", "1761"),
+)
+AFTER_IST = replace(SOLL, ist_invoices=(("1766", ("1776",)), ("1761", ("1771",))))
+
+
+class SollAfterIstTest(TestCase):
+	"""After the change from Ist to Soll the payment of an invoice of a year bei Ist still makes its tax fall due: the
+	Ist-Versteuerung holds on for the turnover of its years (UStAE 13.6 Abs. 3), and no turnover stays untaxed (§ 20
+	Satz 3 UStG). Assumption, to be confirmed by a Steuerberatung."""
+
+	def paid(self, moved: str | None = "190.00", mapping: Mapping = AFTER_IST, **facts):
+		given = replace(case_receipt(), **facts)
+		return calculate(
+			payment_lines("PE-1", "1190.00", moved) if moved else payment_lines("PE-1", "1190.00", "0.00"),
+			mapping,
+			receipts=Receipts((given,), pair("PE-1", "RE-1", moved) if moved else ()),
+		)
+
+	def test_the_moved_tax_gives_the_base_and_the_return_is_ready(self):
+		for statutory in calculation.StatutoryTax:
+			with self.subTest(statutory=statutory):
+				result = calculate(
+					payment_lines("PE-1", "1190.00", "190.00"),
+					AFTER_IST,
+					receipts=Receipts((case_receipt(),), pair("PE-1", "RE-1", "190.00")),
+					statutory_tax=statutory,
+				)
+				self.assertEqual(result.reported("81"), d("1000"))
+				self.assertEqual(result.kz83, d("190.00"))
+				self.assertEqual((result.unmapped, result.ist_cases), ((), ()))
+				self.assertTrue(result.ready)
+				self.assertEqual([base.from_tax for base in result.derived], [True])
+
+	def test_it_adds_to_the_turnover_of_the_period_and_works_at_7_percent(self):
+		lines = [
+			*payment_lines("PE-1", "1190.00", "190.00"),
+			LedgerLine("1400", d("214.00"), d("0"), "Sales Invoice:RE-9"),
+			LedgerLine("8300", d("0"), d("200.00"), "Sales Invoice:RE-9"),
+			LedgerLine("1771", d("0"), d("14.00"), "Sales Invoice:RE-9"),
+			LedgerLine("1761", d("7.00"), d("0"), "Payment Entry:PE-7"),
+			LedgerLine("1771", d("0"), d("7.00"), "Payment Entry:PE-7"),
+		]
+		result = calculate(lines, AFTER_IST, receipts=Receipts())
+		self.assertEqual((result.reported("81"), result.reported("86")), (d("1000"), d("300")))
+		self.assertTrue(result.ready)
+
+	def test_a_payment_that_moves_no_or_another_tax_is_a_case(self):
+		for moved in (None, "189.99"):
+			with self.subTest(moved=moved):
+				result = self.paid(moved)
+				self.assertEqual(
+					[(c.case.value, c.voucher, c.facts) for c in result.ist_cases],
+					[(28, "Payment Entry:PE-1", ("RE-1",))],
+				)
+				self.assertFalse(result.ready)
+
+	def test_a_move_whose_rows_differ_gives_no_base(self):
+		voucher = "Payment Entry:PE-1"
+		lines = [
+			LedgerLine("1766", d("190.00"), d("0"), voucher),
+			LedgerLine("1776", d("0"), d("180.00"), voucher),
+		]
+		result = calculate(lines, AFTER_IST, receipts=Receipts())
+		self.assertEqual(result.reported("81"), d("0"))
+		self.assertEqual(result.unmapped, ("1766",))
+
+	def test_lines_without_a_voucher_are_no_move(self):
+		lines = [LedgerLine("1766", d("19.00"), d("0")), LedgerLine("1776", d("0"), d("19.00"))]
+		result = calculate(lines, AFTER_IST, receipts=Receipts())
+		self.assertEqual((result.derived, result.unmapped), ((), ("1766",)))
+
+	def test_a_journal_entry_on_such_an_invoice_is_case_20_and_moves_nothing_expected(self):
+		self.assertEqual(
+			[c.case.value for c in self.paid(None, payment="Journal Entry:JV-1").ist_cases], [20]
+		)
+
+	def test_a_posting_on_revenue_too_is_no_move(self):
+		voucher = "Journal Entry:JV-1"
+		lines = [
+			LedgerLine("1766", d("19.00"), d("0"), voucher),
+			LedgerLine("1776", d("0"), d("19.00"), voucher),
+			LedgerLine("8400", d("0"), d("100.00"), voucher),
+		]
+		self.assertEqual(calculate(lines, AFTER_IST, receipts=Receipts()).unmapped, ("1766",))
+
+	def test_the_payment_of_an_invoice_of_a_year_under_soll_is_none_of_it(self):
+		"""Nor are an amount without an invoice, a turnover without tax or a row of taxes of another payment: under Soll
+		they are what they were."""
+		soll = case_receipt(invoice_taxation=Taxation.SOLL, unallocated=d("10.00"))
+		result = calculate(
+			[posting("8120", "Sales Invoice:RE-7")],
+			replace(AFTER_IST, rules=(*AFTER_IST.rules, AccountRule("8120", "43", Side.CREDIT))),
+			receipts=Receipts((soll, advance()), pair("PE-2", "RE-5", "1.00")),
+		)
+		self.assertEqual((result.ist_cases, result.receipts), ((), ()))
+		self.assertTrue(result.ready)
+		self.assertEqual(self.paid(unallocated=d("10.00")).ist_cases, ())
+
+	def test_without_the_accounts_of_the_chart_every_payment_of_an_ist_year_is_a_case(self):
+		result = self.paid(None, mapping=replace(SOLL, ist_invoices=()), invoice_tax={})
+		self.assertEqual([case.case.value for case in result.ist_cases], [28])
+
+	def test_tax_on_an_account_without_a_verprobung_is_a_case(self):
+		mapping = replace(AFTER_IST, rules=AFTER_IST.rules[:1], checks=AFTER_IST.checks[:1])
+		self.assertEqual([p.not_due for p in transfer_pairs(mapping)], ["1766"])
+		result = self.paid(None, mapping=mapping, invoice_tax={"1761": d("7.00")})
+		self.assertEqual([case.case.value for case in result.ist_cases], [28])
+
+	def test_only_a_mapping_under_soll_names_the_accounts_of_ist_years(self):
+		from steuerbote.ustva.mapping import MappingError
+
+		with self.assertRaisesRegex(MappingError, "ist_invoices is only for Soll"):
+			replace(MAPPING, ist_invoices=())
+
+
+class ComparedOnlyTest(TestCase):
+	"""A period that is only compared needs its Kennzahlen, not the payments behind them."""
+
+	def test_the_kennzahlen_come_from_the_ledger_alone(self):
+		lines = payment_lines("PE-1", "1190.00", "190.00")
+		for mapping in (MAPPING, AFTER_IST):
+			with self.subTest(taxation=mapping.taxation):
+				checked = calculate(lines, mapping, receipts=Receipts())
+				compared = calculation.calculate(lines, mapping, checked=False)
+				self.assertEqual(compared.values, checked.values)
+				self.assertEqual((compared.checks, compared.unmapped, compared.ist_cases), ((), (), ()))
+
+
 class CaseNumbersTest(TestCase):
-	def test_the_cases_are_numbered_1_to_25_and_14_is_retired_with_its_number(self):
+	def test_the_cases_are_numbered_1_to_28_and_14_is_retired_with_its_number(self):
 		"""Case 14, a part payment whose share has no whole cents, is retired since the share is rounded; the numbers
 		after it stay, so that a number in a return or a note keeps its meaning."""
 		from steuerbote.ustva.receipts import Case
 
-		self.assertEqual([case.value for case in Case], [n for n in range(1, 26) if n != 14])
+		self.assertEqual([case.value for case in Case], [n for n in range(1, 29) if n != 14])
 		with self.assertRaises(ValueError):
 			Case(14)

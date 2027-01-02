@@ -1080,6 +1080,23 @@ class ComparisonHintsTest(TestCase):
 			],
 		)
 
+	def test_a_year_of_another_taxation_than_the_mapping(self):
+		found = self.hints_for(
+			{"81": d("1000")},
+			EarlierPeriod(Period.month(2026, 12), None, Code.OTHER_TAXATION),
+			EarlierPeriod(Period.month(2026, 1), None, Code.OTHER_TAXATION),
+		)
+		self.assertEqual(
+			[(hint.code, hint.severity, hint.text) for hint in found],
+			[
+				(
+					Code.OTHER_TAXATION,
+					Severity.HINT,
+					"2026 hat eine andere Besteuerung als die Kontenzuordnung oder keine eindeutige: Der Vergleich mit Dezember 2026 und Januar 2026 bleibt leer.",
+				)
+			],
+		)
+
 
 class HintsTest(TestCase):
 	def test_every_code_has_a_severity(self):
@@ -1100,6 +1117,7 @@ class HintsTest(TestCase):
 				Code.ASSET_SALE_TAX_FREE,
 				Code.BASE_WITHOUT_TAX,
 				Code.TAX_TEMPLATE_ON_DUE_ACCOUNT,
+				Code.IST_NOTICE,
 			},
 		)
 
@@ -1139,6 +1157,7 @@ class HintsTest(TestCase):
 				"ABWEICHUNG-VORPERIODE",
 				"KEIN-KATALOG",
 				"ZUORDNUNG-JAHRGANG",
+				"BESTEUERUNG-ANDERS",
 				"USTIDNR-UNGEPRUEFT",
 				"USTIDNR-VERALTET",
 				"USTIDNR-UNGUELTIG",
@@ -1168,6 +1187,8 @@ class HintsTest(TestCase):
 				"BESTEUERUNG-GEMISCHT",
 				"SONDERVORAUSZAHLUNG-OHNE-DAUERFRIST",
 				"IST-FALL-OFFEN",
+				"IST-FALL-HINWEIS",
+				"IST-RECHNUNG-NACH-WECHSEL",
 				"STEUERVORLAGE-FAELLIGES-KONTO",
 			],
 		)
@@ -1589,10 +1610,6 @@ class IstCaseHintsTest(TestCase):
 				"Fall 4, Umsatzsteuer ohne Umbuchung: Der Beleg bucht auf Konto 1762, dessen Steuer keine Umbuchung "
 				"auf ein fälliges Konto trägt."
 			),
-			ist_case(5, "Sales Invoice:RE-8", facts=("8120", "8125")): (
-				"Fall 5, Umsatz ohne nicht fällige Steuer: Der Beleg bucht auf Konto 8120 und 8125, einen Umsatz in "
-				"Kz 87, 76, 77, 43, 48, 60 oder 45."
-			),
 			ist_case(6, "Payment Entry:PE-1", facts=("RE-1",)): (
 				"Fall 6, Rechnung aus einem Jahr mit Soll: Die Zahlung gilt Rechnung RE-1 aus einem Jahr, das nach "
 				"vereinbarten Entgelten versteuert wird."
@@ -1629,6 +1646,62 @@ class IstCaseHintsTest(TestCase):
 		for case, text in cases.items():
 			with self.subTest(case=case):
 				self.assertEqual(self.hint(case).text, text + self.HOLDS)
+
+	def test_a_notice_is_a_warning_that_holds_nothing(self):
+		"""The cases 5, 26 and 27 are named, and no tax is missing in the return (receipts.NOTICES)."""
+		notices = {
+			ist_case(5, "Sales Invoice:RE-8", facts=("8120", "8125")): (
+				"Fall 5, Umsatz ohne nicht fällige Steuer: Der Beleg bucht auf Konto 8120 und 8125, einen Umsatz in "
+				"Kz 87, 76, 77, 43, 48, 60 oder 45. Steuerbote meldet ihn mit der Rechnung; ob er bei Ist in den "
+				"Zeitraum der Zahlung gehört, ist mit der Steuerberatung zu klären. Die Voranmeldung hält dafür nicht an."
+			),
+			ist_case(26, "Payment Entry:PE-1", facts=("2027-01-30",)): (
+				"Fall 26, Zahlungseingang in einem anderen Zeitraum: Das Geld ist nach dem Zahlungsbeleg am "
+				"30. Januar 2027 eingegangen. Steuerbote meldet die Steuer im Zeitraum des Buchungsdatums; bitte "
+				"prüfen Sie das Buchungsdatum. Die Voranmeldung hält dafür nicht an."
+			),
+			ist_case(27, None, amount="3.00"): (
+				"Fall 27, Bemessungsgrundlage aus gerundeter Steuer: Die Bemessungsgrundlagen aus der umgebuchten "
+				"Steuer ergeben 3,00 € mehr als die vereinnahmten Entgelte, weil die Steuer jeder Zahlung auf Cent "
+				"gerundet ist. Die Voranmeldung hält dafür nicht an."
+			),
+			ist_case(27, None, amount="-3.00"): (
+				"Fall 27, Bemessungsgrundlage aus gerundeter Steuer: Die Bemessungsgrundlagen aus der umgebuchten "
+				"Steuer ergeben 3,00 € weniger als die vereinnahmten Entgelte, weil die Steuer jeder Zahlung auf Cent "
+				"gerundet ist. Die Voranmeldung hält dafür nicht an."
+			),
+		}
+		for case, text in notices.items():
+			with self.subTest(case=case):
+				hint = self.hint(case)
+				self.assertEqual((hint.code, hint.severity), (Code.IST_NOTICE, Severity.WARNING))
+				self.assertEqual(hint.text, text)
+				self.assertFalse(holds([hint]))
+
+	def test_a_payment_of_an_invoice_of_an_ist_year_that_moved_no_tax_holds(self):
+		hint = self.hint(ist_case(28, "Payment Entry:PE-1", "Kunde A", facts=("RE-1",)))
+		self.assertEqual(hint.severity, Severity.ERROR)
+		self.assertEqual(
+			hint.text,
+			"Fall 28, Rechnung aus einem Jahr mit Ist: Die Zahlung gilt Rechnung RE-1 aus einem Jahr, das nach "
+			"vereinnahmten Entgelten versteuert wurde, und bucht ihre Steuer nicht in der erwarteten Höhe vom nicht "
+			"fälligen auf das fällige Konto um; ohne die Umbuchung fehlt ihr Umsatz in Kz 81 oder 86."
+			+ self.HOLDS,
+		)
+
+	def test_a_journal_entry_that_debits_the_customer_is_named_as_such(self):
+		hint = self.hint(ist_case(16, "Journal Entry:JV-1", facts=("RE-1",)))
+		self.assertEqual(
+			hint.text,
+			"Fall 16, Zahlung an einen Kunden: Die Journalbuchung belastet den Kunden zu Rechnung RE-1, ohne eine "
+			"Gutschrift zu nennen, etwa eine Rücklastschrift." + self.HOLDS,
+		)
+		hint = self.hint(ist_case(1, "Journal Entry:JV-2", amount="119.00"))
+		self.assertEqual(
+			hint.text,
+			"Fall 1, Anzahlung vor der Rechnung: Die Journalbuchung nennt keine Rechnung oder lässt 119,00 € ohne "
+			"Zuordnung." + self.HOLDS,
+		)
 
 	def test_a_line_without_a_voucher_names_none(self):
 		hint = self.hint(ist_case(5, None, facts=("8120",)))
@@ -1750,6 +1823,21 @@ class IstOutputTaxWithoutRevenueAccountHintsTest(TestCase):
 			"19,0 %. Bei Ist-Versteuerung geht sie erst mit der Zahlung in Kz 81 ein, über die Umbuchung ihrer Steuer "
 			"auf das fällige Konto, beim Verkauf eines Anlageguts über eine Ausgangsrechnung dessen Verkaufspreis; "
 			"bitte prüfen Sie sie am Beleg.",
+		)
+
+	def test_a_payment_after_the_change_to_soll_says_where_its_base_comes_from(self):
+		"""Under Soll the payment of an invoice of a year bei Ist gives its base to Kz 81 from the tax it moves."""
+		(hint,) = derived_base_hints([turnover("Payment Entry:PE-1", "100.00", "19.00", ())], FIGURES)
+		self.assertEqual(
+			(hint.code, hint.severity, hint.voucher_type, hint.voucher_no),
+			(Code.IST_INVOICE_PAID, Severity.HINT, "Payment Entry", "PE-1"),
+		)
+		self.assertEqual(
+			hint.text,
+			"Kz 81: Der Beleg bucht 19,00 € Steuer einer Rechnung aus einem Jahr mit Ist-Versteuerung mit der Zahlung "
+			"auf das fällige Konto um. Steuerbote meldet die Bemessungsgrundlage von 100,00 € zu 19,0 % in diesem "
+			"Zeitraum, obwohl das Jahr nach vereinbarten Entgelten versteuert wird; bitte lassen Sie das von der "
+			"Steuerberatung bestätigen.",
 		)
 
 	def test_the_return_hints_take_the_taxation_of_the_mapping(self):

@@ -10,7 +10,7 @@ computes the same way from the ledger, with the mapping on the form of their yea
 reads the data and looks up posting dates, account names, the parties of invoices and which vouchers are
 cancelled.
 
-Bei Ist-Versteuerung, for a year the tax regime taxes so (taxation_for), the report reads what Berechnen reads
+Bei Ist-Versteuerung, for a year the tax regime taxes so (taxation_for) or a year under Soll after one, the report reads what Berechnen reads
 too, the payments received of the period (vat_return.payments_received), and shows behind Kz 81 and 86 the vouchers
 that move their tax to the due accounts, a Payment Entry with its customer and the invoice it pays in the column Paid
 Invoice. As the return, it shows a year only with a mapping of the taxation of that year
@@ -35,6 +35,7 @@ from steuerbote.steuerbote.doctype.vat_return.vat_return import (
 	has_dauerfrist,
 	mapping_for,
 	payments_received,
+	reads_payments,
 	released,
 	require_mapping_of_the_taxation,
 	settings_for,
@@ -80,7 +81,7 @@ def execute(filters: dict | None = None) -> tuple:
 	settings = settings_for(company)
 	mapping = mapping_for(company, period.year)
 	require_mapping_of_the_taxation(settings.company, mapping.taxation, period.year)
-	ist = mapping.taxation is ustva.Taxation.IST
+	payments = reads_payments(mapping)
 	ledger = VatLedger.for_period(company, period)
 	lines = ledger.lines(period)
 	result, released_hints = released(
@@ -97,13 +98,13 @@ def execute(filters: dict | None = None) -> tuple:
 		by_kennzahl,
 		posting_dates=ledger.posting_dates(period),
 		account_names=account_names(company, numbers),
-		parties=_parties(vouchers, ist),
+		parties=_parties(vouchers, payments),
 		print_label=_("Print"),
 		cancelled_label=_("Cancelled voucher"),
 		currency=frappe.get_cached_value("Company", company, "default_currency"),
 		cancelled=_cancelled(vouchers),
 		shown=comparison.compared_kennzahlen(previous, previous_year),
-		paid_invoices=ist,
+		paid_invoices=payments,
 	)
 	rows = comparison.compared_rows(rows, previous, previous_year)
 	if cint(filters.get(ONLY_DEVIATIONS)):
@@ -115,7 +116,7 @@ def execute(filters: dict | None = None) -> tuple:
 	]
 	blocked = comparison.blocked_notes(result.unmapped, account_labels(company, result.unmapped))
 	notes += [comparison.note_row(text) for text in (*blocked, *(hint.text for hint in released_hints))]
-	return get_columns(paid_invoices=ist), notes + rows
+	return get_columns(paid_invoices=payments), notes + rows
 
 
 def get_columns(paid_invoices: bool = False) -> list[dict[str, Any]]:
@@ -210,10 +211,11 @@ def _calculate(
 	period: ustva.Period,
 	settings: Document,
 	ledger: VatLedger,
+	checked: bool = True,
 ) -> ustva.UstvaResult:
 	"""What "Berechnen" computes for the period, Kz 39 included in the last period of the year, with the tax of the
 	bases at a statutory rate as the settings choose it and, bei Ist, the payments received in the period, so lines
-	37, 45 and 48 are those of the return."""
+	37, 45 and 48 are those of the return. A period that is only compared is not ``checked`` and reads no payments."""
 	try:
 		return ustva.calculate(
 			lines,
@@ -225,8 +227,9 @@ def _calculate(
 			),
 			vouchers=load_vouchers(settings.company, lines, mapping),
 			statutory_tax=statutory_tax_of(settings),
-			receipts=payments_received(settings, mapping, period, ledger),
-			tax_of_payment=tax_of_payment_for(mapping),
+			receipts=payments_received(settings, mapping, period, ledger) if checked else None,
+			tax_of_payment=tax_of_payment_for(mapping) if checked else None,
+			checked=checked,
 		)
 	except ValueError as error:
 		frappe.throw(str(error))
@@ -252,16 +255,16 @@ def _compared(
 		return None, _(
 			"No comparison with {0}: the VAT Return Mapping does not fit the form of {1} ({2})."
 		).format(period.label, period.year, str(error))
+	if company_identity.comparable(settings.company, period.year, mapping.taxation):
+		return _calculate(ledger.lines(period), year_mapping, period, settings, ledger, checked=False), None
 	of_the_year = company_identity.settled_taxation(settings.company, period.year)
 	if of_the_year is None:
 		return None, _(
 			"No comparison with {0}: the tax regime of the company does not say how {1} is taxed."
 		).format(period.label, period.year)
-	if of_the_year is not mapping.taxation:
-		return None, _(
-			"No comparison with {0}: the VAT Return Mapping is for the taxation {1}, but the tax regime of the company taxes {2} as {3}."
-		).format(period.label, mapping.taxation.value, period.year, of_the_year.value)
-	return _calculate(ledger.lines(period), year_mapping, period, settings, ledger), None
+	return None, _(
+		"No comparison with {0}: the VAT Return Mapping is for the taxation {1}, but the tax regime of the company taxes {2} as {3}."
+	).format(period.label, mapping.taxation.value, period.year, of_the_year.value)
 
 
 def _thresholds(settings: Document) -> comparison.Thresholds:

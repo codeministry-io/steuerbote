@@ -1,8 +1,9 @@
 """A VAT Return whose VAT Return Mapping is for another taxation than the tax regime of the company gives its year: a mapping
 for Soll reads the turnover of a year bei Ist from the revenue accounts instead of the payments received (§ 20 UStG),
 a mapping for Ist reads that of a year bei Soll from the payments instead of the invoices (§ 16 Abs. 1 Satz 1 UStG),
-so Berechnen refuses either and names both taxations, and a return calculated before the mapping changed is neither
-filed nor made into the file for Mein ELSTER, nor is one calculated under another taxation than its year has now. A
+so Berechnen refuses either and names both taxations, and a return calculated under another taxation than its year has now
+is neither filed nor made into the file for Mein ELSTER. One calculated under that of its year is, whatever the mapping
+is for by then. A
 mapping is for one taxation (VAT Return Mapping.taxation), an import takes the taxation of its file. The company and every amount are invented."""
 
 import re
@@ -26,7 +27,7 @@ def unfit(mapping_taxation: str, year_taxation: str) -> str:
 	"""The message of a mapping for ``mapping_taxation`` in a year the tax regime taxes as ``year_taxation``."""
 	return re.escape(
 		f"The VAT Return Mapping of {COMPANY} is for the taxation {mapping_taxation}, but the tax regime of the "
-		f"company taxes {YEAR} as {year_taxation}: a return of {YEAR} is calculated and filed only with a mapping for "
+		f"company taxes {YEAR} as {year_taxation}: a return of {YEAR} is calculated only with a mapping for "
 		f"{year_taxation}."
 	)
 
@@ -94,9 +95,9 @@ class TestIstMappingFit(IntegrationTestCase):
 				doc.calculate()
 		self.assert_held(doc)
 
-	def test_a_return_calculated_before_the_mapping_changed_is_not_filed(self):
-		"""Calculated with the mapping for Soll of a year bei Soll, the return holds amounts of Soll; after an import
-		of a mapping for Ist it is neither made into the file for Mein ELSTER nor filed, remarks or not."""
+	def test_a_return_calculated_before_the_mapping_changed_is_filed(self):
+		"""Calculated with the mapping for Soll of a year bei Soll, the return holds amounts of Soll; the import of a
+		mapping for Ist, for the next year, leaves them as they are, so it is filed."""
 		doc = self.new_return(3)
 		doc.calculate()
 		doc = frappe.get_doc("VAT Return", doc.name)
@@ -104,12 +105,10 @@ class TestIstMappingFit(IntegrationTestCase):
 		doc.save()
 		self.import_ist_mapping()
 		doc = frappe.get_doc("VAT Return", doc.name)
-		with self.assertRaisesRegex(frappe.ValidationError, unfit("Ist", "Soll")):
-			doc.make_import_file()
+		self.assertTrue(doc.make_import_file())
 		doc = frappe.get_doc("VAT Return", doc.name)
-		with self.assertRaisesRegex(frappe.ValidationError, unfit("Ist", "Soll")):
-			doc.mark_filed_outside(filed_via=MEIN_ELSTER)
-		self.assertEqual(frappe.db.get_value("VAT Return", doc.name, "docstatus"), 0)
+		doc.mark_filed_outside(filed_via=MEIN_ELSTER)
+		self.assertEqual(frappe.db.get_value("VAT Return", doc.name, "docstatus"), 1)
 
 	def assert_not_filed(self, name: str, calculated_under: str, year_taxation: str) -> None:
 		"""The return ``name``, calculated under ``calculated_under``, of a year the settings now tax as

@@ -744,6 +744,7 @@ def post_ist_payment_entry(
 	orders = [(order, Decimal(str(amount))) for order, amount in orders]
 	moves = [(invoice, not_due, due, Decimal(str(amount))) for invoice, not_due, due, amount in moves]
 	unallocated = Decimal(str(unallocated))
+	deductions = list(deductions)
 	ordered = sum((amount for _order, amount in orders), Decimal(0))
 	paid = sum((amount for _invoice, amount in allocations), unallocated + ordered)
 	bank, receivable = accounts["1200"], accounts["1400"]
@@ -814,7 +815,9 @@ def post_ist_payment_entry(
 			account=account,
 			amount=amount,
 		)
-	rows = [(bank, paid, 0), (receivable, 0, paid)]
+	deducted = sum((Decimal(str(amount)) for _account, amount in deductions), Decimal(0))
+	rows = [(bank, paid - deducted, 0), (receivable, 0, paid)]
+	rows += [(account, amount, 0) for account, amount in deductions]
 	index = 0
 	for invoice, not_due, due, amount in moves:
 		for account, add_deduct in ((not_due, "Deduct"), (due, "Add")):
