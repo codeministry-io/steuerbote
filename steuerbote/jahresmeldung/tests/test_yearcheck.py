@@ -1058,9 +1058,9 @@ class DocumentationTest(TestCase):
 
 
 class UStVADocumentationTest(TestCase):
-	"""The UStVA against the documentation the CI pins, which holds 2026 and 2027."""
+	"""The UStVA against the documentation the CI pins, which holds 2025, 2026 and 2027."""
 
-	def test_the_ustva_and_form_ust_1_h_agree_with_it_in_2026_and_2027(self):
+	def test_the_ustva_and_form_ust_1_h_agree_with_it_in_2025_2026_and_2027(self):
 		stdout, stderr = io.StringIO(), io.StringIO()
 		code = main([str(eric_schema.documentation()), "UStVA"], stdout, stderr)
 		self.assertEqual((code, stdout.getvalue(), stderr.getvalue()), (0, "", ""))

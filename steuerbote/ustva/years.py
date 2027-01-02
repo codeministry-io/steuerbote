@@ -119,6 +119,15 @@ class Year:
 
 YEARS: MappingProxyType[int, Year] = MappingProxyType(
 	{
+		# The BMF has taken the letter of 2025 off its site; its PDF of 10 December 2024 is kept by the Internet
+		# Archive under the same address (https://web.archive.org/web/20251013040554/<url>).
+		2025: Year(
+			2025,
+			date(2024, 12, 9),
+			"III C 3 - S 7344/19/10001 :006",
+			"https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/"
+			"2024-12-09-voranmeldungs-vorauszahlungsverf-2025.pdf",
+		),
 		2026: Year(
 			2026,
 			date(2025, 12, 29),

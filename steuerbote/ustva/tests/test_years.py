@@ -27,13 +27,25 @@ UNKNOWN_YEAR = LATEST_YEAR + 1
 
 
 class YearTableTest(TestCase):
-	def test_files_2026_and_2027(self):
-		self.assertEqual(tuple(YEARS), (2026, 2027))
+	def test_files_2025_2026_and_2027(self):
+		self.assertEqual(tuple(YEARS), (2025, 2026, 2027))
 		self.assertEqual(LATEST_YEAR, 2027)
 
 	def test_holds_each_year_under_its_own_number_in_order(self):
 		self.assertEqual([year.year for year in YEARS.values()], list(YEARS))
 		self.assertEqual(list(YEARS), sorted(YEARS))
+
+	def test_names_the_bmf_letter_of_the_forms_of_2025(self):
+		year = YEARS[2025]
+		self.assertFalse(year.provisional)
+		self.assertEqual(year.letter_date, date(2024, 12, 9))
+		self.assertEqual(
+			year.letter,
+			"BMF letter of 9 December 2024 (GZ III C 3 - S 7344/19/10001 :006)",
+		)
+		self.assertEqual((year.source, year.form_year), (year.letter, 2025))
+		self.assertTrue(year.url.startswith("https://www.bundesfinanzministerium.de/"))
+		self.assertIn("2024-12-09-voranmeldungs-vorauszahlungsverf-2025.pdf", year.url)
 
 	def test_names_the_bmf_letter_of_the_forms_of_2026(self):
 		year = YEARS[2026]

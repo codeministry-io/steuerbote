@@ -81,6 +81,8 @@ class TestIstLaterPayment(IntegrationTestCase):
 	def setUp(self):
 		frappe.db.savepoint("ist_later_payment_test")
 		self.addCleanup(frappe.db.rollback, save_point="ist_later_payment_test")
+		# Soll and Ist side by side without the year before: 2025 as a year without Kennzahlen.
+		helpers.without_the_catalogue_of(self)
 
 	def invoiced_in_march_and_paid_in_april(self) -> None:
 		a = self.accounts
