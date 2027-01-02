@@ -1381,6 +1381,16 @@ class SollAfterIstTest(TestCase):
 		self.assertTrue(result.ready)
 		self.assertEqual(self.paid(unallocated=d("10.00")).ist_cases, ())
 
+	def test_a_payment_that_moves_the_tax_of_an_invoice_of_a_year_under_soll_is_a_case(self):
+		"""The invoice of the year under Soll booked its tax on the account not yet due by mistake; its turnover was
+		reported with the invoice, and the move would report it again."""
+		result = self.paid(invoice_taxation=Taxation.SOLL)
+		self.assertEqual(
+			[(c.case.value, c.voucher, c.party, c.facts) for c in result.ist_cases],
+			[(6, "Payment Entry:PE-1", "Kunde A", ("RE-1",))],
+		)
+		self.assertFalse(result.ready)
+
 	def test_without_the_accounts_of_the_chart_every_payment_of_an_ist_year_is_a_case(self):
 		result = self.paid(None, mapping=replace(SOLL, ist_invoices=()), invoice_tax={})
 		self.assertEqual([case.case.value for case in result.ist_cases], [28])
