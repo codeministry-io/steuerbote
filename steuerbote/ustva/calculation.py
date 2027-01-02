@@ -79,15 +79,40 @@ as booked like every other part of its voucher (StatutoryTax).
 A balance on a watched account never enters a Kennzahl. At the blocking level it holds the return
 (``unmapped``); at the hint level the result carries the account's debits and credits (``hinted``) for a
 hint, and the return stays ready.
+
+Bei Ist-Versteuerung (``Mapping.taxation``, § 20 UStG) the tax of a supply falls due in the period in which the
+consideration is received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG). An invoice books its tax on the account of the
+output tax not yet due, and the payment moves the tax of the amount received to the due account (DATEV Dok.-Nr.
+1080673). The form asks for the base without the tax (Anleitung USt 1 E 2026 to lines 13 to 16), so the base of Kz 81
+and 86 is the balance of their due accounts in the period (the rules with ``base_from_tax``) divided by the rate of the
+Kennzahl, to cents through rounding.base_from_tax. The other rules of these Kennzahlen, the revenue accounts, and the
+bases derived for them only take part in the Verprobung, against the account not yet due at the rate of their
+Kennzahl (§ 12 Absatz 1 and 2 UStG) with the tolerance per voucher as under Soll, and feed no Kennzahl: they show the
+invoice, not the payment. An invoice that books the tax of such a turnover on the due account at once is a deviation
+of that Verprobung, and the Payment Entries that move the tax are left to the check per payment (receipts.py). DATEV
+posts only the move derived at the payment on the due account; the base of Kz 81 and 86 takes every voucher on it,
+though. So, as under Soll, where the Verprobung of the output tax at 19 and 7 % checks the due accounts 1776 and 1771,
+every other voucher on a due account is checked: per Kennzahl that takes its base from due accounts, „Fällige
+Umsatzsteuer 19 %“ and „Fällige Umsatzsteuer 7 %“, the due accounts against the accounts of the Kennzahl that no
+Verprobung of the mapping takes, such as the unentgeltlichen Wertabgaben, whose tax falls due with the supply (§ 13
+Absatz 1 Nummer 2 UStG), at the rate of the Kennzahl and with the tolerance per voucher. The Payment Entries that move
+the tax are not its vouchers either. A Journal Entry that books only on a due account, such as a clearing that stays
+in the ledger, an invoice that books its tax there at once, and a voucher of another account of the same Kennzahl
+whose tax does not fit are deviations, and the return stays back from Bereit. As booked (StatutoryTax.AS_BOOKED) the
+tax of Kz 81 and 86 is the balance of their due accounts, per voucher; from the base in full euros it is computed as
+for every base at a statutory rate. Every
+other Kennzahl, the Vorsteuer, the innergemeinschaftlicher Erwerb and the tax of § 13b UStG among them, is computed as
+under Soll.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from collections.abc import Mapping as ReadOnlyMapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from itertools import combinations
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from steuerbote.ustva.kennzahlen import (
 	BALANCE_KENNZAHL,
@@ -99,7 +124,7 @@ from steuerbote.ustva.kennzahlen import (
 	Kennzahl,
 	Kind,
 )
-from steuerbote.ustva.mapping import Mapping, Side, TaxCheck, WatchLevel, is_account_number
+from steuerbote.ustva.mapping import Mapping, Side, Taxation, TaxCheck, WatchLevel, is_account_number
 from steuerbote.ustva.residence import Classification, Finding, Placement, Problem, Residence, Voucher, place
 from steuerbote.ustva.rounding import (
 	CENT,
@@ -112,6 +137,17 @@ from steuerbote.ustva.rounding import (
 	to_cents,
 	to_full_euros,
 )
+
+if TYPE_CHECKING:
+	from steuerbote.ustva.receipts import IstCase, ReceiptCheck, Receipts, TransferPair
+
+# Vouchers are keyed "<voucher type>:<name>", as the caller reads the ledger; bei Ist a payment received moves the tax.
+PAYMENT_ENTRY = "Payment Entry:"
+
+# The tax a payment carries (erp_germany.vat_share.tax_of_payment): of an amount and a rate in percent, with the ``tax``
+# of the invoice, what its earlier payments ``transferred`` of it, and whether the payment ``settles`` the invoice;
+# ValueError where the amount would carry more than is left of the tax.
+type TaxOfPayment = Callable[..., Decimal]
 
 # Leaves room for books that round a document's tax differently, half to even or per item.
 TOLERANCE_PER_VOUCHER = CENT
@@ -288,7 +324,9 @@ class UstvaResult:
 
 	``unmapped`` names the accounts watched at the blocking level that have a balance, ``hinted`` the
 	debits and credits of those watched at the hint level that have one, both by account number. ``findings`` names
-	the vouchers of sections C and D a person should look at, see the module.
+	the vouchers of sections C and D a person should look at, see the module. Bei Ist ``receipts`` are the moves of the
+	tax per payment and invoice, and ``ist_cases`` the cases that hold the return until their treatment is settled with
+	a source (receipts.find_cases).
 	"""
 
 	values: ReadOnlyMapping[str, KennzahlValue]
@@ -300,6 +338,8 @@ class UstvaResult:
 	sondervorauszahlung: Decimal
 	hinted: tuple[AccountBalance, ...] = ()
 	findings: tuple[Finding, ...] = ()
+	receipts: tuple[ReceiptCheck, ...] = ()
+	ist_cases: tuple[IstCase, ...] = ()
 
 	@property
 	def remaining_tax(self) -> Decimal:
@@ -330,8 +370,9 @@ class UstvaResult:
 
 	@property
 	def ready(self) -> bool:
-		"""Every Verprobung passes and no account watched at the blocking level has a balance."""
-		return not self.unmapped and all(check.passed for check in self.checks)
+		"""Every Verprobung passes, no account watched at the blocking level has a balance and no case bei Ist is
+		open."""
+		return not self.unmapped and not self.ist_cases and all(check.passed for check in self.checks)
 
 	def reported(self, kennzahl: str) -> Decimal:
 		value = self.values.get(kennzahl)
@@ -346,6 +387,8 @@ def calculate(
 	vouchers: ReadOnlyMapping[str, Voucher] | None = None,
 	statutory_tax: StatutoryTax = DEFAULT_STATUTORY_TAX,
 	taxes: ReadOnlyMapping[str, Decimal] | None = None,
+	receipts: Receipts | None = None,
+	tax_of_payment: TaxOfPayment | None = None,
 ) -> UstvaResult:
 	"""Aggregate the ledger into Kennzahlen, derive the taxes the form derives, and balance Kennzahl 83.
 
@@ -367,7 +410,18 @@ def calculate(
 	``statutory_tax`` decides the tax of the bases at a statutory rate, see the module. ``taxes`` gives that tax as
 	booked for Kennzahlen of the extra values, as a return keeps it with its amounts as filed; it adds to what the
 	ledger books, and a Kennzahl without a booked or given tax takes the tax of its base.
+
+	``receipts`` are the payments received of the period with the rows of their tables of taxes. Bei Ist they are
+	needed, their moves of the tax are checked per payment, invoice and rate (receipts.check_receipts), and the cases
+	that wait for a source are named (receipts.find_cases); under Soll there are none to give. ``tax_of_payment`` is the
+	function of ERP-Germany that computes the tax of a payment, which the caller looks up; the core has none of its own.
 	"""
+	if mapping.taxation is Taxation.IST and receipts is None:
+		raise ValueError("bei Ist calculate needs the payments received of the period")
+	if mapping.taxation is not Taxation.IST and receipts is not None:
+		raise ValueError("the payments received are only for Ist")
+	if receipts is not None and tax_of_payment is None:
+		raise ValueError("bei Ist calculate needs the function that computes the tax of a payment")
 	tolerance = _require_tolerance(tolerance)
 	statutory_tax = StatutoryTax(statutory_tax)
 	catalogue = mapping.catalogue
@@ -403,12 +457,26 @@ def calculate(
 	balance = to_cents(output_tax - input_tax + other_tax - sondervorauszahlung)
 	values[BALANCE_KENNZAHL] = KennzahlValue(BALANCE_KENNZAHL, balance, balance)
 
+	receipt_checks: tuple[CheckResult, ...] = ()
+	receipt_rows: tuple[ReceiptCheck, ...] = ()
+	ist_cases: tuple[IstCase, ...] = ()
+	moving: frozenset[str] = frozenset()
+	if receipts is not None and tax_of_payment is not None:
+		# receipts.py builds on the results of this module, so it is imported where it is needed.
+		from steuerbote.ustva.receipts import check_receipts, find_cases, transfer_pairs
+
+		receipt_checks, receipt_rows = check_receipts(receipts, mapping, tax_of_payment)
+		moving = _moving_payments(ledger, transfer_pairs(mapping))
+		ist_cases = find_cases(receipts, mapping, ledger.postings())
+	checks = tuple(
+		_check(check, mapping, ledger, tolerance, derived.get(check.label, ()), moving)
+		for check in mapping.checks
+	)
+	checks += tuple(_check(check, mapping, ledger, tolerance, (), moving) for check in _due_checks(mapping))
+	checks += receipt_checks
 	return UstvaResult(
 		values=MappingProxyType(values),
-		checks=tuple(
-			_check(check, mapping, ledger, tolerance, derived.get(check.label, ()))
-			for check in mapping.checks
-		),
+		checks=checks,
 		unmapped=tuple(sorted(a for a in mapping.watched_at(WatchLevel.BLOCKING) if ledger.has_balance(a))),
 		output_tax=to_cents(output_tax),
 		input_tax=to_cents(input_tax),
@@ -420,6 +488,8 @@ def calculate(
 			if ledger.has_balance(a)
 		),
 		findings=() if vouchers is None else _findings(ledger, mapping, derived, vouchers),
+		receipts=receipt_rows,
+		ist_cases=ist_cases,
 	)
 
 
@@ -498,6 +568,13 @@ class _Ledger:
 	def first_line(self, voucher: str | None) -> int:
 		return self._first_line[voucher]
 
+	def postings(self) -> dict[str, tuple[str | None, ...]]:
+		"""Per account the vouchers with an amount on it."""
+		return {
+			account: tuple(voucher for voucher, total in vouchers.items() if total.debit or total.credit)
+			for account, vouchers in self._by_account.items()
+		}
+
 
 def derive_bases(
 	lines: Iterable[LedgerLine], mapping: Mapping, vouchers: ReadOnlyMapping[str, Voucher] | None = None
@@ -537,6 +614,7 @@ def _booked(
 	catalogue = mapping.catalogue
 	found: list[BookedTax] = []
 	checked: set[str] = set()
+	from_tax = _from_tax(mapping)
 	for check in mapping.checks:
 		checked.update(check.base_accounts)
 		parts: dict[str | None, list[_Part]] = {}
@@ -561,11 +639,20 @@ def _booked(
 			for voucher, total in ledger.vouchers(account).items():
 				_add(booked, voucher, total.balance(check.side))
 		for voucher in sorted(parts.keys() | booked.keys(), key=ledger.first_line):
-			found.extend(_shares(voucher, parts.get(voucher, []), booked.get(voucher, ZERO), own, catalogue))
+			shares = _shares(voucher, parts.get(voucher, []), booked.get(voucher, ZERO), own, catalogue)
+			found.extend(share for share in shares if share.kennzahl not in from_tax)
 	loose: dict[tuple[str, str | None], list[_Part]] = {}
 	for account in ledger.accounts:
 		rule = mapping.rule_for(account)
-		if rule is None or account in checked or not catalogue[rule.kennzahl].derives_tax:
+		if rule is None:
+			continue
+		if rule.base_from_tax:
+			found.extend(
+				BookedTax(rule.kennzahl, voucher, account, total.balance(rule.side))
+				for voucher, total in ledger.vouchers(account).items()
+			)
+			continue
+		if account in checked or not catalogue[rule.kennzahl].derives_tax or rule.kennzahl in from_tax:
 			continue
 		rate = mapping.rate_for(rule)
 		for voucher, total in ledger.vouchers(account).items():
@@ -806,17 +893,46 @@ def _acquisition_findings(voucher: str, facts: Voucher | None) -> list[Finding]:
 	]
 
 
+def _from_tax(mapping: Mapping) -> frozenset[str]:
+	"""The Kennzahlen whose base comes from their due tax accounts, bei Ist; none under Soll (mapping.py)."""
+	return frozenset(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+
+
+def _due_checks(mapping: Mapping) -> tuple[TaxCheck, ...]:
+	"""Bei Ist a Verprobung per Kennzahl whose base comes from its due accounts: these accounts against the accounts of
+	the Kennzahl that no Verprobung of the mapping takes, see the module; none under Soll."""
+	checked = {account for check in mapping.checks for account in check.base_accounts}
+	return tuple(
+		TaxCheck(
+			f"Fällige Umsatzsteuer {mapping.catalogue[kennzahl].rate} %",
+			tuple(
+				rule.account_number
+				for rule in mapping.rules
+				if rule.kennzahl == kennzahl and not rule.base_from_tax and rule.account_number not in checked
+			),
+			tuple(rule.account_number for rule in mapping.from_tax(kennzahl)),
+		)
+		for kennzahl in dict.fromkeys(rule.kennzahl for rule in mapping.rules if rule.base_from_tax)
+	)
+
+
 def _amounts_by_kennzahl(
 	ledger: _Ledger, mapping: Mapping, derived: ReadOnlyMapping[str, tuple[DerivedBase, ...]]
 ) -> dict[str, Decimal]:
 	amounts: dict[str, Decimal] = {}
 	derived_bases: dict[tuple[str, Decimal, str | None], Decimal] = {}
+	from_tax = _from_tax(mapping)
+	due: dict[str, Decimal] = {}
 	for account_number in ledger.accounts:
 		rule = mapping.rule_for(account_number)
 		if rule is None:
 			continue
 		vouchers = ledger.vouchers(account_number)
-		_add(amounts, rule.kennzahl, sum((total.balance(rule.side) for total in vouchers.values()), ZERO))
+		balance = sum((total.balance(rule.side) for total in vouchers.values()), ZERO)
+		if rule.base_from_tax:
+			_add(due, rule.kennzahl, balance)
+		elif rule.kennzahl not in from_tax:
+			_add(amounts, rule.kennzahl, balance)
 		if rule.also_kennzahl is not None:
 			also = sum((total.balance(rule.also_side) for total in vouchers.values()), ZERO)
 			_add(amounts, rule.also_kennzahl, also)
@@ -825,8 +941,12 @@ def _amounts_by_kennzahl(
 			for voucher, total in vouchers.items():
 				key = (tax_kennzahl, rule.tax_rate, voucher)
 				derived_bases[key] = derived_bases.get(key, ZERO) + total.balance(rule.side)
+	for number, tax in due.items():
+		_add(amounts, number, base_from_tax(tax, mapping.catalogue[number].rate))
 	for bases in derived.values():
 		for base in bases:
+			if base.kennzahl in from_tax:
+				continue
 			_add(amounts, base.kennzahl, base.base)
 			tax_kennzahl = mapping.catalogue[base.kennzahl].tax_kennzahl
 			if tax_kennzahl is not None:
@@ -871,9 +991,28 @@ class _VoucherSums:
 	postings: int = 0
 
 
+def _moving_payments(ledger: _Ledger, pairs: Iterable[TransferPair]) -> frozenset[str]:
+	"""Bei Ist the Payment Entries that move tax from an account not yet due to a due one of its pair (receipts.py):
+	the Verprobung per payment checks them, the Verprobung per invoice leaves them out (DATEV Dok.-Nr. 1080673)."""
+	return frozenset(
+		voucher
+		for pair in pairs
+		for voucher in ledger.vouchers(pair.not_due)
+		if voucher is not None
+		and voucher.startswith(PAYMENT_ENTRY)
+		and any(voucher in ledger.vouchers(due) for due in pair.due)
+	)
+
+
 def _check(
-	check: TaxCheck, mapping: Mapping, ledger: _Ledger, tolerance: Decimal, derived: tuple[DerivedBase, ...]
+	check: TaxCheck,
+	mapping: Mapping,
+	ledger: _Ledger,
+	tolerance: Decimal,
+	derived: tuple[DerivedBase, ...],
+	moving: frozenset[str] = frozenset(),
 ) -> CheckResult:
+	"""``moving`` are the Payment Entries that move tax bei Ist; they are not vouchers of this check."""
 	sums: dict[str | None, _VoucherSums] = {}
 	for base in derived:
 		sums.setdefault(base.voucher, _VoucherSums()).computed += base.base * base.rate / HUNDRED
@@ -886,7 +1025,8 @@ def _check(
 			voucher_sums.postings += total.postings
 	for account_number in check.tax_accounts:
 		for voucher, total in ledger.vouchers(account_number).items():
-			sums.setdefault(voucher, _VoucherSums()).booked += total.balance(check.side)
+			if voucher not in moving:
+				sums.setdefault(voucher, _VoucherSums()).booked += total.balance(check.side)
 
 	computed_total = booked_total = ZERO
 	deviations: list[Deviation] = []
