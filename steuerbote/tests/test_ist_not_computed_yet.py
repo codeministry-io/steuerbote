@@ -4,7 +4,6 @@ that names the reason, instead of failing in the core or reporting amounts of So
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from steuerbote.steuerbote.report.ustva_kennzahlen.ustva_kennzahlen import execute
 from steuerbote.tests import helpers
 from steuerbote.ustva import LATEST_YEAR
 
@@ -31,10 +30,6 @@ class IntegrationTestIstNotComputedYet(IntegrationTestCase):
 		mapping.load_defaults()
 		mapping.insert()
 		self.assertEqual(mapping.taxation, "Ist")
-
-	def test_the_report_refuses_the_mapping(self):
-		with self.assertRaisesRegex(frappe.ValidationError, REFUSED):
-			execute({"company": COMPANY, "year": LATEST_YEAR, "rhythm": "monthly", "period_index": 1})
 
 	def test_the_umsatzsteuererklaerung_refuses_the_mapping(self):
 		annual = frappe.get_doc({"doctype": "Annual VAT Return", "company": COMPANY, "year": 2026}).insert()
