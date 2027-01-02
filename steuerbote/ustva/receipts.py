@@ -131,7 +131,8 @@ Three more came with the review of the whole chain:
     tax not yet due stands on an account Steuerbote does not know.
 
 Under Soll after years bei Ist (``Mapping.ist_invoices``) only the payments of the invoices of those years are checked
-and named, and no other case: everything else is as in any year under Soll.
+and named, and besides them case 6: a payment that moves the tax of an invoice of a year under Soll, booked there on an
+account not yet due by mistake, would report its turnover a second time. Everything else is as in any year under Soll.
 
 The tax falls due with the consideration received (§ 13 Absatz 1 Nummer 1 Buchstabe b UStG); what is received in
 these cases, and in which period, is the open question.
@@ -260,7 +261,8 @@ class Receipt:
 	invoice credits in the ledger, or a credit note debits (``invoice_accounts``), its revenue and its tax among
 	them; and the credit note a Journal Entry only sets off against its invoice (``offsets``). The amounts of a credit
 	note are negative. ``reduced`` is what the payment takes off the accounts not yet due beside its move, and
-	``received_on`` the day the money was received where it lies in another period than the posting date."""
+	``received_on`` the day the money was received where it lies in another period than the posting date; ``earlier`` the
+	number of the payments of the invoice before this one, whose rounded shares can use up its tax."""
 
 	payment: str
 	posting_date: date
@@ -287,6 +289,7 @@ class Receipt:
 	offsets: str = ""
 	reduced: ReadOnlyMapping[str, Decimal] = field(default_factory=dict)
 	received_on: date | None = None
+	earlier: int = 0
 
 	def __post_init__(self) -> None:
 		if self.cancelled_on is not None and self.period is None:
@@ -604,8 +607,10 @@ def find_cases(
 	"""
 	found = _Cases()
 	rows = tuple(rows)
-	receipts = _of_the_taxation(receipts, mapping)
 	pairs = transfer_pairs(mapping)
+	if mapping.taxation is not Taxation.IST:
+		_soll_invoice_cases(receipts, pairs, found)
+	receipts = _of_the_taxation(receipts, mapping)
 	bases = _bases(mapping, pairs)
 	lines = _lines_by_invoice(receipts)
 	for receipt in receipts.receipts:
@@ -717,6 +722,21 @@ def _rounding_case(rows: Iterable[ReceiptCheck], found: _Cases) -> None:
 	)
 	if abs(difference) >= NOTICED_DIFFERENCE:
 		found.name(Case.BASE_FROM_ROUNDED_TAX, None, amount=difference)
+
+
+def _soll_invoice_cases(receipts: Receipts, pairs: Iterable[TransferPair], found: _Cases) -> None:
+	"""Case 6 in a year under Soll after years bei Ist: the payments that move the tax of an invoice of a year under
+	Soll, whose turnover the return of the invoice holds."""
+	not_due = {pair.not_due for pair in pairs}
+	lines = _lines_by_invoice(receipts)
+	for receipt in receipts.receipts:
+		moved = lines.get((receipt.payment, receipt.invoice), ())
+		if (
+			receipt.received
+			and receipt.invoice_taxation is Taxation.SOLL
+			and any(line.account in not_due for line in moved)
+		):
+			found.name(Case.INVOICE_UNDER_SOLL, receipt.payment, receipt.party, (receipt.invoice,))
 
 
 def _ist_year_cases(
@@ -920,14 +940,24 @@ def _share(receipt: Receipt, pair: TransferPair, tax_of_payment: TaxOfPayment) -
 		tax, transferred = (-tax, -transferred) if tax < ZERO else (transferred, ZERO)
 		try:
 			share = tax_of_payment(
-				-receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=False
+				-receipt.allocated,
+				pair.rate,
+				tax=tax,
+				transferred=transferred,
+				settles=False,
+				earlier=receipt.earlier,
 			)
 		except ValueError:
 			share = tax - transferred
 		return to_cents(-share)
 	try:
 		return tax_of_payment(
-			receipt.allocated, pair.rate, tax=tax, transferred=transferred, settles=receipt.settles
+			receipt.allocated,
+			pair.rate,
+			tax=tax,
+			transferred=transferred,
+			settles=receipt.settles,
+			earlier=receipt.earlier,
 		)
 	except ValueError:
 		return to_cents(tax - transferred)

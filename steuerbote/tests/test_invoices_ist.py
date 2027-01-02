@@ -184,6 +184,7 @@ class LoadReceiptsTest(IntegrationTestCase):
 		self.assertTrue(rest.settles)
 		self.assertEqual(rest.outstanding, d("595.00"))
 		self.assertEqual(dict(rest.transferred_before), {"1766": d("95.00")})
+		self.assertEqual((first.earlier, rest.earlier), (0, 1))
 		self.assertEqual(dict(rest.invoice_tax), {"1766": d("190.00")})
 
 	def test_a_payment_on_two_invoices_is_a_receipt_per_invoice(self):

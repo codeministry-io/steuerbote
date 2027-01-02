@@ -424,7 +424,7 @@ def load_receipts(
 	Per Payment Entry and Sales Invoice it pays, and per Journal Entry that takes an amount off a Sales Invoice: the
 	amount allocated, of a Payment Entry the sum of its rows on the invoice, which ERPNext 16 gives one per payment term
 	when the Payment Terms Template of the invoice allocates by payment terms, the tax of the invoice per account not yet due (the numbers ``not_due_accounts``) after its credit
-	notes up to the payment, the tax earlier Payment Entries moved from these accounts, the open amount of the invoice
+	notes up to the payment, the tax earlier Payment Entries moved from these accounts and their number, the open amount of the invoice
 	before the payment (Payment Ledger Entry) and whether the payment settles it, the taxation of the year of the
 	invoice by ``taxation_for``, and the numbers of the accounts the invoice credits in the ledger, credit greater than
 	debit, so that a part payment of an invoice with a part beside its rate that has no tax not yet due is told. The tax stays on „Umsatzsteuer nicht fällig“ until the payment (DATEV Dok.-Nr.
@@ -482,6 +482,10 @@ def load_receipts(
 		{row.reference_name for row in references} | {name for journal in journals for name in journal.paid}
 	)
 	paying = _payments_of(invoices)
+	payments_on: dict[str, list] = {}
+	for paid_with in paying.values():
+		for name in paid_with.invoices:
+			payments_on.setdefault(name, []).append(paid_with)
 	notes_of = _credit_notes_of(invoices)
 	taxes = _not_due_taxes(
 		[*invoices, *(note.name for rows in notes_of.values() for note in rows)], not_due_accounts
@@ -527,6 +531,7 @@ def load_receipts(
 			reduced=reduced,
 			settles=allocated <= before if before < ZERO else allocated >= before,
 			outstanding=ledger.rest_before(invoice, voucher),
+			earlier=sum(ledger.at(invoice, other) < when for other in payments_on.get(invoice, ())),
 			invoice_taxation=taxation_for(getdate(invoice_facts.posting_date).year),
 			invoice_before_start=invoice_facts.is_opening == "Yes"
 			or (books_start is not None and getdate(invoice_facts.posting_date) < books_start),

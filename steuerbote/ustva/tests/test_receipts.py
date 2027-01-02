@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 from unittest import TestCase
+from unittest.mock import Mock
 
 from steuerbote.ustva import calculation, receipts
 from steuerbote.ustva.calculation import LedgerLine
@@ -297,6 +298,20 @@ class RoundedShareTest(TestCase):
 		self.assertEqual(rows[0].transfers, (Transfer(d("19"), "1766", d("0.01"), d("1.87")),))
 		self.assertFalse(checks[0].passed)
 		checks, _rows = checked((part,), pair("PE-2", "RE-1", "0.01"))
+		self.assertTrue(checks[0].passed)
+
+	def test_the_function_gets_the_number_of_the_earlier_payments(self):
+		"""Ten payments of 0.60 of an invoice of 6.01 with 0.96 tax: the shares of the first nine, 0.10 each, leave 0.06
+		for the tenth, which the rounding of the shares explains only with their number."""
+		tenth = replace(
+			receipt("PE-10", "RE-1", "0.60", {"1766": "0.96"}, {"1766": "0.90"}, settles=False), earlier=9
+		)
+		for received in (tenth, replace(tenth, allocated=d("-0.60"))):
+			with self.subTest(allocated=received.allocated):
+				function = Mock(side_effect=tax_of_payment)
+				receipts.check_receipts(Receipts((received,)), MAPPING, function)
+				self.assertEqual([call.kwargs["earlier"] for call in function.call_args_list], [9])
+		checks, _rows = checked((tenth,), pair("PE-10", "RE-1", "0.06"))
 		self.assertTrue(checks[0].passed)
 
 	def test_a_part_paid_back_is_expected_to_take_its_share_back(self):
@@ -1365,6 +1380,16 @@ class SollAfterIstTest(TestCase):
 		self.assertEqual((result.ist_cases, result.receipts), ((), ()))
 		self.assertTrue(result.ready)
 		self.assertEqual(self.paid(unallocated=d("10.00")).ist_cases, ())
+
+	def test_a_payment_that_moves_the_tax_of_an_invoice_of_a_year_under_soll_is_a_case(self):
+		"""The invoice of the year under Soll booked its tax on the account not yet due by mistake; its turnover was
+		reported with the invoice, and the move would report it again."""
+		result = self.paid(invoice_taxation=Taxation.SOLL)
+		self.assertEqual(
+			[(c.case.value, c.voucher, c.party, c.facts) for c in result.ist_cases],
+			[(6, "Payment Entry:PE-1", "Kunde A", ("RE-1",))],
+		)
+		self.assertFalse(result.ready)
 
 	def test_without_the_accounts_of_the_chart_every_payment_of_an_ist_year_is_a_case(self):
 		result = self.paid(None, mapping=replace(SOLL, ist_invoices=()), invoice_tax={})
